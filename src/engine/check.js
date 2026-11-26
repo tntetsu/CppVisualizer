@@ -128,6 +128,7 @@ class Checker {
     }
     if (isArray(type)) throw this.error(`配列 ${d.id.name} は { … } で初期化します`, init, 'invalid initializer');
     this.expr(init);
+    this.sequence(init);
     this.convertible(init, type, init, 'init');
   }
 
@@ -141,21 +142,22 @@ class Checker {
     switch (s.type) {
       case 'BlockStatement': this.block(s); return;
       case 'VariableDeclaration': this.varDecl(s); return;
-      case 'ExpressionStatement': s.expression.discarded = true; this.expr(s.expression); return;
+      case 'ExpressionStatement': s.expression.discarded = true; this.expr(s.expression); this.sequence(s.expression); return;
       case 'EmptyStatement': case 'BreakStatement': case 'ContinueStatement': return;
       case 'IfStatement': this.cond(s.test); this.stmt(s.consequent); if (s.alternate) this.stmt(s.alternate); return;
       case 'WhileStatement': this.cond(s.test); this.stmt(s.body); return;
       case 'DoWhileStatement': this.stmt(s.body); this.cond(s.test); return;
       case 'ForStatement':
         this.scopes.push(new Map());
-        if (s.init?.type === 'VariableDeclaration') this.varDecl(s.init); else if (s.init) this.expr(s.init);
+        if (s.init?.type === 'VariableDeclaration') this.varDecl(s.init); else if (s.init) { this.expr(s.init); this.sequence(s.init); }
         if (s.test) this.cond(s.test);
-        if (s.update) this.expr(s.update);
+        if (s.update) { this.expr(s.update); this.sequence(s.update); }
         this.stmt(s.body);
         this.scopes.pop();
         return;
       case 'SwitchStatement': {
         const t = this.rvalue(s.discriminant);
+        this.sequence(s.discriminant);
         if (!isInteger(t)) throw this.error('switch の ( ) の中は整数にします', s.discriminant, 'switch quantity not an integer');
         const seen = new Set();
         for (const c of s.cases) {
@@ -173,6 +175,7 @@ class Checker {
         const ret = this.fn.returnType;
         if (s.argument) {
           const t = this.rvalue(s.argument);
+          this.sequence(s.argument);
           if (isVoid(ret) && !isVoid(t)) throw this.error(`void の関数 ${this.fn.id.name} は値を返せません`, s, "'return' with a value, in function returning void");
           if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return');
         } else if (!isVoid(ret) && this.fn.id.name !== 'main') {
@@ -186,7 +189,74 @@ class Checker {
 
   cond(e) {
     const t = this.rvalue(e);
+    this.sequence(e);
     if (!isScalar(t)) throw this.error('条件には数かポインタを書きます', e, 'used struct type value where scalar is required');
+  }
+
+  /**
+   * 順序の決まっていない書き換え（未定義動作）を見つける：1 つの式の中で、同じ変数を 2 回書き換える・書き換えと別の読み出しを
+   * 順序を決めずに行う（i = i++ + 1・i++ + i・a[i] = i++・f(i++, i)）。gcc の -Wsequence-point と同じ考え方で、
+   * 名前の変数だけを調べる（ポインタを通した書き換えは調べない）。&&・||・?:・, は左を先に評価するので、その前後は調べない。
+   * 本物の gcc は -Wall の警告（operation on 'i' may be undefined）だけで通す（ADR-004。tests/sequence.test.js）
+   */
+  sequence(full) {
+    const none = () => ({ r: new Set(), w: new Set() });
+    const union = (...xs) => {
+      const o = none();
+      for (const x of xs) { x.r.forEach(n => o.r.add(n)); x.w.forEach(n => o.w.add(n)); }
+      return o;
+    };
+    const conflict = (name, at) => this.error(
+      `1 つの式の中で、変数 ${name} の書き換えと、${name} のほかの読み書きの順序が決まっていません（C ではどちらが先かが決まっていないので、結果が決まりません。2 つの文に分けます）`,
+      at, `operation on '${name}' may be undefined`);
+    /** 順序の決まっていない 2 つの部分を合わせる */
+    const unseq = (at, ...parts) => {
+      for (let i = 0; i < parts.length; i++) {
+        for (let j = 0; j < parts.length; j++) {
+          if (i === j) continue;
+          for (const n of parts[i].w) if (parts[j].w.has(n) || parts[j].r.has(n)) throw conflict(n, at);
+        }
+      }
+      return union(...parts);
+    };
+    const isVar = (e) => e.type === 'Identifier' && e.lvalue;
+    /** 左辺値の式のうち、場所を決めるために評価する部分（a[i] の a と i。x 自身は読まない） */
+    const place = (e) => {
+      if (isVar(e)) return none();
+      if (e.type === 'MemberExpression') {
+        if (e.computed) return unseq(e, val(e.object), val(e.property));
+        return e.arrow ? val(e.object) : place(e.object);
+      }
+      if (e.type === 'UnaryExpression' && e.operator === '*') return val(e.argument);
+      return val(e);
+    };
+    /** 書き換え（代入・++）：場所の部分と、右辺と、自分の書き込み */
+    const write = (e, target, rhs) => {
+      const parts = unseq(e, place(target), rhs);
+      if (isVar(target)) {
+        if (parts.w.has(target.name)) throw conflict(target.name, e);
+        parts.w.add(target.name);
+      }
+      return parts;
+    };
+    const val = (e) => {
+      switch (e.type) {
+        case 'Identifier': return isVar(e) ? { r: new Set([e.name]), w: new Set() } : none();
+        case 'Literal': case 'SizeofExpression': return none();
+        case 'UnaryExpression': return e.operator === '&' ? place(e.argument) : val(e.argument);
+        case 'UpdateExpression': return write(e, e.argument, none());
+        case 'AssignmentExpression': return write(e, e.left, val(e.right));
+        case 'BinaryExpression': return unseq(e, val(e.left), val(e.right));
+        case 'MemberExpression': return e.computed ? unseq(e, val(e.object), val(e.property)) : val(e.object);
+        case 'CastExpression': return val(e.argument);
+        case 'LogicalExpression': return union(val(e.left), val(e.right));
+        case 'SequenceExpression': return union(...e.expressions.map(val));
+        case 'ConditionalExpression': return union(val(e.test), val(e.consequent), val(e.alternate));
+        case 'CallExpression': return unseq(e, val(e.callee), ...e.arguments.map(val));
+      }
+      return none();
+    };
+    val(full);
   }
 
   /** 値として使う式の型（配列・関数は decay した型） */
