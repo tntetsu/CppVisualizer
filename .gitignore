@@ -1,0 +1,12 @@
+node_modules/
+
+# ローカル環境固有のClaude Code権限設定（個人ごとに異なるため非公開）
+.claude/settings.local.json
+
+# ビルド出力（scripts/build.mjs が JSVisualizer の画面と C・C++ の言語プロファイルから作る）
+web/
+
+# 作業用の一時ファイル
+*.tmp.mjs
+a.out
+*.o

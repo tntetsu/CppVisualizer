@@ -1,0 +1,89 @@
+# 引継ぎ（2026-11-26。JavaVisualizer のセッションから）
+
+このリポジトリは、JavaVisualizer の作業（Phase 0〜5 と公開、テストのルーチン作り）を終えたセッションで作った。次のセッションは、この文書を読んで Phase 0 から始める。
+
+## 1. いまの状態
+
+- `../CppVisualizer` を作り、`git init`・`npm install` まで済んでいる（`@lezer/cpp` 1.1.6・`@codemirror/lang-cpp` 6.0.3・共通コアと画面は兄弟ディレクトリの worktree を `file:` で参照）
+- 文書：[CLAUDE.md](../CLAUDE.md)（方針・注意・ルーチン）、[development-plan.md](development-plan.md)（フェーズ計画・Phase 0 で決めること）、この文書
+- **コードはまだない**。`docs/adr/` も空
+- GitHub のリポジトリ `tntetsu/CppVisualizer` は **private** で作った（公開するかは、JavaVisualizer と同じく Phase 4 のあとに決める）
+
+Phase 0 の前に分かっていること：
+
+- `@lezer/cpp` は、C の基本（配列・ポインタ・構造体・`malloc`・`printf`）と C++ の基本（クラス・参照・`new`/`delete`・`vector`・`cout`）を構文エラーなしで読める
+- C で `new`・`class` を変数名にしたプログラム（`int new = 1;`）は読めない（構文エラーのノードになる）。扱いは Phase 0 で決める（development-plan 8 節の 5）
+
+## 2. 次のセッションの最初にやること
+
+1. **`gcc`・`g++`・`gdb` を入れる（人の作業）**：この環境（Ubuntu 24.04、WSL）には入っていない。入れるには `sudo` のパスワードが要るので、利用者に次を実行してもらう：
+   ```bash
+   sudo apt update && sudo apt install -y build-essential gdb
+   ```
+   入ったことを `gcc --version`・`g++ --version`・`gdb --version` で確かめる。CI（`ubuntu-latest`）には `gcc`・`g++` は最初から入っている（`gdb` は入れる手順が要る）
+2. CLAUDE.md・development-plan.md を読む。JavaVisualizer の `docs/phase0-report.md`（Phase 0 の報告書の形）と `CLAUDE.md` の「Java で分かったこと」も読む
+3. **Phase 0（スパイク）**を、次の順で進める（JavaVisualizer の Phase 0 と同じ流れ）：
+   1. `@lezer/cpp` の木を見て、C の入門の構文がどう読めるかを確かめる（JavaVisualizer の Phase 0 の `@lezer/java` の評価と同じ）
+   2. メモリのモデルを決める（development-plan 3.1 節）。小さく試してから ADR-002 にする
+   3. `parse.js`（AST の変換）・`interpreter.js`（評価器）・`memory.js` を、変数・`if`・`for`・関数・配列・ポインタ・`printf` が動くところまで作る
+   4. 共通コア（`Recorder`・`TraceDebugger`）と画面（言語プロファイル）に載せて、全 12 タブを見る。足りないもの（ポインタの矢印など）を洗い出す
+   5. `gcc` との比較テスト（出力）と、`gdb` での変数の状態の取り出しを試す
+   6. 報告書（`docs/phase0-report.md`）に、Go / No-Go と、Phase 1 で画面に足すものを書く
+
+## 3. JavaVisualizer から写すもの
+
+ファイルを写して、C/C++ 用に直すのが早い。直すときの注意も書く。
+
+| 役割 | JavaVisualizer のファイル | 写すときの注意 |
+|---|---|---|
+| ビルド | `scripts/build.mjs` | サイトを 2 つ（`web/` に C++、`web/c/` に C）にする。サンプルも 2 組 |
+| エンジンだけで実行 | `scripts/run.mjs` | |
+| 全サンプル × 全タブのスクリーンショットとブラウザのエラー | `scripts/capture-spike.mjs` | ポートを変える（Java は 8126・8127 を使っている） |
+| 画面の回帰テスト | `scripts/capture-dom.mjs`（`npm run test:dom`） | そのまま使える（HEAD を git worktree にビルドして並べる）。座標・px を取り除く正規化もそのまま |
+| カバレッジの抜けの確認 | `scripts/coverage-check.mjs`（`npm run coverage:check`）、`tests/coverage-allowlist.json` | そのまま使える。allowlist は空（`{}`）から始める |
+| 本物との比較（出力・例外・コンパイルエラー） | `tests/oracle.test.js`、`tests/tools/java-oracle.js` | `java Main.java` を `gcc` でのコンパイルと実行に置き換える。`tests/cases/*.c`・`tests/compile-errors/*.c` に足すと自動で比較に入る形にする |
+| 変数の状態の比較 | `tests/line-state.test.js`、`tests/tools/TraceStates.java`（JDI）、`tests/tools/state-changes.js` | JDI の代わりに `gdb`。チェックポイントは「同じフレームで行が変わった最初の enter のイベント」と、メソッドに入った・抜ける所、呼んだ先から戻った所（行の途中）。値の書き方は両側でそろえる |
+| 書式の大量比較 | `tests/format.test.js`、`tests/tools/FormatEcho.java` | `printf` の C の書式（`%g`・`%e` など）に直す |
+| 英語の文面の漏れ | `tests/messages-en.test.js`、`src/engine/messages-en.js` | エラーを作る場所で日本語と英語（`gcc` の文面）を対にする |
+| ADR の例のテスト | `tests/adr-examples.test.js` | |
+| 本物と比べられない所の形のテスト | `tests/value-model.test.js` | 画面への値の見せ方（`valueModel`）、`%p` のアドレスの形など |
+| デバッガー（ノードの分類） | `src/engine/java-debugger.js` | 「人」のステップで止まる所（`stopOnExit`・`call` など）。下の 4 節の注意 |
+| 言語プロファイル | `src/lang/java.js`、`src/register-java.js`、`src/app.js` | C と C++ の 2 つ |
+| CI とデプロイ | `.github/workflows/deploy.yml` | push ではテスト（`npm run coverage:check`）とビルドだけ、公開は手動（workflow_dispatch）。ビルドとデプロイは別のジョブにする。`gcc`・`gdb` を入れる手順を足す |
+
+## 4. JavaVisualizer で分かったこと（同じ失敗を避ける）
+
+画面・共通コアとの組み合わせ：
+
+- コード表示のオレンジ（評価中の式）は、トレースのイベントの `end` で決まる。**`end` は式にだけ付け、文には付けない**
+- 「人」のステップで止まってほしい所（ループ変数への代入・例外を捕まえた所など）は、専用のノード（`LoopBinding`・`CatchBinding` など）として記録し、ノードの分類（`stopOnExit`）と言語プロファイルの `traceRowTypes` に入れる
+- 共通コアの「人」のステップは、**呼び出しの直後のノードを本体の始まり**とみなす。本体の最初のノードがそれ自身呼び出しだと止まらない（Java では、ラムダ式の本体を `LambdaBody` で包み、組み込みのメソッドから呼ぶ 1 回を `LambdaCall` にして直した。ADR-010）。C の関数ポインタ・`qsort` の比べる関数で同じことが起きる
+- 画面が ESTree の名前で特別な扱いをしていることがある（制御フローのビューは `ArrowFunctionExpression` を、変数に入れたときだけ別の関数として描く）。合わないときは別の名前にする
+- トレースのイベントの値は、その時点で複製して記録する（共通コアの ADR-017）。値の表現に新しい種類（ポインタ・構造体など）を足したら、スナップショットの複製（`createCloner` に渡す hook）にも足す。不変の値は複製しない
+- 画面への値の見せ方（`valueModel`）は、ビューが `kind`（`sequence` は JS の配列であること）・`entries`・`label`・`brackets` などを尋ねる。値の種類を足したら全部に足し、`tests/value-model.test.js` で決めた形をテストにする
+
+本物との比較：
+
+- 期待値は人が書かず、本物の処理系に出させる。入力のプログラムは、機能の境目を狙って書く（Java の `HashMap` では、表が広がる所・1 か所に 9 個集まる所）
+- 変数の状態の比較では、本物の側のぶれ（JDK の中から呼ばれるラムダ式のフレームが 2 回記録される、など）は、両側で比べない所を決めて記録する。比べる道具（JDI 側）にも誤りがありうる（JDK のクラスのフレームを記録していた、`keySet()` の中身を書けていなかった）
+- 本物の値と違うことにしたもの（ハッシュ値・`Math.random()`）は、形（書き方）と「何度実行しても同じ」をテストにする。C では `%p` のアドレス・`rand()`・未初期化の値が当たる
+- **カバレッジの抜けにテストを足すと、本物との食い違いがよく見つかる**（Java では 9 件。例外の文面・`printf` の途中までの出力・`Math.round(int)` の型など）。早いうちから `coverage:check` を回す
+
+静的な検査：
+
+- エラーを作る場所で、日本語の説明と本物の英語の文面を対にする（`compileError(日本語, loc, 英語)`）
+- 型が分からない式は `null` とし、検査を見送る（誤ってエラーにしない）
+- メソッドの呼び出しは、受け手の型を引数より先に求める（引数の中のラムダ式の型に使った。ADR-011）
+
+進め方：
+
+- フェーズごとに ADR と報告書を書き、CLAUDE.md と development-plan のステータスを更新する
+- コミット・プッシュ・公開は、利用者に確認してから（「お願いします」と言われたら、その回の分を進める）
+- 時間のかかるもの（`test:dom` は約 5 分）は、ローカルで動くスクリプトなので、クレジットの心配は小さい。結果は最後の数行だけを読む
+
+## 5. 兄弟リポジトリ（2026-11-26 時点）
+
+- 共通コア：`../JSInterpreter-core`（JSInterpreter の `feature/interp-core`）。タグ `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`
+- 画面：`../JSVisualizer-multilang`（JSVisualizer の `feature/multilang`。最新 88da21c）。タグ `multilang-2026.11.26.2`
+- C のために画面・共通コアを変えたら、新しいタグを付け、JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs`）・Python 版・Java 版（JavaVisualizer の `npm test`・`npm run test:dom`）が変わらないことを確かめる
+- PyVisualizer の `docs/multilang-plan.md` 4.3 節から、このリポジトリの計画書へのリンクを足す（「各リポジトリの計画書を作ったら、この文書からはその計画書へリンクする」の決まり。PyVisualizer の main を変えるので、利用者に確認してから）
