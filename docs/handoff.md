@@ -4,7 +4,8 @@
 
 **Phase 0（スパイク）は済み。Go**（[phase0-report.md](phase0-report.md)、ADR-001〜004）。次のセッションは **Phase 1** から。
 
-- コードはコミット前（利用者の確認待ち）。最初のコミットが済んだら、`npm run test:dom` が使える（HEAD と比べる）
+- Phase 0 のコードはコミット済み（abf15b3。push はしていない）。`npm run test:dom` が使える（HEAD と比べる）
+- PyVisualizer の `docs/multilang-plan.md` 4.3 節から、このリポジトリの計画書へのリンクを足した（PyVisualizer の main、c4d875c。push はしていない）
 - テスト：`npm test` 197 件（gcc・gdb の結果は `tests/.cache/` に残すので 2 回目から数秒）。`npm run coverage:check` は行 99.1%、通っていない 26 行はすべて理由を登録済み
 - 画面・共通コアは **変えていない**（タグ `multilang-core-2026.11.25.2`・`multilang-2026.11.26.2` のまま）
 
