@@ -1,0 +1,108 @@
+/**
+ * value-model.test.js — 本物と比べられない所の、決めた形のテスト
+ *
+ * 画面への値の見せ方（言語プロファイルの valueModel。Phase 0 の仮の形）、%p のアドレスの書き方、
+ * エラーの英語表示の切り替え。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cValueModel as vm, localizeCError } from '../src/lang/c.js';
+import { runC, CDebugger } from '../src/engine/c-debugger.js';
+
+const prog = (body, pre = '') => `#include <stdio.h>\n#include <stdlib.h>\n${pre}\nint main(void) {\n${body}\n    return 0;\n}\n`;
+const out = (src) => Buffer.from(runC(src).stdout).toString();
+
+/** main の最後の時点の変数 */
+function lastVars(body, pre = '') {
+  const dbg = new CDebugger(prog(body, pre));
+  const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  return ev.frameEnvs.at(-1);
+}
+
+test('値の種類と書き方：int・double・char・bool・NULL・未初期化', () => {
+  const v = lastVars('    int i = 3;\n    double d = 2.5;\n    char c = \'A\';\n    _Bool b = 1;\n    int *p = NULL;\n    int u;');
+  assert.deepEqual([vm.kind(v.i), vm.literal(v.i)], ['number', '3']);
+  assert.deepEqual([vm.kind(v.d), vm.literal(v.d)], ['number', '2.5']);
+  assert.deepEqual([vm.kind(v.c), vm.literal(v.c)], ['string', "'A'"]);
+  assert.deepEqual([vm.kind(v.b), vm.literal(v.b)], ['bool', 'true']);
+  assert.deepEqual([vm.kind(v.p), vm.literal(v.p)], ['none', 'NULL']);
+  assert.deepEqual([vm.kind(v.u), vm.literal(v.u)], ['other', '?']);
+});
+
+test('配列・構造体・ポインタ', () => {
+  const v = lastVars('    int a[3] = {1, 2, 3};\n    struct P s = {4, 5};\n    int *q = &a[1];\n    int x = 1;\n    int *r = &x;\n    char t[3] = "hi";\n    long l = 10;',
+    'struct P { int x; int y; };');
+  assert.equal(vm.kind(v.a), 'sequence');
+  assert.equal(vm.label(v.a), 'int [3]');
+  assert.deepEqual(vm.brackets(v.a), ['{', '}']);
+  assert.equal(vm.kind(v.s), 'object');
+  assert.deepEqual(vm.entries(v.s).map(([k, x]) => [k, x]), [['x', 4], ['y', 5]]);
+  assert.equal(vm.label(v.s), 'struct P');
+  assert.equal(vm.length(v.s), 2);
+  assert.equal(vm.kind(v.q), 'object');
+  assert.equal(vm.label(v.q), 'int *');
+  assert.equal(vm.entries(v.q)[0][0], '→[1]');
+  assert.equal(vm.entries(v.q)[0][1], v.a);   // 同じ配列（同じ複製）を指す
+  assert.deepEqual([vm.kind(v.r), vm.literal(v.r)], ['string', '&x']);
+  assert.deepEqual(vm.entries(v.t).map(([, x]) => vm.literal(x)), ["'h'", "'i'", "'\\0'"]);
+  assert.equal(vm.literal(v.l), '10');
+});
+
+test('malloc の領域・解放した領域の見出し', () => {
+  const dbg = new CDebugger(prog('    int *p = malloc(sizeof(int) * 2);\n    free(p);\n    int z = 0;'));
+  const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(vm.label(vm.entries(ev.frameEnvs.at(-1).p)[0][1]), 'malloc int [2] (freed)');
+});
+
+test('%p はアドレスを 16 進で書き、NULL は (nil)。実行のたびに同じ値', () => {
+  const src = prog('    int x = 1;\n    int *n = NULL;\n    printf("%p %p\\n", (void *)&x, (void *)n);');
+  const a = out(src);
+  assert.match(a, /^0x7ffc[0-9a-f]{8} \(nil\)\n$/);
+  assert.equal(out(src), a);
+});
+
+test('エラーの英語表示（gcc の文面）と、日本語のまま', () => {
+  let msg;
+  try { runC(prog('    int y = x;')); } catch (e) { msg = e.message; }
+  assert.equal(localizeCError(msg, 'ja'), msg);
+  assert.equal(localizeCError(msg, 'en'), "Compile error (line 5): 'x' undeclared (first use in this function)");
+});
+
+test('まだ対応していない printf・scanf の書式は、説明して止まる', () => {
+  assert.throws(() => runC(prog('    int n;\n    printf("%n", &n);')), /printf の書式 %n はまだ対応していません/);
+  assert.throws(() => runC(prog('    int n;\n    scanf("%x", &n);'), { stdin: '1' }), /scanf の書式 %x はまだ対応していません/);
+});
+
+test('値の見せ方の細部：書けない文字・スカラーの要素・ポインタ・構造体の見出し', () => {
+  const v = lastVars('    char c = 1;\n    struct P s = {1, 2};\n    int a[2] = {0};\n    int *q = a;\n    double h = 0.5;', 'struct P { int x; int y; };');
+  assert.equal(vm.literal(v.c), "'\\x01'");
+  assert.deepEqual(vm.entries(v.h), []);
+  assert.equal(vm.length(v.h), 0);
+  assert.equal(vm.length(v.q), 1);
+  assert.equal(vm.shortLabel(v.q), 'int *');
+  assert.equal(vm.shortLabel(v.a), 'int [2]');
+  assert.deepEqual(vm.brackets(v.s), ['struct P{', '}']);
+  assert.deepEqual(vm.brackets(v.q), ['(', ')']);
+  assert.equal(vm.kind(Symbol.iterator), 'other');
+  assert.equal(vm.literal(Symbol.iterator), 'Symbol(Symbol.iterator)');
+  assert.equal(vm.label({}), 'Object');
+  assert.equal(vm.shortLabel({}), 'Object');
+  assert.deepEqual(vm.brackets({}), ['{', '}']);
+});
+
+test('言語プロファイルの形（画面に渡すもの）', async () => {
+  const { createCProfile } = await import('../src/lang/c.js');
+  const p = createCProfile({ a: { label: 'A', code: 'int main(void) { return 0; }' } });
+  assert.equal(p.id, 'c');
+  assert.equal(p.defaultSample, 'a');
+  assert.deepEqual(p.sampleGroups, [{ label: '─ Samples ─', keys: ['a'] }]);
+  assert.ok(p.editorExtension());
+  assert.ok(p.traceRowTypes.exit.includes('CaseMatch'));
+  assert.equal(p.varType('x', { varTypes: { x: 'int' } }, []), 'int');
+  assert.equal(p.varType('g', null, [{ globalTypes: { g: 'double' } }]), 'double');
+  assert.equal(p.varType('z', null, []), null);
+  // コード表示の色分け：文字列の中の // をコメントにしない
+  const [str, com] = p.syntaxTokens;
+  assert.deepEqual('printf("a//b"); // c'.match(str.re), ['"a//b"']);
+  assert.deepEqual('printf("a//b"); // c'.replace(str.re, '').match(com.re), ['// c']);
+});

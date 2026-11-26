@@ -1,0 +1,9 @@
+{
+  "default": "01_fibonacci",
+  "groups": [
+    { "label": "─ Recursion ─", "items": [["01_fibonacci", "Fibonacci"], ["02_factorial", "Factorial"], ["14_binary_tree", "Binary Tree"]] },
+    { "label": "─ Loops ─", "items": [["03_euclid_loop", "Euclid (loop)"], ["13_fibonacci_dp", "Fibonacci (DP)"]] },
+    { "label": "─ Search & Sort ─", "items": [["08_binary_search", "Binary Search"], ["05_bubble_sort", "Bubble Sort"], ["10_merge_sort", "Merge Sort"]] },
+    { "label": "─ Pointers & Memory ─", "items": [["30_pointers_swap", "Pointers (swap)"], ["31_strings", "Strings"], ["32_malloc_array", "malloc array"], ["33_struct", "Struct"], ["19_linked_list", "Linked List"]] }
+  ]
+}

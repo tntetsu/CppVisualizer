@@ -1,0 +1,106 @@
+/**
+ * adr-examples.test.js — ADR の「利用者に見える例」（docs/adr/ADR-001〜004）
+ *
+ * 例は実装用語なしで ADR に書き、同じ例をここでテストにする（テスト名に ADR 番号）。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CDebugger, runC } from '../src/engine/c-debugger.js';
+import { cValueModel as vm } from '../src/lang/c.js';
+
+const prog = (body, pre = '') => `#include <stdio.h>\n#include <stdlib.h>\n${pre}\nint main(void) {\n${body}\n    return 0;\n}\n`;
+const stdout = (src) => Buffer.from(runC(src).stdout).toString();
+/** humanStep で止まった各時点の、main の変数の書き方 */
+function stopsWithVars(src) {
+  const dbg = new CDebugger(src);
+  const out = [];
+  while (!dbg.humanStep().done) {
+    const e = dbg.getCurrentEvent();
+    const vars = e.frameEnvs.at(-1) ?? {};
+    out.push({ line: e.loc.line, fn: e.callStack.at(-1)?.name, vars: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, vm.literal(v)])) });
+  }
+  return out;
+}
+const runError = (src) => { try { runC(src); } catch (e) { return e; } assert.fail('止まらなかった'); };
+
+test('ADR-001 例 1：*p = 1 は「p が指す先に 1 を入れる」と読む（@lezer/cpp の木の読み方ではない）', () => {
+  assert.equal(stdout(prog('    int x = 0;\n    int *p = &x;\n    *p = 1;\n    printf("%d\\n", x);')), '1\n');
+});
+
+test('ADR-001 例 2：(double)a / b は小数の割り算、sizeof a / sizeof a[0] は要素の数', () => {
+  assert.equal(stdout(prog('    int a = 7, b = 2;\n    printf("%.1f\\n", (double)a / b);\n    int arr[5];\n    printf("%zu\\n", sizeof arr / sizeof arr[0]);')), '3.5\n5\n');
+});
+
+test('ADR-001 例 3：C では new・class を変数名にできる', () => {
+  assert.equal(stdout(prog('    int new = 2, class = 3;\n    printf("%d\\n", new * class);')), '6\n');
+});
+
+test('ADR-002 例 1：宣言しただけの変数は ? と表示され、読むと説明して止まる', () => {
+  const stops = stopsWithVars(prog('    int y;\n    int z = 1;'));
+  assert.equal(stops.find(s => s.line === 6).vars.y, '?');
+  const e = runError(prog('    int y;\n    int z = 1;\n    z = y + 1;'));
+  assert.match(e.message, /実行時エラー（7行目）: 値を入れていない変数 y を読みました/);
+});
+
+test('ADR-002 例 2：char の配列は 1 文字ずつ、最後の \\0 まで表示される', () => {
+  const dbg = new CDebugger(prog('    char s[] = "hi";\n    int n = 0;'));
+  const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.deepEqual(vm.entries(ev.frameEnvs.at(-1).s).map(([, c]) => vm.literal(c)), ["'h'", "'i'", "'\\0'"]);
+});
+
+test('ADR-002 例 3：int *p = &x; *p = 5; のあと x は 5。p は &x と表示される', () => {
+  const stops = stopsWithVars(prog('    int x = 1;\n    int *p = &x;\n    *p = 5;'));
+  const last = stops.at(-1).vars;
+  assert.deepEqual([last.x, last.p], ['5', '&x']);
+});
+
+test('ADR-002 例 4：sizeof は本物（64 ビットの Linux の gcc）と同じ', () => {
+  assert.equal(stdout(prog('    printf("%zu %zu %zu %zu\\n", sizeof(int), sizeof(long), sizeof(int *), sizeof(struct S));', 'struct S { char c; int i; double d; };')), '4 8 8 16\n');
+});
+
+test('ADR-002 例 5：free したあとの領域は (freed) と表示される', () => {
+  const dbg = new CDebugger(prog('    int *p = malloc(sizeof(int));\n    *p = 3;\n    free(p);\n    int z = 0;'));
+  const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  const box = vm.entries(ev.frameEnvs.at(-1).p)[0][1];
+  assert.match(vm.label(box), /\(freed\)$/);
+});
+
+test('ADR-003 例 1：Point m = mid(p, q); の m は、mid が値を返してから表示される', () => {
+  const src = prog('    Point p = {0, 0}, q = {4, 2};\n    Point m = mid(p, q);', 'typedef struct { int x; int y; } Point;\nPoint mid(Point a, Point b) {\n    Point r = {(a.x + b.x) / 2, (a.y + b.y) / 2};\n    return r;\n}');
+  const dbg = new CDebugger(src);
+  const inMid = dbg.trace.filter(e => e.callStack.at(-1)?.name === 'mid');
+  assert.ok(inMid.length > 0);
+  for (const e of inMid) assert.equal('m' in (e.frameEnvs[0] ?? {}), false);
+  const stops = stopsWithVars(src);
+  assert.equal(stops.find(s => s.fn === 'main' && 'm' in s.vars)?.line, 10);
+});
+
+test('ADR-003 例 2：関数の引数は左から順に評価する（gcc は右から。順序に頼るプログラムは書かない）', () => {
+  assert.equal(stdout(prog('    printf("%d %d\\n", f(1), f(2));', 'int f(int n) {\n    printf("f(%d) ", n);\n    return n;\n}')), 'f(1) f(2) 1 2\n');
+});
+
+test('ADR-003 例 3：switch は当てはまった case の行で止まる', () => {
+  const stops = stopsWithVars(prog('    int k = 2;\n    switch (k) {\n        case 1:\n            k = 10;\n            break;\n        case 2:\n            k = 20;\n            break;\n    }'));
+  assert.deepEqual(stops.map(s => s.line).slice(0, 3), [5, 10, 11]);
+});
+
+test('ADR-004 例 1：配列の範囲の外は、その行で説明して止まる（それまでの出力は残る）', () => {
+  const e = runError(prog('    int a[3] = {1, 2, 3};\n    printf("start\\n");\n    a[3] = 4;'));
+  assert.match(e.message, /^実行時エラー（7行目）: 配列 a の範囲の外（添字 3）を書き込もうとしました。添字は 0 から 2 までです/);
+  assert.equal(Buffer.from(e.stdout).toString(), 'start\n');
+});
+
+test('ADR-004 例 2：int のあふれは説明して止まる', () => {
+  const e = runError(prog('    int x = 2147483647;\n    x = x + 1;'));
+  assert.match(e.message, /int の計算があふれました（2147483647 \+ 1 は int の範囲/);
+});
+
+test('ADR-004 例 3：free した領域を使うと説明して止まる', () => {
+  const e = runError(prog('    int *p = malloc(sizeof(int));\n    free(p);\n    *p = 1;'));
+  assert.match(e.message, /free で解放した領域を書き換えようとしました/);
+});
+
+test('ADR-004 例 4：コンパイルエラーは、英語表示では gcc と同じ文面', () => {
+  const e = runError(prog('    int x = 1;\n    printf("%d\\n", y);'));
+  assert.equal(e.gcc, "'y' undeclared (first use in this function)");
+});

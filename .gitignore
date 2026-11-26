@@ -10,3 +10,6 @@ web/
 *.tmp.mjs
 a.out
 *.o
+
+# 本物の gcc の結果のキャッシュ（tests/tools/gcc-oracle.js）
+tests/.cache/

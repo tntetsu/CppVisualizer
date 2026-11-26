@@ -1,0 +1,286 @@
+/**
+ * memory.js — C のメモリのモデル（ADR-002）
+ *
+ * **オブジェクト単位のモデル**：変数・配列・malloc の 1 回ごとに 1 つの「箱」（ブロック）を作る。
+ * ポインタは「箱＋ずれ（バイト）」。箱の中は型のとおりの木（配列は JS の配列、構造体はフィールドの表）で、
+ * ずれと型から、指している要素を探す（locate）。範囲の外・解放後・スコープを抜けた後の使用を確実に見つけられる。
+ *
+ * 値の持ち方（スナップショットと画面のため、共通コアの deepClone で複製できる形）：
+ * | C の値 | JS の値 |
+ * |---|---|
+ * | char・signed char・unsigned char | CChar（不変。画面で 'a' と書くため） |
+ * | _Bool（bool） | JS の boolean |
+ * | short・int・unsigned int | JS の number |
+ * | long・unsigned long・long long | BigInt |
+ * | float・double | JS の number（float は Math.fround で丸める） |
+ * | ポインタ | CPtr { __type__: 'CPtr', base, offset, to }。ヌルポインタは null |
+ * | 配列 | JS の配列（__c に型・番号・置き場所） |
+ * | 構造体 | { __type__: 'CStruct', __c, fields } |
+ * | まだ値を入れていない | UNINIT |
+ *
+ * スカラーの変数（int x）は、スコープの束縛にそのまま値を置く（画面がそのまま読める）。&x は、変数を指す
+ * CVarRef { __type__: 'CVarRef', scope, name } を箱にしたポインタ。配列・構造体の変数は、束縛に箱そのものを置く。
+ */
+import { CRuntimeError } from './errors.js';
+import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType } from './types.js';
+
+/** まだ値を入れていない（初期化していない）印。画面では ? */
+class Uninit {
+  toString() { return '?'; }
+}
+export const UNINIT = Object.freeze(new Uninit());
+
+/** char の値（文字コード、-128〜127 または 0〜255）。画面で 'a' と書くため、ほかの整数と分けて持つ */
+export class CChar {
+  constructor(code) {
+    this.code = code;
+    Object.freeze(this);
+  }
+}
+
+// ── 箱 ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * 箱の番号と、見せかけのアドレス。本物のアドレスとは違う（%p の値は本物と比べない）。
+ * スタックは上から下へ、ヒープは下から上へ。実行のたびに同じ値になる。
+ */
+export class Allocator {
+  constructor() {
+    this.nextId = 1;
+    this.stackTop = 0x7ffc_0000_2000;
+    this.heapTop = 0x5555_5555_92a0;
+    this.staticTop = 0x5555_5555_8010;
+    this.heapBlocks = [];
+  }
+
+  address(region, size) {
+    if (region === 'stack') {
+      this.stackTop -= Math.ceil(Math.max(size, 1) / 16) * 16;
+      return this.stackTop;
+    }
+    if (region === 'heap') {
+      const a = this.heapTop;
+      this.heapTop += Math.ceil((size + 16) / 16) * 16;
+      return a;
+    }
+    const a = this.staticTop;
+    this.staticTop += Math.ceil(Math.max(size, 1) / 16) * 16;
+    return a;
+  }
+
+  meta(type, region, name) {
+    return { ctype: type, id: this.nextId++, region, name, addr: this.address(region, type.size), dead: false, freed: false };
+  }
+}
+
+/**
+ * 型 type の値を入れる場所（配列・構造体は箱、スカラーは値）を作る。
+ * @param {'uninit'|'zero'} fill
+ * @param {object|null} meta 一番外の箱の情報（Allocator.meta）。中の配列・構造体は型だけを持つ
+ */
+export function makeStorage(type, fill, meta = null) {
+  if (isArray(type)) {
+    const arr = new Array(type.length);
+    for (let i = 0; i < type.length; i++) arr[i] = makeStorage(type.of, fill);
+    arr.__c = meta ?? { ctype: type };
+    return arr;
+  }
+  if (isStruct(type)) {
+    const fields = {};
+    for (const f of type.fields) fields[f.name] = makeStorage(f.type, fill);
+    return { __type__: 'CStruct', __c: meta ?? { ctype: type }, fields };
+  }
+  return fill === 'zero' ? zeroOf(type) : UNINIT;
+}
+
+/** スカラーの型の 0 の値 */
+export function zeroOf(type) {
+  if (type === T.bool) return false;
+  if (isCharType(type)) return new CChar(0);
+  if (isInteger(type)) return type.size === 8 ? 0n : 0;
+  if (isFloating(type)) return 0;
+  return null;   // ポインタ（配列・構造体は makeStorage で 0 にする）
+}
+
+export const isContainer = (v) => Array.isArray(v) ? !!v.__c : v?.__type__ === 'CStruct';
+export const isPtr = (v) => v?.__type__ === 'CPtr';
+export const isVarRef = (v) => v?.__type__ === 'CVarRef';
+
+/** 配列・構造体の値を深く複製する（構造体の代入・値渡し）。meta は新しい箱のもの（null なら中身の型だけ） */
+export function copyAggregate(v, meta = null) {
+  if (Array.isArray(v)) {
+    const arr = v.map(x => (isContainer(x) ? copyAggregate(x) : x));
+    arr.__c = meta ?? { ctype: v.__c.ctype };
+    return arr;
+  }
+  const fields = {};
+  for (const [k, x] of Object.entries(v.fields)) fields[k] = isContainer(x) ? copyAggregate(x) : x;
+  return { __type__: 'CStruct', __c: meta ?? { ctype: v.__c.ctype }, fields };
+}
+
+/** 構造体・配列の中身を、別の同じ型の値の中身で置き換える（箱は同じまま） */
+export function assignAggregate(dst, src) {
+  if (Array.isArray(dst)) {
+    for (let i = 0; i < dst.length; i++) {
+      if (isContainer(dst[i])) assignAggregate(dst[i], src[i]); else dst[i] = src[i];
+    }
+    return;
+  }
+  for (const k of Object.keys(dst.fields)) {
+    if (isContainer(dst.fields[k])) assignAggregate(dst.fields[k], src.fields[k]); else dst.fields[k] = src.fields[k];
+  }
+}
+
+// ── ポインタ ───────────────────────────────────────────────────────────────────
+
+export function makePtr(base, offset, to) {
+  return { __type__: 'CPtr', base, offset, to };
+}
+
+/** 変数を指す箱（&x の x）。scope.refs に 1 つだけ作る（同じ変数を指すポインタは同じ箱を指す） */
+export function varRef(scope, name, type, alloc) {
+  let r = scope.refs.get(name);
+  if (!r) {
+    r = { __type__: 'CVarRef', scope, name, ctype: type, addr: alloc.address('stack', type.size), id: alloc.nextId++ };
+    scope.refs.set(name, r);
+  }
+  return r;
+}
+
+/** 箱の名前（エラーの説明に使う） */
+function blockName(base) {
+  if (isVarRef(base)) return `変数 ${base.name}`;
+  const m = base.__c;
+  if (m.region === 'heap') return 'malloc で確保した領域';
+  if (m.region === 'rodata') return '文字列リテラル';
+  return m.name ? `配列 ${m.name}` : '配列';
+}
+
+/** 箱の見せかけのアドレス */
+export function blockAddr(base) {
+  return isVarRef(base) ? base.addr : base.__c.addr;
+}
+
+/** ポインタのアドレス（%p・比べる演算） */
+export function ptrAddr(p) {
+  return p === null ? 0 : blockAddr(p.base) + p.offset;
+}
+
+/** 箱がまだ使えるか（解放・スコープの終わりを調べる） */
+function checkAlive(base, loc, writing) {
+  if (isVarRef(base)) {
+    if (base.scope.dead) {
+      throw new CRuntimeError('dangling', `関数・ブロックが終わって、なくなった変数 ${base.name} を、ポインタを通して${writing ? '書き換えよう' : '読もう'}としました`, loc,
+        `stack-use-after-return: ${writing ? 'WRITE' : 'READ'} of variable '${base.name}' after its scope ended`);
+    }
+    return;
+  }
+  const m = base.__c;
+  if (m.freed) {
+    throw new CRuntimeError('use-after-free', `free で解放した領域を${writing ? '書き換えよう' : '読もう'}としました（解放したあとは使えません）`, loc,
+      `heap-use-after-free: ${writing ? 'WRITE' : 'READ'} of freed memory`);
+  }
+  if (m.dead) {
+    throw new CRuntimeError('dangling', `関数・ブロックが終わって、なくなった${blockName(base)}を、ポインタを通して${writing ? '書き換えよう' : '読もう'}としました`, loc,
+      `stack-use-after-return: ${writing ? 'WRITE' : 'READ'} of '${m.name}' after its scope ended`);
+  }
+  if (m.region === 'rodata' && writing) {
+    throw new CRuntimeError('other', '文字列リテラル（"…"）の中身は書き換えられません（char s[] = "…" の配列にすると書き換えられます）', loc,
+      'attempt to write to a string literal (read-only memory)');
+  }
+}
+
+/** 同じ大きさの整数どうし（int と unsigned int）は、同じ場所を読み書きしてよい */
+function compatible(have, want) {
+  if (sameType(have, want)) return true;
+  if (isInteger(have) && isInteger(want) && have.size === want.size) return true;
+  if (isPointer(have) && isPointer(want)) return true;
+  return false;
+}
+
+/**
+ * ポインタ p が指す、型 want の場所（左辺値）を探す。
+ * @returns {{ get: () => any, set: (v: any) => void, type, where: string }}
+ */
+export function locate(p, want, loc, { writing = false } = {}) {
+  if (p === null) {
+    throw new CRuntimeError('null', 'ヌルポインタ（NULL）が指す先を使おうとしました（どこも指していないポインタです）', loc,
+      'SEGV on unknown address 0x000000000000 (null pointer dereference)');
+  }
+  if (p === UNINIT) {
+    throw new CRuntimeError('uninit', '値を入れていないポインタが指す先を使おうとしました', loc, 'use of uninitialized pointer');
+  }
+  const base = p.base;
+  checkAlive(base, loc, writing);
+  if (isVarRef(base)) {
+    if (p.offset === 0 && !compatible(base.ctype, want)) throw punning(base.ctype, want, loc, writing);
+    if (p.offset !== 0 || !compatible(base.ctype, want)) outOfRange(base, p.offset, want, loc, writing);
+    const scope = base.scope;
+    return { get: () => scope.bindings.get(base.name), set: (v) => scope.bindings.set(base.name, v), type: base.ctype, where: base.name };
+  }
+  return descend(base, base, base.__c.ctype, p.offset, want, loc, writing, base.__c.name ?? '');
+}
+
+function descend(block, obj, type, off, want, loc, writing, path) {
+  if (off === 0 && compatible(type, want) && (isArray(type) || isStruct(type))) {
+    return { get: () => obj, set: (v) => assignAggregate(obj, v), type, where: path };
+  }
+  if (isArray(type)) {
+    const es = type.of.size;
+    const i = Math.floor(off / es);
+    if (i < 0 || i >= type.length) outOfRange(block, off, want, loc, writing, { index: i, length: type.length, type, path });
+    return child(block, obj, i, type.of, off - i * es, want, loc, writing, `${path}[${i}]`);
+  }
+  if (isStruct(type)) {
+    const f = type.fields.find(x => x.offset <= off && off < x.offset + x.type.size);
+    if (!f) outOfRange(block, off, want, loc, writing);
+    return child(block, obj.fields, f.name, f.type, off - f.offset, want, loc, writing, `${path}.${f.name}`);
+  }
+  outOfRange(block, off, want, loc, writing);
+}
+
+function child(block, holder, key, type, off, want, loc, writing, path) {
+  if (isArray(type) || isStruct(type)) return descend(block, holder[key], type, off, want, loc, writing, path);
+  if (off !== 0 || !compatible(type, want)) throw punning(type, want, loc, writing);
+  return { get: () => holder[key], set: (v) => { holder[key] = v; }, type, where: path };
+}
+
+/** 型の違うポインタを通した読み書き（char * で int のバイトを読むなど。まだ対応していない） */
+function punning(type, want, loc, writing) {
+  return new CRuntimeError('other', `${typeName(type)} の場所を、${typeName(want)} として${writing ? '書き換えよう' : '読もう'}としました（型の違うポインタを通した読み書きは、まだ対応していません）`, loc,
+    `access to an object of type '${typeName(type)}' through a pointer to '${typeName(want)}' is not supported`);
+}
+
+/** 範囲の外の読み書き（未定義動作） */
+function outOfRange(block, off, want, loc, writing, info = null) {
+  const verb = writing ? '書き込もう' : '読もう';
+  if (info && isArray(info.type)) {
+    const name = info.path || blockName(block);
+    throw new CRuntimeError('out-of-bounds',
+      `${name.startsWith('配列') || name.startsWith('malloc') ? name : `配列 ${name}`} の範囲の外（添字 ${info.index}）を${verb}としました。添字は 0 から ${info.length - 1} までです`, loc,
+      `index ${info.index} out of bounds for type '${typeName(info.type)}'`);
+  }
+  throw new CRuntimeError('out-of-bounds', `${blockName(block)} の範囲の外を${verb}としました`, loc,
+    `${writing ? 'WRITE' : 'READ'} of size ${want.size} out of bounds of ${blockName(block) === '変数' ? 'variable' : 'object'} (offset ${off})`);
+}
+
+/** 文字列（char の並び）を '\0' まで読む（%s・strlen など） */
+export function readCString(p, loc) {
+  const codes = [];
+  for (let i = 0; ; i++) {
+    const lv = locate(i === 0 ? p : makePtr(p.base, p.offset + i, T.char), T.char, loc);
+    const v = lv.get();
+    if (v === UNINIT) {
+      throw new CRuntimeError('uninit', '文字列の中に、値を入れていない文字があります（文字列の終わりの \\0 がないかもしれません）', loc,
+        'use of uninitialized value in string');
+    }
+    const c = v.code;
+    if (c === 0) return codes;
+    codes.push(c & 0xff);
+  }
+}
+
+/** バイトの列（UTF-8）→ JS の文字列 */
+export function decodeBytes(codes) {
+  return new TextDecoder('utf-8').decode(new Uint8Array(codes));
+}

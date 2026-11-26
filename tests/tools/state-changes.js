@@ -1,0 +1,65 @@
+/**
+ * state-changes.js — CDebugger のトレースから、変数の状態の変化の列を作る（tests/line-state.test.js が使う）
+ *
+ * 本物の C 側（tests/tools/trace_states.py。gdb）と同じ時点・同じ書き方にする。
+ * 時点は JavaVisualizer の tests/tools/state-changes.js と同じ：フレームの最初のイベント、同じフレームで行が変わった
+ * 最初の enter のイベント、フレームを抜ける直前のイベント、呼んだ先から戻った最初のイベント。
+ * 変化は「そのフレームで最後に記録した値」と比べる（ブロックを抜けて見えなくなった変数の値も覚えておく。gdb と同じ）。
+ */
+import { CChar, UNINIT, isPtr } from '../../src/engine/memory.js';
+import { generalDigits } from '../../src/engine/format.js';
+
+/** trace_states.py の srepr と同じ書き方 */
+export function srepr(v, depth = 0) {
+  if (v === UNINIT) return '?';
+  if (v === null) return 'NULL';
+  if (isPtr(v)) return '<ptr>';
+  if (v instanceof CChar) return String(v.code);
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  if (typeof v === 'bigint') return v.toString();
+  if (typeof v === 'number') {
+    if (Number.isInteger(v) && !Object.is(v, -0) && Math.abs(v) < 2 ** 53) return String(v);
+    if (Number.isNaN(v)) return 'nan';
+    if (!Number.isFinite(v)) return v > 0 ? 'inf' : '-inf';
+    return (v < 0 || Object.is(v, -0) ? '-' : '') + generalDigits(Math.abs(v), 17);
+  }
+  if (Array.isArray(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
+  if (v?.__type__ === 'CStruct') {
+    if (depth >= 3) return '{…}';
+    return `{${v.__c.ctype.fields.map(f => `${f.name}=${srepr(v.fields[f.name], depth + 1)}`).join(', ')}}`;
+  }
+  return String(v);
+}
+
+/** CDebugger のトレースから、変数の状態の変化の列を作る */
+export function stateChanges(trace) {
+  const changes = [];
+  const prev = new Map();      // callId → 最後に記録した値
+  const lastLine = new Map();  // callId → 直前のイベントの行
+  const returnedTo = new Set(); // 呼んだ先から戻ってきて、まだ記録していないフレームの callId
+  for (let i = 0; i < trace.length; i++) {
+    const ev = trace[i];
+    if (ev.callDepth === 0 || !ev.callStack.length) continue;   // 関数の外（グローバル変数の初期化）
+    const frame = ev.callStack[ev.callStack.length - 1];
+    const key = frame.callId;
+    const next = trace[i + 1];
+    const first = !prev.has(key);
+    const leaving = !next || next.callDepth < ev.callDepth;
+    const newLine = ev.phase === 'enter' && lastLine.get(key) !== ev.loc.line;
+    if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);
+    if (i > 0 && trace[i - 1].callDepth > ev.callDepth) returnedTo.add(key);
+    const returned = returnedTo.has(key);
+    if (returned) returnedTo.delete(key);
+    if (!(first || leaving || newLine || returned)) continue;
+    const vars = ev.frameEnvs[ev.frameEnvs.length - 1] ?? {};
+    const old = prev.get(key) ?? {};
+    const cur = { ...old };
+    for (const k of Object.keys(vars).sort()) {
+      const s = srepr(vars[k]);
+      if (old[k] !== s) changes.push(`${frame.name}:${k}=${s}`);
+      cur[k] = s;
+    }
+    prev.set(key, cur);
+  }
+  return changes;
+}

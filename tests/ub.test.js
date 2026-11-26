@@ -1,0 +1,99 @@
+/**
+ * ub.test.js — 未定義動作を、まねずに見つけて止めることを確かめる（CLAUDE.md「未定義動作」）
+ *
+ * 本物の処理系では結果が決まらないので、gcc とは比べない。止まった種類（kind）・行・それまでの出力を確かめる。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runC, CDebugger } from '../src/engine/c-debugger.js';
+
+/** main の本体だけを書く */
+const prog = (body, pre = '') => `#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n${pre}\nint main(void) {\n${body}\n    return 0;\n}\n`;
+
+function ub(src) {
+  try {
+    runC(src);
+  } catch (e) {
+    return { kind: e.cause?.kind, line: e.cause?.loc?.line, message: e.message, out: Buffer.from(e.stdout ?? []).toString() };
+  }
+  assert.fail('未定義動作で止まらなかった');
+}
+
+const cases = [
+  ['配列の範囲の外に書く', prog('    int a[3];\n    for (int i = 0; i <= 3; i++) a[i] = i;'), 'out-of-bounds', 7],
+  ['配列の範囲の外を読む', prog('    int a[3] = {1, 2, 3};\n    printf("%d\\n", a[3]);'), 'out-of-bounds', 7],
+  ['malloc の範囲の外', prog('    int *p = malloc(sizeof(int) * 2);\n    p[2] = 1;'), 'out-of-bounds', 7],
+  ['解放後の使用', prog('    int *p = malloc(sizeof(int));\n    *p = 1;\n    free(p);\n    printf("%d\\n", *p);'), 'use-after-free', 9],
+  ['二重解放', prog('    int *p = malloc(sizeof(int));\n    free(p);\n    free(p);'), 'double-free', 8],
+  ['malloc していないものの free', prog('    int x = 1;\n    free(&x);'), 'bad-free', 7],
+  ['未初期化の変数の読み出し', prog('    int x;\n    printf("%d\\n", x + 1);'), 'uninit', 7],
+  ['未初期化の配列の要素', prog('    int a[3];\n    a[0] = 1;\n    int s = a[0] + a[1];'), 'uninit', 8],
+  ['ヌルポインタの参照', prog('    int *p = NULL;\n    *p = 3;'), 'null', 7],
+  ['構造体のヌルポインタの ->', prog('    struct P *p = NULL;\n    p->x = 1;', 'struct P { int x; };'), 'null', 7],
+  ['関数が終わった後のローカル変数', prog('    int *p = f();\n    printf("%d\\n", *p);', 'int *f(void) { int x = 5; return &x; }'), 'dangling', 7],
+  ['int のあふれ', prog('    int x = 2147483647;\n    x = x + 1;'), 'overflow', 7],
+  ['0 での割り算', prog('    int a = 1, b = 0;\n    printf("%d\\n", a / b);'), 'div-zero', 7],
+  ['文字列リテラルの書き換え', prog('    char *s = "abc";\n    s[0] = \'x\';'), 'other', 7],
+  ['\\0 のない文字列', prog('    char s[3] = {\'a\', \'b\', \'c\'};\n    printf("%s\\n", s);'), 'out-of-bounds', 7],
+  ['無限の再帰', prog('    f(1);', 'int f(int n) { return f(n + 1); }'), 'stack-overflow', null],
+  ['シフトの幅が大きすぎる', prog('    int s = 40;\n    int x = 1 << s;'), 'overflow', 7],
+  ['負の数の左シフト', prog('    int x = -1;\n    x = x << 1;'), 'overflow', 7],
+  ['int に入らない左シフト', prog('    int x = 1 << 31;'), 'overflow', 6],
+  ['long の符号の反転のあふれ', prog('    long x = -9223372036854775807L - 1;\n    x = -x;'), 'overflow', 7],
+  ['int に入らない小数の変換', prog('    double d = 1e20;\n    int x = (int)d;'), 'overflow', 7],
+  ['ヌルポインタに数を足す', prog('    int *p = NULL;\n    p = p + 1;'), 'null', 7],
+  ['値を入れていないポインタの参照', prog('    int *p;\n    *p = 1;'), 'uninit', 7],
+  ['値を入れていない文字の入った文字列', prog('    char s[4];\n    s[0] = \'a\';\n    printf("%s\\n", s);'), 'uninit', 8],
+  ['ブロックが終わった配列', prog('    int *p;\n    {\n        int a[2] = {1, 2};\n        p = a;\n    }\n    printf("%d\\n", *p);'), 'dangling', 11],
+  ['値を返さずに終わった関数の値を使う', prog('    int x = f(1);', 'int f(int n) {\n    if (n > 5) return 1;\n}'), 'other', 6],
+];
+
+for (const [name, src, kind, line] of cases) {
+  test(`未定義動作を見つける：${name}`, () => {
+    const r = ub(src);
+    assert.equal(r.kind, kind, r.message);
+    if (line) assert.equal(r.line, line, r.message);
+    assert.match(r.message, /^実行時エラー/);
+  });
+}
+
+test('未定義動作の直前までの出力とトレースが残る', () => {
+  const src = prog('    printf("before\\n");\n    int a[2] = {0};\n    a[5] = 1;');
+  const r = ub(src);
+  assert.equal(r.out, 'before\n');
+  try { new CDebugger(src); } catch (e) {
+    assert.ok(e.partialTrace.length > 0);
+    assert.equal(e.partialConsoleLogs.length, 1);
+  }
+});
+
+test('解放し忘れ（プログラムの終わりに知らせる）', () => {
+  const r = runC(prog('    int *p = malloc(sizeof(int) * 4);\n    p[0] = 1;'));
+  assert.deepEqual(r.leaks.map(l => l.bytes), [16]);
+});
+
+test('ポインタと整数の変換は、まだ対応していない（実行時に説明して止まる）', () => {
+  const r = ub(prog('    int x = 1;\n    long a = (long)&x;'));
+  assert.match(r.message, /ポインタを整数に変換/);
+});
+
+test('型の違うポインタを通した読み書きは、まだ対応していない（説明して止まる）', () => {
+  const r = ub(prog('    int x = 1;\n    char *c = (char *)&x;\n    printf("%d\\n", *c);'));
+  assert.equal(r.kind, 'other');
+  assert.match(r.message, /int の場所を、char として読もう/);
+});
+
+test('変数を指すポインタの範囲の外', () => {
+  const r = ub(prog('    int x = 1;\n    int *p = &x;\n    printf("%d\\n", p[1]);'));
+  assert.equal(r.kind, 'out-of-bounds');
+});
+
+test('整数をポインタに変換することは、まだ対応していない', () => {
+  const r = ub(prog('    int *p = (int *)1234;'));
+  assert.match(r.message, /整数をポインタに変換/);
+});
+
+test('自分の初期化子の中の自分（int x = x;）は、値がない', () => {
+  const r = ub(prog('    int x = x + 1;'));
+  assert.equal(r.kind, 'uninit');
+});

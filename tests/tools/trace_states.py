@@ -1,0 +1,185 @@
+# trace_states.py — 本物の C（gcc + gdb）で、行ごとのローカル変数の状態を取り出す（tests/line-state.test.js が使う）
+#
+#   gdb -batch -nx -x tests/tools/trace_states.py --args ./a.out
+#   （環境変数 TRACE_SRC にソースのファイル名、TRACE_STDIN に入力のファイル、TRACE_OUT に出力の JSON のファイル）
+#
+# JavaVisualizer の tests/tools/TraceStates.java（JDI）に当たる。main から `step` で 1 行ずつ進め、
+# 止まるたびに、いまのフレームのローカル変数（引数を含む）を読み、前回から変わったものを「関数名:変数名=値」として記録する。
+#
+# 値の書き方（tests/tools/state-changes.js と同じ）：
+#   整数・char・bool … 10 進の整数
+#   double・float   … %.17g
+#   ポインタ        … NULL / <ptr>（アドレスは本物と比べない）
+#   配列            … [1, 2, 3]
+#   構造体          … {x=1, y=2}（宣言の順）
+#   未初期化        … ?（コンパイルに -ftrivial-auto-var-init=pattern を付け、MALLOC_PERTURB_=1 で実行すると、
+#                      値を入れていない場所はすべて 0xFE の並びになる。それを ? と読む）
+#
+# 見える変数：そのフレームで、宣言の行をすでに通った変数（早い return で宣言を飛ばした変数は見えない）。
+# 宣言の行がいまの行と同じ変数（for (int i = 0; …) の i）は、その行の最初の命令（宣言の初期化）より後で
+# 止まったときだけ（for の i++ の所）。最初の命令で止まったときは、まだ宣言を実行していない（前の周の値が残っていることがある）。
+#
+# この環境の libc には行の情報があり、step で printf・malloc の中に入る。main.c の外で止まったら finish で戻り、
+# 戻った所が行の途中なら記録せずに次の行へ進める（エンジンの組み込みの関数はフレームを作らない）。
+import gdb
+import json
+import os
+
+SRC = os.path.basename(os.environ['TRACE_SRC'])
+STDIN = os.environ.get('TRACE_STDIN', '/dev/null')
+OUT = os.environ['TRACE_OUT']
+
+gdb.execute('set pagination off')
+gdb.execute('set confirm off')
+gdb.execute('set debuginfod enabled off')
+gdb.execute('set print elements 0')
+gdb.execute('set environment MALLOC_PERTURB_=1')
+
+changes = []
+error = None
+
+
+def is_pattern(v):
+    """値のバイトがすべて 0xFE（未初期化）か"""
+    t = v.type.strip_typedefs()
+    size = t.sizeof
+    try:
+        data = bytes(gdb.selected_inferior().read_memory(v.address, size)) if v.address is not None else None
+    except gdb.MemoryError:
+        return False
+    return data is not None and size > 0 and all(b == 0xFE for b in data)
+
+
+def srepr(v, depth=0):
+    t = v.type.strip_typedefs()
+    code = t.code
+    if code == gdb.TYPE_CODE_ARRAY:
+        if depth >= 3:
+            return '[…]'
+        lo, hi = t.range()
+        return '[' + ', '.join(srepr(v[i], depth + 1) for i in range(lo, hi + 1)) + ']'
+    if code == gdb.TYPE_CODE_STRUCT:
+        if depth >= 3:
+            return '{…}'
+        return '{' + ', '.join(f'{f.name}={srepr(v[f.name], depth + 1)}' for f in t.fields()) + '}'
+    if is_pattern(v):
+        return '?'
+    if code == gdb.TYPE_CODE_PTR:
+        return 'NULL' if int(v) == 0 else '<ptr>'
+    if code == gdb.TYPE_CODE_FLT:
+        return '%.17g' % float(v)
+    if code in (gdb.TYPE_CODE_INT, gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_BOOL, gdb.TYPE_CODE_ENUM):
+        return str(int(v))
+    return str(v)
+
+
+def user_frames():
+    """main.c の中のフレーム（内→外）"""
+    out = []
+    f = gdb.newest_frame()
+    while f is not None:
+        sal = f.find_sal()
+        if sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and f.function() is not None:
+            out.append(f)
+        f = f.older()
+    return out
+
+
+_line_start = {}
+
+
+def line_start(line):
+    """その行の最初の命令のアドレス"""
+    if line not in _line_start:
+        try:
+            sals = gdb.decode_line(f'{SRC}:{line}')[1]
+            _line_start[line] = min(s.pc for s in sals) if sals else None
+        except gdb.error:
+            _line_start[line] = None
+    return _line_start[line]
+
+
+def visible_vars(frame, line, visited):
+    """いまの行から見える変数（内側のブロックの同じ名前を優先）"""
+    result = {}
+    try:
+        block = frame.block()
+    except RuntimeError:
+        return result
+    while block is not None:
+        for sym in block:
+            if not (sym.is_variable or sym.is_argument) or sym.name in result:
+                continue
+            if not sym.is_argument and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line)):
+                continue
+            if sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC:
+                continue   # static の変数は比べない
+            result[sym.name] = srepr(sym.value(frame))
+        if block.function is not None:
+            break
+        block = block.superblock
+    return result
+
+
+def main():
+    global error
+    gdb.execute('break main', to_string=True)
+    gdb.execute(f'run < {STDIN}', to_string=True)
+    stack = []      # [(関数名, callId)]（外→内）
+    prev = {}       # callId → 前回のスナップショット
+    lines_seen = {}  # callId → このフレームで止まった行の集合
+    call_count = 0
+    for _ in range(200000):
+        try:
+            frames = user_frames()
+        except gdb.error:
+            break
+        newest = gdb.newest_frame().find_sal().symtab
+        if not frames or newest is None or os.path.basename(newest.filename) != SRC:
+            # ライブラリの中：呼んだ所へ戻り、次の行へ進める
+            try:
+                gdb.execute('finish', to_string=True)
+                f = gdb.newest_frame()
+                sal = f.find_sal()
+                # 行の途中に戻ったら次の行へ進める。行の始まりに戻ったら（呼び出しが行の最後だった）、そこで記録する
+                if sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and sal.pc != f.pc():
+                    gdb.execute('step', to_string=True)
+                continue
+            except (gdb.error, AttributeError):
+                break
+        depth = len(frames)
+        while len(stack) > depth:
+            stack.pop()
+        if len(stack) < depth:
+            while len(stack) < depth:
+                call_count += 1
+                stack.append((frames[depth - 1 - len(stack)].function().name, call_count))
+        elif stack and stack[-1][0] != frames[0].function().name:
+            call_count += 1
+            stack[-1] = (frames[0].function().name, call_count)
+        fn, cid = stack[-1]
+        line = frames[0].find_sal().line
+        seen = lines_seen.setdefault(cid, set())
+        cur = visible_vars(frames[0], line, seen)
+        seen.add(line)
+        old = prev.get(cid, {})
+        for k in sorted(cur):
+            if old.get(k) != cur[k]:
+                changes.append(f'{fn}:{k}={cur[k]}')
+        prev[cid] = {**old, **cur}   # 前に見えていて今は見えない変数も、最後の値を覚えておく
+        try:
+            gdb.execute('step', to_string=True)
+        except gdb.error:
+            break
+        if not gdb.selected_inferior().pid:
+            break
+
+
+try:
+    main()
+except Exception as e:  # noqa
+    error = f'{type(e).__name__}: {e}'
+
+with open(OUT, 'w') as f:
+    json.dump({'changes': changes, 'error': error}, f)
+gdb.execute('kill', to_string=True) if gdb.selected_inferior().pid else None

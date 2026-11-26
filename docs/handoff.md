@@ -1,4 +1,36 @@
-# 引継ぎ（2026-11-26。JavaVisualizer のセッションから）
+# 引継ぎ
+
+## 0. 最新（2026-11-26 夜。Phase 0 を終えたセッションから）
+
+**Phase 0（スパイク）は済み。Go**（[phase0-report.md](phase0-report.md)、ADR-001〜004）。次のセッションは **Phase 1** から。
+
+- コードはコミット前（利用者の確認待ち）。最初のコミットが済んだら、`npm run test:dom` が使える（HEAD と比べる）
+- テスト：`npm test` 197 件（gcc・gdb の結果は `tests/.cache/` に残すので 2 回目から数秒）。`npm run coverage:check` は行 99.1%、通っていない 26 行はすべて理由を登録済み
+- 画面・共通コアは **変えていない**（タグ `multilang-core-2026.11.25.2`・`multilang-2026.11.26.2` のまま）
+
+### 次のセッションの最初にやること（Phase 1）
+
+1. [phase0-report.md](phase0-report.md) の 3.3 節（画面の問題）と 8 節を読む。スクリーンショットは [docs/phase0/](phase0/)
+2. JSVisualizer の作業ブランチ（`../JSVisualizer-multilang`）で、メモリのビュー（`src/views/memory-view/index.js`）を C に合わせて広げる設計を決める（ADR）：
+   - ポインタを、指す先（変数・配列の要素・構造体のフィールド）への矢印 1 本で描く（いまは「`int *` の箱」を経由した 2 段の矢印。言語プロファイルの `valueModel` が `kind: 'object'` で箱にしている）
+   - スタックの配列・構造体をフレームの中に描く（いまは Heap の側）。ヒープ（malloc）と静的な領域（文字列リテラル・グローバル）を分ける
+   - 変数を指すポインタ（`&x`。いまは文字）を矢印にする
+   - 解放した領域・終わったスコープの領域の見せ方
+   - 値の書き方 `(→: {…})`（式評価・変数のビュー）
+   - JS 版・Python 版・Java 版の見え方は変えない（言語プロファイルで切り替える形にする）
+3. 足したら、JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs`）・Python 版のテスト・Java 版の `npm test` と `npm run test:dom` が変わらないことを確かめ、新しいタグを付けて参照を上げる（CLAUDE.md「作業上の注意」）
+4. Phase 1 の報告書 `docs/phase1-report.md`
+
+### Phase 0 で分かったこと（CLAUDE.md の「C で分かったこと」にも書いた）
+
+- `@lezer/cpp` の式の木は C の優先順位と合わない → 式は `ExprParser` で読み直す（ADR-001）
+- gcc は関数の引数を右から評価する。エンジンは左から（ADR-003）。比較のテストに順序に頼るプログラムを入れない
+- gdb での変数の状態の比較のこつは `tests/tools/trace_states.py` の先頭
+- gcc が警告だけで通すがエンジンが止めるもの（`tests/stricter/`）の範囲は Phase 2 で決める（ADR-004）
+
+---
+
+## 以下、リポジトリを作ったときの引継ぎ（2026-11-26。JavaVisualizer のセッションから）
 
 このリポジトリは、JavaVisualizer の作業（Phase 0〜5 と公開、テストのルーチン作り）を終えたセッションで作った。次のセッションは、この文書を読んで Phase 0 から始める。
 

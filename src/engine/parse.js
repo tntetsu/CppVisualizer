@@ -1,0 +1,1147 @@
+/**
+ * parse.js — C のソース → ESTree 名の AST
+ *
+ * - 文・宣言・関数の形は `@lezer/cpp`（C++ の文法。C も読める）の木から作る
+ * - **式は、木を使わずに字句から読み直す**（下の ExprParser）。`@lezer/cpp` の式の木は C の優先順位と合わない所がある：
+ *   `*p = 1` を `*(p = 1)`、`(double)a / b` を `(double)(a / b)`、`x = a ? 1 : 2` を `(x = a) ? 1 : 2`、
+ *   `sizeof a / sizeof a[0]` を `sizeof(a / …)`、`-x++` を `(-x)++` と読み、`~x` は読めない（docs/phase0-report.md 4 節）。
+ *   木からは式の範囲（どこからどこまでが式か）だけを使う
+ * - C で C++ だけのキーワード（`new`・`class`）を変数名にしたプログラムは、読む前に同じ長さの名前に置き換える（lexer.js）
+ * - 前処理：`#include <…>` は覚えるだけ、`#define` は字句の置き換え（引数のあるマクロも）。ほかの指令は対応しない
+ *
+ * 位置は JSInterpreter に合わせる：loc = {line（1 始まり）, column（1 始まり）}、
+ * end = {line, column（1 始まりの最後の文字）}。end は式にだけ付け、文には付けない（JavaVisualizer の ADR-003）。
+ */
+import { parser as cppParser } from '@lezer/cpp';
+import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
+import { CSyntaxError, CUnsupportedError } from './errors.js';
+import { T, CType, ptr, array, func, struct, defineStruct, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
+
+/** ソースの位置 → 行・桁 */
+function positionMapper(src) {
+  const starts = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
+  const lineOf = (off) => {
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= off) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  };
+  return {
+    loc(off) { const l = lineOf(off); return { line: l + 1, column: off - starts[l] + 1 }; },
+    end(off) { const l = lineOf(Math.max(0, off - 1)); return { line: l + 1, column: off - starts[l] }; },
+  };
+}
+
+/** 標準のヘッダーが定めるマクロ（値の字句） */
+const HEADER_MACROS = {
+  'stdio.h': { NULL: '((void *)0)', EOF: '(-1)' },
+  'stdlib.h': { NULL: '((void *)0)', RAND_MAX: '2147483647', EXIT_SUCCESS: '0', EXIT_FAILURE: '1' },
+  'string.h': { NULL: '((void *)0)' },
+  'stddef.h': { NULL: '((void *)0)' },
+  'stdbool.h': { bool: '_Bool', true: '1', false: '0' },
+  'limits.h': {
+    INT_MAX: '2147483647', INT_MIN: '(-2147483647 - 1)', UINT_MAX: '4294967295U', LONG_MAX: '9223372036854775807L',
+    LONG_MIN: '(-9223372036854775807L - 1L)', CHAR_MAX: '127', CHAR_MIN: '(-128)', SHRT_MAX: '32767', SHRT_MIN: '(-32768)',
+    UCHAR_MAX: '255', CHAR_BIT: '8', LLONG_MAX: '9223372036854775807LL', LLONG_MIN: '(-9223372036854775807LL - 1LL)',
+    ULONG_MAX: '18446744073709551615UL',
+  },
+  'math.h': { M_PI: '3.14159265358979323846', M_E: '2.7182818284590452354', INFINITY: '(1.0 / 0.0)', NAN: '(0.0 / 0.0)' },
+};
+/** 対応している標準のヘッダー */
+export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h']);
+
+const TYPE_WORDS = new Set(['void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned', '_Bool', 'const', 'volatile', 'struct', 'union', 'enum']);
+const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|=']);
+const BIN_PREC = {
+  '||': 4, '&&': 5, '|': 6, '^': 7, '&': 8, '==': 9, '!=': 9, '<': 10, '>': 10, '<=': 10, '>=': 10,
+  '<<': 11, '>>': 11, '+': 12, '-': 12, '*': 13, '/': 13, '%': 13,
+};
+
+/** gcc の書き方の字句の引用：記号は '…' token、名前は '…'、数・文字列は numeric constant など（expected ';' before 'return'・before ')' token） */
+const quoteTok = (tk) => ({ num: 'numeric constant', str: 'string constant', chr: 'character constant' }[tk.t] ?? `'${tk.v}'${tk.t === 'op' ? ' token' : ''}`);
+
+/** 文の種類（end を付けない） */
+const STATEMENT_TYPES = new Set([
+  'VariableDeclaration', 'ExpressionStatement', 'BlockStatement', 'IfStatement', 'WhileStatement', 'DoWhileStatement',
+  'ForStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'EmptyStatement',
+  'FunctionDeclaration', 'SwitchCase',
+]);
+
+/** 読むときの状態（typedef の名前・構造体のタグ・列挙の定数・マクロ） */
+class Ctx {
+  constructor(src, pm) {
+    this.src = src;
+    this.pm = pm;
+    this.typedefs = new Map();
+    this.structs = new Map();
+    this.enumConsts = new Map();
+    this.macros = new Map();     // name → { params: string[]|null, body: token[] }
+    this.includes = new Set();
+  }
+
+  node(type, from, to, props = {}) {
+    return { type, ...props, loc: this.pm.loc(from), end: STATEMENT_TYPES.has(type) ? null : this.pm.end(to), range: [from, to] };
+  }
+
+  syntaxError(message, pos, gcc = null) {
+    return new CSyntaxError(message, this.pm.loc(pos), gcc);
+  }
+
+  unsupported(what, pos, whatEn) {
+    return new CUnsupportedError(what, this.pm.loc(pos), whatEn);
+  }
+
+  isTypeName(name) {
+    return this.typedefs.has(name);
+  }
+
+  defineMacro(name, params, bodyText, pos) {
+    let body;
+    try { body = tokenize(bodyText); } catch (e) { throw this.syntaxError(e.message, pos, e.english); }
+    this.macros.set(name, { params, body });
+  }
+
+  include(header) {
+    this.includes.add(header);
+    for (const [k, v] of Object.entries(HEADER_MACROS[header] ?? {})) if (!this.macros.has(k)) this.defineMacro(k, null, v, 0);
+  }
+
+  /** src の [from, to) の字句（マクロを展開したもの） */
+  tokens(from, to) {
+    let toks;
+    try { toks = tokenize(this.src, from, to); } catch (e) {
+      if (e instanceof LexError) throw this.syntaxError(e.message, e.pos, e.english);
+      throw e;
+    }
+    return this.expand(toks, new Set());
+  }
+
+  /** マクロの展開。展開した字句の位置は、マクロを使った所の位置にする */
+  expand(toks, active) {
+    const out = [];
+    for (let i = 0; i < toks.length; i++) {
+      const tk = toks[i];
+      const m = tk.t === 'id' && !active.has(tk.v) ? this.macros.get(tk.v) : null;
+      if (!m) { out.push(tk); continue; }
+      let from = tk.from, to = tk.to, body = m.body;
+      if (m.params) {
+        if (toks[i + 1]?.v !== '(') { out.push(tk); continue; }
+        const args = [[]];
+        let depth = 0, j = i + 2;
+        for (; j < toks.length; j++) {
+          const v = toks[j].v;
+          if (v === '(') depth++;
+          if (v === ')') { if (depth === 0) break; depth--; }
+          if (v === ',' && depth === 0) { args.push([]); continue; }
+          args[args.length - 1].push(toks[j]);
+        }
+        if (j >= toks.length) throw this.syntaxError(`マクロ ${tk.v} の呼び出しの「)」がありません`, tk.from, `unterminated argument list invoking macro "${tk.v}"`);
+        to = toks[j].to;
+        const argList = args.length === 1 && args[0].length === 0 && m.params.length === 0 ? [] : args;
+        if (argList.length !== m.params.length) {
+          throw this.syntaxError(`マクロ ${tk.v} の引数の数が合いません`, tk.from,
+            `macro "${tk.v}" ${argList.length > m.params.length ? 'passed' : 'requires'} ${m.params.length} arguments, but ${argList.length > m.params.length ? 'takes just' : 'only'} ${argList.length > m.params.length ? m.params.length : argList.length}${argList.length > m.params.length ? '' : ' given'}`);
+        }
+        body = body.flatMap(b => (b.t === 'id' && m.params.includes(b.v) ? argList[m.params.indexOf(b.v)] : [b]));
+        i = j;
+      }
+      const sub = this.expand(body.map(b => ({ ...b, from, to, macro: true })), new Set([...active, tk.v]));
+      out.push(...sub);
+    }
+    return out;
+  }
+}
+
+// ── 式 ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * 字句の列から式を読む（優先順位による構文解析）。C の演算子の優先順位と結合の向き：
+ * 後置（[] () . -> ++ --）> 前置（- + ! ~ * & ++ -- sizeof キャスト）> * / % > + - > << >> > < > <= >= > == != > & > ^ > | > && > || > ?: > 代入 > ,
+ */
+class ExprParser {
+  /** endTok：式のあとの字句（文の終わりの ; など）。式が途中で終わったときの説明に使う */
+  constructor(ctx, toks, endPos, endTok = null) {
+    this.ctx = ctx;
+    this.toks = toks;
+    this.i = 0;
+    this.endPos = endPos;
+    this.endTok = endTok;
+  }
+
+  /** 式が途中で終わったときの「… の前」 */
+  endDesc() {
+    return this.endTok ? `before ${quoteTok(this.endTok)}` : 'at end of input';
+  }
+
+  peek(k = 0) { return this.toks[this.i + k]; }
+  /** 直前の字句の終わり（gcc は「… の前に ; がない」を、前の字句の直後で知らせる） */
+  prevEnd() { return this.i > 0 ? this.toks[this.i - 1].to - 1 : this.posHere(); }
+  next() { return this.toks[this.i++]; }
+  at(v) { return this.peek()?.v === v && this.peek().t === 'op'; }
+  posHere() { return this.peek()?.from ?? this.endPos; }
+
+  expect(v) {
+    if (!this.at(v)) {
+      const tk = this.peek();
+      throw this.ctx.syntaxError(`「${v}」が必要です`, this.prevEnd(), `expected '${v}' ${tk ? `before ${quoteTok(tk)}` : this.endDesc()}`);
+    }
+    return this.next();
+  }
+
+  node(type, from, to, props) { return this.ctx.node(type, from, to, props); }
+
+  /** 式全体（コンマ演算子を含む）を読み、字句が残ったらエラーにする */
+  parseAll() {
+    if (!this.peek()) throw this.ctx.syntaxError('式がありません', this.endPos, 'expected expression');
+    const e = this.parseExpr(1);
+    if (this.peek()) {
+      const tk = this.peek();
+      throw this.ctx.syntaxError(`「${tk.v}」の前に演算子か「;」が必要です`, this.prevEnd(), `expected ';' before ${quoteTok(tk)}`);
+    }
+    return e;
+  }
+
+  parseExpr(minPrec) {
+    let left = this.parseUnary();
+    for (;;) {
+      const tk = this.peek();
+      if (!tk || tk.t !== 'op') break;
+      const op = tk.v;
+      if (op === ',' && minPrec <= 1) {
+        this.next();
+        const exprs = left.type === 'SequenceExpression' && !left.paren ? [...left.expressions] : [left];
+        exprs.push(this.parseExpr(2));
+        left = this.node('SequenceExpression', left.range[0], exprs.at(-1).range[1], { expressions: exprs });
+        continue;
+      }
+      if (ASSIGN_OPS.has(op) && minPrec <= 2) {
+        this.next();
+        const right = this.parseExpr(2);
+        left = this.node('AssignmentExpression', left.range[0], right.range[1], { operator: op, left, right, opRange: [tk.from, tk.to] });
+        continue;
+      }
+      if (op === '?' && minPrec <= 3) {
+        this.next();
+        const consequent = this.parseExpr(1);
+        this.expect(':');
+        const alternate = this.parseExpr(3);
+        left = this.node('ConditionalExpression', left.range[0], alternate.range[1], { test: left, consequent, alternate });
+        continue;
+      }
+      const p = BIN_PREC[op];
+      if (!p || p < minPrec) break;
+      this.next();
+      const right = this.parseExpr(p + 1);
+      const type = op === '&&' || op === '||' ? 'LogicalExpression' : 'BinaryExpression';
+      left = this.node(type, left.range[0], right.range[1], { operator: op, left, right });
+    }
+    return left;
+  }
+
+  /** ( の次が型の名前か（キャスト・sizeof(型)） */
+  typeAhead(k = 1) {
+    const tk = this.peek(k);
+    return !!tk && tk.t === 'id' && (TYPE_WORDS.has(tk.v) || this.ctx.isTypeName(tk.v));
+  }
+
+  parseUnary() {
+    const tk = this.peek();
+    if (!tk) throw this.ctx.syntaxError('式がありません', this.endPos, `expected expression${this.endTok ? ` ${this.endDesc()}` : ''}`);
+    if (tk.t === 'op') {
+      if (tk.v === '(' && this.typeAhead()) {
+        this.next();
+        const targetType = this.parseTypeName();
+        this.expect(')');
+        if (this.at('{')) throw this.ctx.unsupported('複合リテラル（(型){ … }）', tk.from, 'compound literals');
+        const argument = this.parseUnary();
+        return this.node('CastExpression', tk.from, argument.range[1], { targetType, argument });
+      }
+      if (['-', '+', '!', '~', '*', '&'].includes(tk.v)) {
+        this.next();
+        const argument = this.parseUnary();
+        return this.node('UnaryExpression', tk.from, argument.range[1], { operator: tk.v, prefix: true, argument });
+      }
+      if (tk.v === '++' || tk.v === '--') {
+        this.next();
+        const argument = this.parseUnary();
+        return this.node('UpdateExpression', tk.from, argument.range[1], { operator: tk.v, prefix: true, argument });
+      }
+    }
+    if (tk.t === 'id' && tk.v === 'sizeof') {
+      this.next();
+      if (this.at('(') && this.typeAhead()) {
+        this.next();
+        const argType = this.parseTypeName();
+        const close = this.expect(')');
+        return this.node('SizeofExpression', tk.from, close.to, { argType, argument: null });
+      }
+      const argument = this.parseUnary();
+      return this.node('SizeofExpression', tk.from, argument.range[1], { argType: null, argument });
+    }
+    return this.parsePostfix(this.parsePrimary());
+  }
+
+  parsePostfix(e) {
+    for (;;) {
+      const tk = this.peek();
+      if (!tk || tk.t !== 'op') return e;
+      if (tk.v === '[') {
+        this.next();
+        const property = this.parseExpr(1);
+        const close = this.expect(']');
+        e = this.node('MemberExpression', e.range[0], close.to, { object: e, property, computed: true });
+      } else if (tk.v === '(') {
+        this.next();
+        const args = [];
+        if (!this.at(')')) {
+          do args.push(this.parseExpr(2)); while (this.at(',') && this.next());
+        }
+        const close = this.expect(')');
+        e = this.node('CallExpression', e.range[0], close.to, { callee: e, arguments: args });
+      } else if (tk.v === '.' || tk.v === '->') {
+        this.next();
+        const name = this.peek();
+        if (name?.t !== 'id') throw this.ctx.syntaxError(`「${tk.v}」のあとにフィールドの名前が必要です`, this.posHere(), `expected identifier before ${name ? quoteTok(name) : 'end of input'}`);
+        this.next();
+        const property = this.node('Identifier', name.from, name.to, { name: name.v });
+        e = this.node('MemberExpression', e.range[0], name.to, { object: e, property, computed: false, arrow: tk.v === '->' });
+      } else if (tk.v === '++' || tk.v === '--') {
+        this.next();
+        e = this.node('UpdateExpression', e.range[0], tk.to, { operator: tk.v, prefix: false, argument: e });
+      } else {
+        return e;
+      }
+    }
+  }
+
+  parsePrimary() {
+    const tk = this.next();
+    switch (tk.t) {
+      case 'id':
+        if (TYPE_WORDS.has(tk.v) || this.ctx.isTypeName(tk.v)) {
+          throw this.ctx.syntaxError(`型の名前 ${tk.v} は、ここには書けません`, tk.from, `expected expression before '${tk.v}'`);
+        }
+        return this.node('Identifier', tk.from, tk.to, { name: tk.v });
+      case 'num': return this.numberLiteral(tk);
+      case 'chr': return this.charLiteral(tk);
+      case 'str': {
+        // 並べた文字列は 1 つにつなぐ（"ab" "cd"）
+        let codes = this.strBody(tk);
+        let to = tk.to;
+        const raws = [tk.v];
+        while (this.peek()?.t === 'str') {
+          const s = this.next();
+          codes = codes.concat(this.strBody(s));
+          to = s.to;
+          raws.push(s.v);
+        }
+        return this.node('Literal', tk.from, to, { value: codes, raw: raws.join(' '), ctype: array(T.char, codes.length + 1), isString: true });
+      }
+      case 'op':
+        if (tk.v === '(') {
+          const e = this.parseExpr(1);
+          const close = this.expect(')');
+          // かっこの範囲を式の範囲にする（式評価のビューで (a + b) の全体を指す）
+          return { ...e, loc: this.ctx.pm.loc(tk.from), end: this.ctx.pm.end(close.to), range: [tk.from, close.to], paren: true };
+        }
+        if (tk.v === '{') throw this.ctx.syntaxError('{ … } はここには書けません（配列・構造体の初期化だけで使えます）', tk.from, `expected expression before '{' token`);
+        throw this.ctx.syntaxError(`「${tk.v}」の前に式が必要です`, tk.from, `expected expression before ${quoteTok(tk)}`);
+    }
+    throw this.ctx.syntaxError('式が正しくありません', tk.from, 'expected expression');
+  }
+
+  strBody(tk) {
+    try { return unescape(tk.v.slice(1, -1), tk.from); } catch (e) { throw this.ctx.syntaxError(e.message, tk.from, e.english); }
+  }
+
+  charLiteral(tk) {
+    const codes = this.strBody(tk);
+    if (codes.length === 0) throw this.ctx.syntaxError("文字（'…'）の中が空です", tk.from, 'empty character constant');
+    // 'a' の型は int。1 バイトの char の値（符号付き）。2 文字以上は gcc と同じく上の桁から詰める
+    let v = 0;
+    for (const c of codes) v = ((v << 8) | c) | 0;
+    if (codes.length === 1) v = (codes[0] << 24) >> 24;
+    return this.node('Literal', tk.from, tk.to, { value: v, raw: tk.v, ctype: T.int, isChar: true });
+  }
+
+  numberLiteral(tk) {
+    const raw = tk.v;
+    const isHex = /^0[xX]/.test(raw);
+    if (!isHex && /[.eE]/.test(raw) || isHex && /[.pP]/.test(raw)) {
+      const m = raw.match(/^(.*?)([fFlL]?)$/);
+      const v = Number(m[1]);
+      if (Number.isNaN(v)) throw this.ctx.syntaxError(`数の書き方が正しくありません（${raw}）`, tk.from, `invalid suffix on floating constant`);
+      const ctype = /[fF]/.test(m[2]) ? T.float : T.double;
+      return this.node('Literal', tk.from, tk.to, { value: ctype === T.float ? Math.fround(v) : v, raw, ctype });
+    }
+    const m = raw.match(/^(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([uU]?(?:ll|LL|l|L)?[uU]?)$/);
+    if (!m) throw this.ctx.syntaxError(`数の書き方が正しくありません（${raw}）`, tk.from, `invalid suffix "${raw.replace(/^[0-9a-fA-Fx]+/, '')}" on integer constant`);
+    const digits = m[1];
+    const big = isHex ? BigInt(digits) : digits.length > 1 && digits[0] === '0' ? BigInt(`0o${digits.slice(1)}`) : BigInt(digits);
+    const suf = m[2].toLowerCase();
+    const unsigned = suf.includes('u');
+    const longs = suf.includes('ll') ? 2 : suf.includes('l') ? 1 : 0;
+    const decimal = !isHex && !(digits.length > 1 && digits[0] === '0');
+    // 整数の定数の型（C17 6.4.4.1）：値が入る最初の型
+    const cands = [];
+    if (longs === 0) cands.push(...(unsigned ? [T.uint] : decimal ? [T.int] : [T.int, T.uint]));
+    if (longs <= 1) cands.push(...(unsigned ? [T.ulong] : decimal ? [T.long] : [T.long, T.ulong]));
+    cands.push(...(unsigned ? [T.ullong] : decimal ? [T.llong] : [T.llong, T.ullong]));
+    const fits = (t) => big <= (t.signed ? (1n << BigInt(t.size * 8 - 1)) - 1n : (1n << BigInt(t.size * 8)) - 1n);
+    const ctype = cands.find(fits);
+    if (!ctype) throw this.ctx.syntaxError(`整数の定数 ${raw} が大きすぎます`, tk.from, 'integer constant is too large for its type');
+    return this.node('Literal', tk.from, tk.to, { value: isWide(ctype) ? big : Number(big), raw, ctype });
+  }
+
+  /** 型の名前（キャスト・sizeof の中）：int・unsigned long・struct Node *・int [3]・char ** */
+  parseTypeName() {
+    const words = [];
+    while (this.peek()?.t === 'id' && (TYPE_WORDS.has(this.peek().v) || (!words.some(w => w.t === 'base') && this.ctx.isTypeName(this.peek().v)))) {
+      const w = this.next();
+      if (w.v === 'struct' || w.v === 'enum' || w.v === 'union') {
+        const tag = this.peek();
+        if (tag?.t !== 'id') throw this.ctx.syntaxError(`${w.v} のあとに名前が必要です`, this.posHere(), `expected identifier before ${tag ? quoteTok(tag) : 'end of input'}`);
+        this.next();
+        words.push({ t: 'base', type: tagType(this.ctx, w.v, tag.v, w.from) });
+      } else if (this.ctx.isTypeName(w.v)) {
+        words.push({ t: 'base', type: this.ctx.typedefs.get(w.v) });
+      } else {
+        words.push({ t: 'word', v: w.v, from: w.from });
+      }
+    }
+    let type = specifierType(this.ctx, words, this.posHere());
+    while (this.at('*')) {
+      this.next();
+      while (this.peek()?.v === 'const' || this.peek()?.v === 'volatile') this.next();
+      type = ptr(type);
+    }
+    const dims = [];
+    while (this.at('[')) {
+      this.next();
+      const e = this.parseExpr(1);
+      this.expect(']');
+      dims.push(constInt(this.ctx, e));
+    }
+    for (let k = dims.length - 1; k >= 0; k--) type = array(type, dims[k]);
+    return type;
+  }
+
+  /** 初期化子（式、または { … }）。designators：.x = 1・[2] = 5 */
+  parseInitializer() {
+    if (!this.at('{')) return this.parseExpr(2);
+    const open = this.next();
+    const elements = [];
+    while (!this.at('}')) {
+      const start = this.posHere();
+      let designator = null;
+      if (this.at('.') && this.peek(1)?.t === 'id') {
+        this.next();
+        designator = { field: this.next().v };
+        this.expect('=');
+      } else if (this.at('[')) {
+        this.next();
+        designator = { index: constInt(this.ctx, this.parseExpr(2)) };
+        this.expect(']');
+        this.expect('=');
+      }
+      const value = this.parseInitializer();
+      elements.push(designator ? { ...value, designator, designatorRange: [start, value.range[0]] } : value);
+      if (!this.at(',')) break;
+      this.next();
+    }
+    const close = this.expect('}');
+    return this.node('ArrayExpression', open.from, close.to, { elements, initList: true });
+  }
+}
+
+/** struct・enum のタグの型（なければ作る） */
+function tagType(ctx, kw, tag, pos) {
+  if (kw === 'union') throw ctx.unsupported('共用体（union）', pos, 'unions');
+  if (kw === 'enum') return T.int;
+  let st = ctx.structs.get(tag);
+  if (!st) {
+    st = struct(tag);
+    ctx.structs.set(tag, st);
+  }
+  return st;
+}
+
+/** 型の指定の語（unsigned・long・int・const・typedef の名前・構造体）→ 型 */
+function specifierType(ctx, words, pos) {
+  const base = words.find(w => w.t === 'base');
+  const kws = words.filter(w => w.t === 'word' && w.v !== 'const' && w.v !== 'volatile').map(w => w.v);
+  if (base) {
+    if (kws.length) throw ctx.syntaxError(`型の指定が正しくありません（${kws.join(' ')}）`, pos, `two or more data types in declaration specifiers`);
+    return base.type;
+  }
+  if (!kws.length) throw ctx.syntaxError('型の名前がありません', pos, 'expected specifier-qualifier-list');
+  const count = (w) => kws.filter(k => k === w).length;
+  const unsigned = count('unsigned'), signed = count('signed'), longs = count('long'), shorts = count('short');
+  const others = kws.filter(k => !['unsigned', 'signed', 'long', 'short', 'int'].includes(k));
+  // gcc と同じ文面（組み合わせごとに違う）
+  const bad = (en) => ctx.syntaxError(`型の指定が正しくありません（${kws.join(' ')}）`, pos, en);
+  if (unsigned && signed) throw bad("both 'signed' and 'unsigned' in declaration specifiers");
+  if (unsigned > 1 || signed > 1) throw bad(`duplicate '${unsigned > 1 ? 'unsigned' : 'signed'}'`);
+  if (longs > 2) throw bad("'long long long' is too long for GCC");
+  if (shorts > 1) throw bad("duplicate 'short'");
+  if (longs && shorts) throw bad(`both '${longs === 2 ? 'long long' : 'long'}' and 'short' in declaration specifiers`);
+  if (others.length > 1 || count('int') > 1) throw bad('two or more data types in declaration specifiers');
+  const other = others[0];
+  if (other) {
+    const modWord = ['unsigned', 'signed', 'short', 'long'].find(m => count(m));
+    const mod = modWord === 'long' && longs === 2 ? 'long long' : modWord;
+    const okWith = { char: ['unsigned', 'signed'], double: ['long'] }[other] ?? [];
+    if (mod && !okWith.includes(mod) && !(other === 'double' && mod === 'long')) {
+      throw ctx.syntaxError(`${mod} と ${other} はいっしょに使えません`, pos, `both '${mod}' and '${other}' in declaration specifiers`);
+    }
+    if (other === 'char' && !longs && !shorts && !count('int')) return unsigned ? T.uchar : signed ? T.schar : T.char;
+    if (other === 'double' && !unsigned && !signed && !shorts && !count('int')) {
+      if (longs) throw ctx.unsupported('long double', pos, 'long double');
+      return T.double;
+    }
+    if (!unsigned && !signed && !longs && !shorts && !count('int')) {
+      if (other === 'float') return T.float;
+      if (other === 'void') return T.void;
+      if (other === '_Bool' || other === 'bool') return T.bool;
+    }
+    throw ctx.syntaxError(`型の指定が正しくありません（${kws.join(' ')}）`, pos, 'two or more data types in declaration specifiers');
+  }
+  if (shorts) return unsigned ? T.ushort : T.short;
+  if (longs === 2) return unsigned ? T.ullong : T.llong;
+  if (longs === 1) return unsigned ? T.ulong : T.long;
+  return unsigned ? T.uint : T.int;
+}
+
+/** 定数の整数の式（配列の長さ・case のラベル・列挙の値）を計算する */
+export function constInt(ctx, e) {
+  const v = constValue(ctx, e);
+  if (v === null) throw ctx.syntaxError('ここには定数（数・#define の名前など）が必要です', e.range[0], 'expression must be an integer constant');
+  return Number(v);
+}
+
+function constValue(ctx, e) {
+  const bin = { '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => (b ? a / b : null), '%': (a, b) => (b ? a % b : null),
+    '<<': (a, b) => a << b, '>>': (a, b) => a >> b, '&': (a, b) => a & b, '|': (a, b) => a | b, '^': (a, b) => a ^ b,
+    '<': (a, b) => BigInt(a < b), '>': (a, b) => BigInt(a > b), '<=': (a, b) => BigInt(a <= b), '>=': (a, b) => BigInt(a >= b),
+    '==': (a, b) => BigInt(a === b), '!=': (a, b) => BigInt(a !== b), '&&': (a, b) => BigInt(!!a && !!b), '||': (a, b) => BigInt(!!a || !!b) };
+  switch (e.type) {
+    case 'Literal': return isInteger(e.ctype) ? BigInt(e.value) : null;
+    case 'Identifier': return ctx.enumConsts.has(e.name) ? BigInt(ctx.enumConsts.get(e.name)) : null;
+    case 'SizeofExpression': {
+      const t = e.argType ?? staticTypeOf(e.argument);
+      return t ? BigInt(t.size) : null;
+    }
+    case 'UnaryExpression': {
+      const a = constValue(ctx, e.argument);
+      if (a === null) return null;
+      return { '-': -a, '+': a, '~': ~a, '!': BigInt(!a) }[e.operator] ?? null;
+    }
+    case 'BinaryExpression': case 'LogicalExpression': {
+      const a = constValue(ctx, e.left), b = constValue(ctx, e.right);
+      if (a === null || b === null) return null;
+      return bin[e.operator](a, b);
+    }
+    case 'ConditionalExpression': {
+      const t = constValue(ctx, e.test);
+      return t === null ? null : constValue(ctx, t ? e.consequent : e.alternate);
+    }
+    case 'CastExpression': return isInteger(e.targetType) ? constValue(ctx, e.argument) : null;
+  }
+  return null;
+}
+
+/** sizeof の中の式の型（定数の式で分かる範囲：文字列リテラル） */
+function staticTypeOf(e) {
+  return e.type === 'Literal' ? e.ctype : null;
+}
+
+// ── 文・宣言 ───────────────────────────────────────────────────────────────────
+
+const kids = (n) => {
+  const out = [];
+  for (let c = n.firstChild; c; c = c.nextSibling) if (!/Comment$/.test(c.name)) out.push(c);
+  return out;
+};
+const text = (ctx, n) => ctx.src.slice(n.from, n.to);
+
+/** 構文エラーのノード（⚠）から説明を選ぶ（Phase 0：よくある誤りだけ。Phase 2 で gcc の文面に合わせて広げる） */
+function explainSyntaxError(ctx, errNode) {
+  const src = ctx.src;
+  // 誤りの直前の、空白でない文字
+  let p = errNode.from - 1;
+  while (p >= 0 && /\s/.test(src[p])) p--;
+  const prev = src[p];
+  const nextTok = (() => { try { return tokenize(src, errNode.from).find(Boolean); } catch { return null; } })();
+  const before = nextTok ? `before ${quoteTok(nextTok)}` : 'at end of input';
+  // 行の終わりで止まっている文：「;」の忘れ（gcc は次の字句の行で知らせる）
+  if (prev && !/[;{}]/.test(prev) && nextTok && src.slice(p + 1, nextTok.from).includes('\n')) {
+    return ctx.syntaxError('文の終わりに「;」がありません', p, `expected ';' ${before}`);
+  }
+  // 値で終わった直後に、値が始まる（printf("a") "b";）：「;」の忘れ
+  const prevTok = (() => { try { return tokenize(src, 0, errNode.from).at(-1); } catch { return null; } })();
+  const endsValue = (t) => t && (['id', 'num', 'str', 'chr'].includes(t.t) || t.v === ')' || t.v === ']');
+  const startsValue = (t) => t && (['id', 'num', 'str', 'chr'].includes(t.t) || t.v === '(');
+  if (endsValue(prevTok) && startsValue(nextTok)) {
+    return ctx.syntaxError(`「${nextTok.v}」の前に演算子か「;」が必要です`, prevTok.to - 1, `expected ';' ${before}`);
+  }
+  if (errNode.from >= src.length || !nextTok) {
+    return ctx.syntaxError('「}」が足りません', Math.max(0, src.length - 1), "expected declaration or statement at end of input");
+  }
+  return ctx.syntaxError(`ここで文法の誤りがあります（「${nextTok.v}」の前後）`, nextTok.from, `expected expression ${before}`);
+}
+
+/**
+ * `@lezer/cpp` が誤りとした所を含む文を、自前の解析器で読み直す。
+ * - 式の文として読めれば、その文を `_` と空白（改行は残す）に置き換えたソースを返す（{ src }）。意味の誤りは静的な検査が見つける
+ * - 自前の解析器が誤りを見つけたら、その説明を返す（{ error }。gcc と同じ文面にしてある）
+ * - どちらでもなければ null（誤りのノードの位置から説明を選ぶ）
+ */
+function diagnoseStatement(ctx, src, errNode) {
+  let st = errNode;
+  while (st && !['ExpressionStatement', 'Declaration', 'FunctionDefinition', 'ReturnStatement'].includes(st.name)) st = st.parent;
+  if (!st) return null;
+  let toks;
+  try { toks = tokenize(ctx.src, st.from); } catch { return null; }
+  // 文の終わり：最初の ;（かっこが閉じていなくても。gcc もそこで知らせる）
+  const semi = toks.find(tk => tk.v === ';' && tk.t === 'op');
+  if (!semi || semi.from <= st.from) return null;
+  const end = semi.from;
+  const body = ctx.tokens(st.from, end);
+  try {
+    if (body[0]?.t === 'id' && TYPE_WORDS.has(body[0].v)) {
+      // 宣言：型の語・初期化子を読む
+      const words = [];
+      let i = 0;
+      while (body[i]?.t === 'id' && TYPE_WORDS.has(body[i].v)) words.push({ t: 'word', v: body[i].v, from: body[i++].from });
+      specifierType(ctx, words, body[0].from);
+      const eq = body.findIndex(t => t.v === '=' && t.t === 'op');
+      if (eq > 0) {
+        const p = new ExprParser(ctx, body.slice(eq + 1), end, semi);
+        p.parseInitializer();
+        if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「;」が必要です`, p.peek().from, `expected ',' or ';' before ${quoteTok(p.peek())}`);
+      }
+      return null;
+    }
+    if (st.name === 'ReturnStatement') {
+      if (body.length > 1) new ExprParser(ctx, body.slice(1), end, semi).parseAll();
+      return null;
+    }
+    new ExprParser(ctx, body, end, semi).parseAll();
+  } catch (e) {
+    if (e instanceof CSyntaxError) return { error: e };
+    throw e;
+  }
+  if (st.name !== 'ExpressionStatement') return null;
+  const blank = '_' + ctx.src.slice(st.from + 1, end).replace(/[^\n]/g, ' ');
+  return { src: src.slice(0, st.from) + blank + src.slice(end) };
+}
+
+/**
+ * C のソースを読み、AST を返す。
+ * @param {string} source
+ * @param {{lang?: 'c'|'cpp'}} [opts]
+ * @throws {CSyntaxError}
+ */
+export function parse(source, { lang = 'c' } = {}) {
+  const masked = lang === 'c' ? maskCppKeywords(source) : source;
+  const cppTree = cppParser.parse(masked);
+  const pm = positionMapper(source);
+  const ctx = new Ctx(source, pm);
+
+  // 字句の誤り（閉じていない文字列など）を先に見る（`@lezer/cpp` はその先を誤って読むので）
+  try { tokenize(source); } catch (e) {
+    if (e instanceof LexError) throw ctx.syntaxError(e.message, e.pos, e.english);
+    throw e;
+  }
+  // `@lezer/cpp` が誤りとした所が、式の文として C で正しく読めるなら（x + 1 = 5; は構文としては正しい）、
+  // その文を中身のない文に見せかけて読み直す。式は元のソースから読み直すので、意味の誤りは静的な検査が見つける
+  let lezerSrc = masked;
+  let tree = cppTree;
+  for (let iter = 0; iter < 50; iter++) {
+    let firstErr = null;
+    tree.iterate({ enter: (n) => { if (!firstErr && n.type.isError) firstErr = n.node; } });
+    if (!firstErr) break;
+    const d = diagnoseStatement(ctx, lezerSrc, firstErr);
+    if (d?.error) throw d.error;
+    if (!d) throw explainSyntaxError(ctx, firstErr);
+    lezerSrc = d.src;
+    tree = cppParser.parse(lezerSrc);
+  }
+
+  const conv = new Converter(ctx);
+  const body = [];
+  for (const n of kids(tree.topNode)) body.push(...conv.top(n));
+  return {
+    type: 'Program', body, loc: { line: 1, column: 1 }, end: null, range: [0, source.length], source,
+    includes: [...ctx.includes], structs: ctx.structs, enumConsts: ctx.enumConsts, lang,
+  };
+}
+
+class Converter {
+  constructor(ctx) { this.ctx = ctx; }
+
+  /** プログラムの直下 */
+  top(n) {
+    const ctx = this.ctx;
+    switch (n.name) {
+      case 'PreprocDirective': this.preproc(n); return [];
+      case 'FunctionDefinition': return [this.functionDef(n)];
+      case 'Declaration': return [this.declaration(n, true)].filter(Boolean);
+      case 'TypeDefinition': this.typedef(n); return [];
+      case 'StructSpecifier': case 'EnumSpecifier': this.baseType([n]); return [];
+      case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', n.from, 'unions');
+      case ';': return [];
+    }
+    if (n.name.startsWith('Preproc')) { this.preproc(n); return []; }
+    throw ctx.syntaxError(`ここに「${text(ctx, n).split('\n')[0].slice(0, 20)}」は書けません（関数の外に書けるのは、宣言と関数の定義です）`, n.from, 'expected declaration');
+  }
+
+  preproc(n) {
+    const ctx = this.ctx;
+    const line = text(ctx, n).trim();
+    let m;
+    if ((m = line.match(/^#\s*include\s*<([^>]+)>/))) {
+      if (!KNOWN_HEADERS.has(m[1])) throw ctx.unsupported(`ヘッダー <${m[1]}>`, n.from, `the header <${m[1]}>`);
+      ctx.include(m[1]);
+      return;
+    }
+    if (/^#\s*include\s*"/.test(line)) throw ctx.unsupported('自分のヘッダー（#include "…"）', n.from, 'user headers (#include "...")');
+    if ((m = line.match(/^#\s*define\s+([A-Za-z_]\w*)(\(([^)]*)\))?(.*)$/s))) {
+      const params = m[2] ? m[3].split(',').map(s => s.trim()).filter(Boolean) : null;
+      if (params?.some(p => p === '...')) throw ctx.unsupported('可変長引数のマクロ', n.from, 'variadic macros');
+      if (/#/.test(m[4])) throw ctx.unsupported('マクロの # と ##', n.from, 'the # and ## operators in macros');
+      ctx.defineMacro(m[1], params, m[4].replace(/\\\n/g, ' '), n.from);
+      return;
+    }
+    throw ctx.unsupported(`前処理の指令（${line.split(/\s/)[0]}）`, n.from, `the preprocessing directive ${line.split(/\s/)[0]}`);
+  }
+
+  typedef(n) {
+    const ctx = this.ctx;
+    const ks = kids(n).filter(k => k.name !== 'typedef');
+    const declIdx = ks.findIndex(k => this.isDeclarator(k) || k.name === 'TypeIdentifier' && ks.indexOf(k) > 0);
+    const base = this.baseType(ks.slice(0, declIdx));
+    for (const d of ks.slice(declIdx).filter(k => k.name !== ',')) {
+      const { name, type } = this.declarator(d, base);
+      if (type.kind === 'struct' && !type.alias) type.alias = name;
+      ctx.typedefs.set(name, type);
+    }
+  }
+
+  isDeclarator(k) {
+    return ['Identifier', 'PointerDeclarator', 'ArrayDeclarator', 'FunctionDeclarator', 'InitDeclarator', 'ParenthesizedDeclarator',
+      'FieldIdentifier', 'ReferenceDeclarator'].includes(k.name);
+  }
+
+  /** 型の指定のノードの列 → 型 */
+  baseType(specs) {
+    const ctx = this.ctx;
+    const words = [];
+    for (const s of specs) {
+      switch (s.name) {
+        case 'PrimitiveType': words.push({ t: 'word', v: text(ctx, s), from: s.from }); break;
+        case 'SizedTypeSpecifier': for (const k of kids(s)) words.push({ t: 'word', v: text(ctx, k), from: k.from }); break;
+        case 'TypeIdentifier': {
+          const name = text(ctx, s);
+          if (TYPE_WORDS.has(name)) { words.push({ t: 'word', v: name, from: s.from }); break; }   // _Bool（lezer は型の名前と読む）
+          if (!ctx.typedefs.has(name)) throw ctx.syntaxError(`型 ${name} が見つかりません`, s.from, `unknown type name '${name}'`);
+          words.push({ t: 'base', type: ctx.typedefs.get(name) });
+          break;
+        }
+        case 'StructSpecifier': words.push({ t: 'base', type: this.structSpec(s) }); break;
+        case 'EnumSpecifier': words.push({ t: 'base', type: this.enumSpec(s) }); break;
+        case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', s.from, 'unions');
+        case 'const': case 'volatile': case 'TypeQualifier': break;
+        case 'static': case 'extern': case 'StorageClassSpecifier': case 'register': case 'auto': case 'inline': break;
+        default: throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, s)}）`, s.from, `expected declaration specifiers before '${text(ctx, s)}'`);
+      }
+    }
+    return specifierType(ctx, words, specs[0]?.from ?? 0);
+  }
+
+  structSpec(s) {
+    const ctx = this.ctx;
+    const tagNode = kids(s).find(k => k.name === 'TypeIdentifier');
+    const list = kids(s).find(k => k.name === 'FieldDeclarationList');
+    let st;
+    if (tagNode) {
+      st = tagType(ctx, 'struct', text(ctx, tagNode), s.from);
+    } else {
+      st = struct(null);
+    }
+    if (list) {
+      if (st.fields) throw ctx.syntaxError(`struct ${st.tag} の定義が 2 つあります`, s.from, `redefinition of 'struct ${st.tag}'`);
+      const fields = [];
+      for (const fd of kids(list).filter(k => k.name === 'FieldDeclaration')) {
+        const fk = kids(fd);
+        const di = fk.findIndex(k => this.isDeclarator(k));
+        if (di < 0) throw ctx.syntaxError('フィールドの名前がありません', fd.from, 'declaration does not declare anything');
+        const base = this.baseType(fk.slice(0, di));
+        for (const d of fk.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
+          if (d.name === 'BitfieldClause') throw ctx.unsupported('ビットフィールド', d.from, 'bit-fields');
+          const { name, type } = this.declarator(d, base);
+          if (fields.some(f => f.name === name)) throw ctx.syntaxError(`フィールド ${name} が 2 つあります`, d.from, `duplicate member '${name}'`);
+          if (isArray(type) && type.length == null) throw ctx.unsupported('長さのない配列のフィールド', d.from, 'flexible array members');
+          fields.push({ name, type });
+        }
+      }
+      defineStruct(st, fields);
+    }
+    return st;
+  }
+
+  enumSpec(s) {
+    const ctx = this.ctx;
+    const list = kids(s).find(k => k.name === 'EnumeratorList');
+    if (list) {
+      let next = 0;
+      for (const en of kids(list).filter(k => k.name === 'Enumerator')) {
+        const ek = kids(en);
+        const name = text(ctx, ek[0]);
+        if (ek.length > 1) {
+          const eq = ctx.tokens(ek[0].to, en.to);
+          const p = new ExprParser(ctx, eq.slice(1), en.to);
+          next = constInt(ctx, p.parseAll());
+        }
+        ctx.enumConsts.set(name, next);
+        next += 1;
+      }
+    }
+    return T.int;
+  }
+
+  /**
+   * 宣言子 → { name, type, params?, nameNode, init? }。型は外から内へ組み立てる（int *a[3] は「int へのポインタの、長さ 3 の配列」）
+   */
+  declarator(d, base) {
+    const ctx = this.ctx;
+    switch (d.name) {
+      case 'Identifier': case 'FieldIdentifier': case 'TypeIdentifier':
+        return { name: text(ctx, d), type: base, nameNode: d };
+      case 'PointerDeclarator': {
+        const inner = kids(d).find(k => this.isDeclarator(k) || k.name === 'TypeIdentifier');
+        if (!inner) return { name: null, type: ptr(base), nameNode: null };
+        return this.declarator(inner, ptr(base));
+      }
+      case 'ArrayDeclarator': {
+        const ks = kids(d);
+        const inner = ks[0];
+        const lb = ks.find(k => k.name === '[');
+        const rb = ks.findLast(k => k.name === ']');
+        let length = null;
+        if (lb && rb && rb.from > lb.to) {
+          const toks = ctx.tokens(lb.to, rb.from);
+          if (toks.length) length = constInt(ctx, new ExprParser(ctx, toks, rb.from).parseAll());
+          if (length !== null && length <= 0) {
+            throw ctx.syntaxError(`配列の長さは 1 以上にします（${length}）`, lb.to, length < 0 ? `size of array is negative` : 'zero-size array');
+          }
+        }
+        return this.declarator(inner, array(base, length));
+      }
+      case 'FunctionDeclarator': {
+        const ks = kids(d);
+        const plist = ks.find(k => k.name === 'ParameterList');
+        const { params, variadic } = this.params(plist);
+        const inner = ks[0];
+        if (inner.name === 'ParenthesizedDeclarator') throw ctx.unsupported('関数へのポインタ', d.from, 'function pointers');
+        const r = this.declarator(inner, func(base, params.map(p => p.type), variadic));
+        return { ...r, params, variadic, plist };
+      }
+      case 'ParenthesizedDeclarator': throw ctx.unsupported('かっこの付いた宣言子（関数へのポインタなど）', d.from, 'parenthesized declarators');
+      case 'ReferenceDeclarator': throw ctx.syntaxError('C では参照（&）は使えません', d.from, "expected identifier or '(' before '&' token");
+      case 'InitDeclarator': return this.declarator(kids(d)[0], base);
+    }
+    throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected identifier or '(' before '${text(ctx, d)}'`);
+  }
+
+  params(plist) {
+    const ctx = this.ctx;
+    const params = [];
+    let variadic = false;
+    const ps = kids(plist).filter(k => k.name !== '(' && k.name !== ')' && k.name !== ',');
+    for (const p of ps) {
+      if (p.name === '...' || text(ctx, p) === '...') { variadic = true; continue; }
+      if (p.name !== 'ParameterDeclaration') throw ctx.syntaxError('引数の宣言が正しくありません', p.from, 'expected declaration specifiers');
+      const pk = kids(p);
+      const di = pk.findIndex(k => this.isDeclarator(k) && !(k.name === 'TypeIdentifier' && pk.indexOf(k) === 0));
+      const base = this.baseType(di < 0 ? pk : pk.slice(0, di));
+      if (di < 0) {
+        if (base === T.void && ps.length === 1) break;   // (void)
+        params.push({ name: null, type: base, loc: ctx.pm.loc(p.from) });
+        continue;
+      }
+      let { name, type } = this.declarator(pk[di], base);
+      // 配列の引数はポインタ（int a[] → int *a、int m[][3] → int (*m)[3]）
+      if (isArray(type)) type = ptr(type.of);
+      params.push({ name, type, loc: ctx.pm.loc(pk[di].from) });
+    }
+    return { params, variadic };
+  }
+
+  functionDef(n) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator'].includes(k.name));
+    const bodyNode = ks.find(k => k.name === 'CompoundStatement');
+    if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
+    const ret = this.baseType(ks.slice(0, di));
+    const d = this.declarator(ks[di], ret);
+    if (!isFunc(d.type)) throw ctx.syntaxError('関数の定義が正しくありません', n.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
+    if (d.params.some(p => !p.name)) {
+      const p = d.params.find(q => !q.name);
+      throw new CSyntaxError('関数の定義では、引数に名前が必要です', p.loc, 'parameter name omitted');
+    }
+    const body = this.block(bodyNode);
+    body.functionBody = true;
+    return ctx.node('FunctionDeclaration', n.from, n.to, {
+      id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc })),
+      ctype: d.type,
+      returnType: d.type.ret,
+      variadic: d.variadic,
+      static: ks.slice(0, di).some(k => text(ctx, k) === 'static'),
+      body,
+      bodyEnd: ctx.pm.loc(bodyNode.to - 1),
+    });
+  }
+
+  /**
+   * 宣言（変数・関数の宣言）→ VariableDeclaration（変数がなければ null）。
+   * 関数の宣言（プロトタイプ）は FunctionPrototype として返す。
+   */
+  declaration(n, global = false) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    let di = ks.findIndex(k => this.isDeclarator(k));
+    // TypeIdentifier だけの宣言（Point p; の p は Identifier。a * b; は TypeIdentifier a の宣言と読まれる）
+    if (di < 0) {
+      this.baseType(ks.filter(k => k.name !== ';'));
+      return null;
+    }
+    const specs = ks.slice(0, di);
+    // 型の名前でない名前で始まる「宣言」は、式の文として読み直す（a * b; を、lezer は a 型の b の宣言と読む）
+    const tid = specs.find(k => k.name === 'TypeIdentifier');
+    const exprLike = ks.slice(di).every(k => ['PointerDeclarator', 'ReferenceDeclarator', 'InitDeclarator', ',', ';'].includes(k.name))
+      && !ks.slice(di).some(k => k.name === 'InitDeclarator' && kids(k)[0].name === 'Identifier');
+    if (!global && tid && !ctx.typedefs.has(text(ctx, tid)) && specs.length === 1 && exprLike) return this.exprStatementFrom(n.from, n.to);
+    const base = this.baseType(specs);
+    const isStatic = specs.some(k => text(ctx, k) === 'static');
+    const isConst = specs.some(k => text(ctx, k) === 'const');
+    const decls = [];
+    for (const d of ks.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
+      if (!this.isDeclarator(d)) throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected ';' before '${text(ctx, d)}'`);
+      const r = this.declarator(d, base);
+      if (isFunc(r.type)) {
+        decls.push(ctx.node('FunctionPrototype', d.from, d.to, { id: { type: 'Identifier', name: r.name }, ctype: r.type, params: r.params }));
+        continue;
+      }
+      let init = null;
+      if (d.name === 'InitDeclarator') {
+        const dk = kids(d);
+        const toks = ctx.tokens(dk[0].to, d.to);
+        if (toks[0]?.v !== '=') throw ctx.syntaxError('初期化の「=」がありません', dk[0].to, "expected '=' before");
+        const p = new ExprParser(ctx, toks.slice(1), d.to);
+        init = p.parseInitializer();
+        if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「;」が必要です`, p.peek().from, `expected ',' or ';' before ${quoteTok(p.peek())}`);
+      }
+      let type = r.type;
+      // 長さを書かない配列は、初期化子から長さを決める（int a[] = {1, 2, 3}・char s[] = "abc"）
+      if (isArray(type) && type.length == null) {
+        if (!init) throw ctx.syntaxError(`配列 ${r.name} の長さが分かりません`, d.from, `array size missing in '${r.name}'`);
+        const len = init.isString ? init.ctype.length : init.initList ? initListLength(init) : null;
+        if (len == null) throw ctx.syntaxError(`配列 ${r.name} の初期化が正しくありません`, d.from, 'invalid initializer');
+        type = array(type.of, len);
+      }
+      decls.push(ctx.node('VariableDeclarator', d.from, d.to, {
+        id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }),
+        ctype: type, init, isConst,
+      }));
+    }
+    const vars = decls.filter(x => x.type === 'VariableDeclarator');
+    const protos = decls.filter(x => x.type === 'FunctionPrototype');
+    if (!vars.length) return protos.length ? { type: 'FunctionPrototypes', prototypes: protos, loc: ctx.pm.loc(n.from) } : null;
+    if (protos.length) throw ctx.unsupported('変数と関数をいっしょに宣言すること', n.from, 'declaring variables and functions together');
+    return ctx.node('VariableDeclaration', n.from, n.to, { kind: isConst ? 'const' : 'let', declarations: vars, static: isStatic, global });
+  }
+
+  exprStatementFrom(from, to) {
+    const ctx = this.ctx;
+    const toks = ctx.tokens(from, to);
+    const semi = toks.at(-1)?.v === ';' ? toks.pop() : null;
+    if (!semi) throw ctx.syntaxError('文の終わりに「;」がありません', to, `expected ';'`);
+    if (!toks.length) return ctx.node('EmptyStatement', from, to);
+    const expression = new ExprParser(ctx, toks, to, semi).parseAll();
+    return ctx.node('ExpressionStatement', from, to, { expression });
+  }
+
+  /** [from, to) の式（空なら null） */
+  exprIn(from, to, { allowEmpty = false } = {}) {
+    const ctx = this.ctx;
+    const toks = ctx.tokens(from, to);
+    if (!toks.length) {
+      if (allowEmpty) return null;
+      throw ctx.syntaxError('式がありません', from, 'expected expression');
+    }
+    return new ExprParser(ctx, toks, to).parseAll();
+  }
+
+  block(n) {
+    const ctx = this.ctx;
+    const body = [];
+    for (const k of kids(n)) {
+      if (k.name === '{' || k.name === '}') continue;
+      const s = this.statement(k);
+      if (s) body.push(s);
+    }
+    return ctx.node('BlockStatement', n.from, n.to, { body });
+  }
+
+  statement(n) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    const child = (name) => ks.find(k => k.name === name);
+    const parenInner = (cc) => {
+      const ck = kids(cc);
+      return this.exprIn(ck[0].to, ck.at(-1).from);
+    };
+    switch (n.name) {
+      case 'CompoundStatement': return this.block(n);
+      case 'Declaration': {
+        const d = this.declaration(n);
+        if (d?.type === 'FunctionPrototypes') return null;
+        return d;
+      }
+      case 'TypeDefinition': this.typedef(n); return null;
+      case 'StructSpecifier': case 'EnumSpecifier': this.baseType([n]); return null;
+      case 'PrimitiveType': case 'SizedTypeSpecifier': return null;   // int;（変数のない宣言。lezer は型の名前だけを置く）
+      case 'ExpressionStatement': return this.exprStatementFrom(n.from, n.to);
+      case 'IfStatement': {
+        const test = parenInner(child('ConditionClause'));
+        const stmts = ks.filter(k => k.name !== 'if' && k.name !== 'else' && k.name !== 'ConditionClause');
+        return ctx.node('IfStatement', n.from, n.to, {
+          test, consequent: this.statement(stmts[0]) ?? ctx.node('EmptyStatement', stmts[0].from, stmts[0].to),
+          alternate: stmts[1] ? this.statement(stmts[1]) : null,
+        });
+      }
+      case 'WhileStatement': {
+        const test = parenInner(child('ConditionClause'));
+        const body = ks.find(k => k.name !== 'while' && k.name !== 'ConditionClause');
+        return ctx.node('WhileStatement', n.from, n.to, { test, body: this.statement(body) });
+      }
+      case 'DoStatement': {
+        const body = ks.find(k => k.name !== 'do');
+        const pe = child('ParenthesizedExpression');
+        if (!pe) throw ctx.syntaxError('do … while の条件がありません', n.to, "expected '(' before");
+        const pk = kids(pe);
+        return ctx.node('DoWhileStatement', n.from, n.to, { body: this.statement(body), test: this.exprIn(pk[0].to, pk.at(-1).from) });
+      }
+      case 'ForStatement': return this.forStatement(n, ks);
+      case 'SwitchStatement': return this.switchStatement(n, ks);
+      case 'BreakStatement': return ctx.node('BreakStatement', n.from, n.to);
+      case 'ContinueStatement': return ctx.node('ContinueStatement', n.from, n.to);
+      case 'ReturnStatement': {
+        const kw = child('return');
+        const toks = ctx.tokens(kw.to, n.to);
+        const semi = toks.at(-1)?.v === ';' ? toks.pop() : null;
+        const argument = toks.length ? new ExprParser(ctx, toks, n.to, semi).parseAll() : null;
+        return ctx.node('ReturnStatement', n.from, n.to, { argument });
+      }
+      case 'GotoStatement': throw ctx.unsupported('goto', n.from, 'goto');
+      case 'LabeledStatement': throw ctx.unsupported('ラベル付きの文', n.from, 'labeled statements');
+      case 'CaseStatement': throw ctx.syntaxError('switch の外に case があります', n.from, "case label not within a switch statement");
+      case 'FunctionDefinition': throw ctx.syntaxError('関数の中で関数を定義することはできません', n.from, 'invalid nested function definition');
+      case ';': return null;
+    }
+    if (n.name.startsWith('Preproc')) throw ctx.unsupported('関数の中の前処理の指令', n.from, 'preprocessing directives inside functions');
+    // 式の文として読み直す（lezer が宣言など別のものと読んだとき）
+    return this.exprStatementFrom(n.from, n.to);
+  }
+
+  forStatement(n, ks) {
+    const ctx = this.ctx;
+    const lp = ks.find(k => k.name === '(');
+    const rp = ks.find(k => k.name === ')' && k.from > lp.from);
+    const body = ks.find(k => k.from >= rp.to);
+    const decl = ks.find(k => k.name === 'Declaration' && k.from > lp.from && k.to <= rp.to);
+    let init = null, rest = lp.to;
+    if (decl) {
+      init = this.declaration(decl);
+      rest = decl.to;
+    }
+    // 残りを ; で区切る（かっこの中の ; はない）
+    const toks = ctx.tokens(rest, rp.from);
+    const parts = [[]];
+    for (const tk of toks) {
+      if (tk.v === ';' && tk.t === 'op') parts.push([]);
+      else parts[parts.length - 1].push(tk);
+    }
+    const want = decl ? 2 : 3;
+    if (parts.length !== want) throw ctx.syntaxError('for の ( ) の中は「初期化; 条件; 更新」と書きます', lp.from, `expected ';' before ')' token`);
+    const ex = (tk) => (tk.length ? new ExprParser(ctx, tk, rp.from).parseAll() : null);
+    if (!decl) {
+      const e = ex(parts.shift());
+      init = e;
+    }
+    const test = ex(parts[0]);
+    const update = ex(parts[1]);
+    return ctx.node('ForStatement', n.from, n.to, { init, test, update, body: this.statement(body) ?? ctx.node('EmptyStatement', body.from, body.to) });
+  }
+
+  switchStatement(n, ks) {
+    const ctx = this.ctx;
+    const cc = ks.find(k => k.name === 'ConditionClause');
+    const ck = kids(cc);
+    const discriminant = this.exprIn(ck[0].to, ck.at(-1).from);
+    const bodyNode = ks.find(k => k.name === 'CompoundStatement');
+    const cases = [];
+    for (const c of kids(bodyNode)) {
+      if (c.name === '{' || c.name === '}') continue;
+      if (c.name !== 'CaseStatement') {
+        if (!cases.length) throw ctx.unsupported('switch の最初の case より前の文', c.from, 'statements before the first case label');
+        const s = this.statement(c);
+        if (s) cases[cases.length - 1].consequent.push(s);
+        continue;
+      }
+      const cks = kids(c);
+      const isDefault = cks[0].name === 'default';
+      // ラベルの終わりの : を探す
+      const toks = ctx.tokens(cks[0].to, c.to);
+      let depth = 0, colon = null;
+      for (const tk of toks) {
+        if (tk.v === '(' || tk.v === '?') depth++;
+        if (tk.v === ')') depth--;
+        if (tk.v === ':') { if (depth === 0) { colon = tk; break; } depth--; }
+      }
+      if (!colon) throw ctx.syntaxError('case のあとに「:」がありません', c.from, "expected ':' before");
+      let test = null;
+      if (!isDefault) {
+        const lt = ctx.tokens(cks[0].to, colon.from);
+        test = new ExprParser(ctx, lt, colon.from).parseAll();
+        test.constValue = constInt(ctx, test);
+      }
+      const sc = ctx.node('SwitchCase', c.from, c.to, { test, default: isDefault, consequent: [], head: { loc: ctx.pm.loc(c.from), end: ctx.pm.end(colon.to) } });
+      for (const s of cks.filter(k => k.from >= colon.to)) {
+        const st = this.statement(s);
+        if (st) sc.consequent.push(st);
+      }
+      cases.push(sc);
+    }
+    return ctx.node('SwitchStatement', n.from, n.to, { discriminant, cases });
+  }
+}
+
+/** { … } の初期化子の要素の数（長さを書かない配列の長さ。[i] = の指定があればその最大） */
+function initListLength(list) {
+  let i = 0, max = 0;
+  for (const e of list.elements) {
+    if (e.designator?.index != null) i = e.designator.index;
+    i += 1;
+    max = Math.max(max, i);
+  }
+  return max;
+}
+
+export { typeName, CType };

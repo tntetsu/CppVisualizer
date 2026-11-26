@@ -1,0 +1,40 @@
+{
+  "src/engine/check.js": [
+    { "code": "throw this.error(`まだ対応していない文です（${s.type}）`, s, `unsupported statement ${s.type}`);", "why": "パーサーが作る文の種類は、上の case ですべて扱っている（守りの行）" },
+    { "code": "throw this.error('{ … } は宣言の初期化だけで使えます', e, 'expected expression before \\'{\\' token');", "why": "{ … } を式の位置に書くと、パーサー（parsePrimary）が先に構文エラーにする（守りの行）" },
+    { "code": "throw this.error(`まだ対応していない式です（${e.type}）`, e, `unsupported expression ${e.type}`);", "why": "パーサーが作る式の種類は、上の case ですべて扱っている（守りの行）" },
+    { "code": "throw bad();", "why": "binaryType の終わり。パーサーが作る 2 項演算子は、上の case ですべて扱っている（守りの行）" }
+  ],
+  "src/engine/format.js": [
+    { "code": "throw new Error('expParts: 桁が決まりません');", "why": "指数の見積もりは高々 1 ずれるだけなので、4 回のうちに必ず決まる（守りの行）" }
+  ],
+  "src/engine/interpreter.js": [
+    { "code": "return n;", "why": "wrapInt の終わり。整数の型の大きさは 1・2・4・8 だけで、上ですべて扱っている（守りの行）" },
+    { "code": "break;", "why": "addrOf の文字列でないリテラル。静的な検査が、リテラルを左辺値として使う式（&3・3 = x）を先にエラーにする（守りの行）" },
+    { "code": "throw new CCompileError('ここには変数・配列の要素など、値を入れる場所を書きます', node.loc, 'lvalue required');", "why": "同上。左辺値でない式は静的な検査が先にエラーにする（守りの行）" },
+    { "code": "throw new CCompileError(`まだ対応していない構文です（${node.type}）`, node.loc, `unsupported ${node.type}`);", "why": "パーサーが作るノードの種類は、上の case ですべて扱っている（守りの行）" },
+    { "code": "throw new CCompileError(`まだ対応していない演算子です（${op}）`, node.loc, `unsupported operator ${op}`);", "why": "単項演算子は - + ! ~ & * だけで、上ですべて扱っている（守りの行）" },
+    { "code": "throw new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）', loc, 'stack overflow');", "why": "呼び出しの深さの上限（2000）より先に、JS のスタックがあふれる（RangeError を c-debugger.js が同じ説明にする。ub.test.js の無限の再帰）。上限は JS のスタックを大きくしたときの守り" }
+  ],
+  "src/engine/memory.js": [
+    { "code": "throw new CRuntimeError('uninit', '値を入れていないポインタが指す先を使おうとしました', loc, 'use of uninitialized pointer');", "why": "値を入れていないポインタは、ポインタの変数を読んだ時点で「値を入れていない変数」として止まるので、ここには来ない（守りの行）" },
+    { "code": "outOfRange(block, off, want, loc, writing);", "why": "構造体のパディングを指すポインタ。型の付いたポインタの演算では作れない（char * で作ると、型の違うポインタとして先に止まる。守りの行）" }
+  ],
+  "src/engine/parse.js": [
+    { "code": "if (e instanceof LexError) throw this.syntaxError(e.message, e.pos, e.english);", "why": "字句の誤りは、parse の最初にソース全体を字句に分けて先に見つける（守りの行）" },
+    { "code": "throw e;", "why": "同上（字句の誤り以外の例外を投げ直す守りの行）" },
+    { "code": "throw this.ctx.syntaxError('式が正しくありません', tk.from, 'expected expression');", "why": "parsePrimary の終わり。字句の種類（名前・数・文字・文字列・記号）は上ですべて扱っている（守りの行）" },
+    { "code": "throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected identifier or '(' before '${text(ctx, d)}'`);", "why": "宣言子の種類は、isDeclarator が受け付けるものを上ですべて扱っている（守りの行）" },
+    { "code": "this.baseType(ks.filter(k => k.name !== ';'));", "why": "宣言子のない宣言。lezer はこれを Declaration にしない（int; は PrimitiveType、struct P; は StructSpecifier を文の位置に置く。check.test.js）。守りの行" },
+    { "code": "return null;", "why": "同上" },
+    { "code": "if (allowEmpty) return null;", "why": "exprIn を空の範囲で呼ぶのは、かっこの中が空のとき（if ()・while ()）。lezer がその前に構文エラーにする（守りの行）" },
+    { "code": "throw ctx.syntaxError('式がありません', from, 'expected expression');", "why": "同上" },
+    { "code": "return this.exprStatementFrom(n.from, n.to);", "why": "文の位置の、上の case にないノード。lezer の木で見つけたら case を足す（守りの行）" },
+    { "code": "const s = this.statement(c);", "why": "switch の本体で、最初の case より後の CaseStatement でない子。lezer は case のあとの文を CaseStatement の中に入れるので来ない（最初の case より前の文は、上の行で止める。tests/stricter/switch_before_case.c）" },
+    { "code": "if (s) cases[cases.length - 1].consequent.push(s);", "why": "同上" },
+    { "code": "continue;", "why": "同上" }
+  ],
+  "src/engine/types.js": [
+    { "code": "return false;", "why": "sameType の終わり（種類が同じで、同じオブジェクトでない基本の型・構造体）。基本の型は 1 つずつしか作らず、構造体は同じタグなら同じオブジェクトなので、比べる所では来ない（守りの行）" }
+  ]
+}

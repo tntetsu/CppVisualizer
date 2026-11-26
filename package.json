@@ -5,7 +5,9 @@
   "description": "C and C++ program execution visualizer for programming education",
   "type": "module",
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --test \"tests/*.test.js\"",
+    "coverage:check": "node scripts/coverage-check.mjs",
+    "test:dom": "node scripts/capture-dom.mjs"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",

@@ -20,7 +20,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**: リポジトリを作った（2026-11-26）。**Phase 0（スパイク）の前**。まだコードはない。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
+**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26）。Go**。C のエンジンを、共通コア・画面を変えずに載せられた。本物の gcc との比較（出力 32 本・エラーの文面 34 種・gdb での変数の状態の変化 31 本）がすべて一致。`@lezer/cpp` の式の木は C の優先順位と合わないので、式は自前で読み直す（ADR-001）。メモリはオブジェクト単位の箱と「箱＋ずれ」のポインタ（ADR-002）。報告書は [docs/phase0-report.md](docs/phase0-report.md)。次は **Phase 1（画面にポインタの矢印・スタックの配列などを足す）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
 
 ## 関連リポジトリ
 
@@ -73,14 +73,23 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 
 同じ役割のものは、JavaVisualizer の作りに合わせる（ファイルを写して C/C++ 用に直すのが早い）。対応表と、写すときの注意は [docs/handoff.md](docs/handoff.md) の 3 節。
 
-## コマンド（Phase 0 で作る。予定）
+## コマンド
 
 ```bash
 npm install                     # 兄弟ディレクトリに ../JSInterpreter-core・../JSVisualizer-multilang が必要（file: 依存）
-npm test                        # 全テスト（本物との比較に gcc・g++・gdb が必要）
-npm run coverage:check          # カバレッジの抜けの確認
-npm run test:dom                # 画面の回帰テスト（HEAD と作業中のソースを比べる）
-node scripts/build.mjs --serve  # ビルドして確認（ポートは 8125 を使う。Python は 8123、Java は 8124）
-node scripts/run.mjs main.c     # エンジンだけで実行
-gcc -std=c17 -Wall main.c && ./a.out   # 本物で実行（比較の正解。オプションは Phase 0 で決める）
+npm test                        # 全テスト（本物との比較に gcc・gdb が必要。結果は tests/.cache/ に残す）
+npm run coverage:check          # カバレッジの抜けの確認（2 分ほど）
+npm run test:dom                # 画面の回帰テスト（HEAD と作業中のソースを比べる。ポート 8129・8130）
+node scripts/build.mjs --serve  # ビルドして確認 http://127.0.0.1:8125/c/（Python は 8123、Java は 8124）
+node scripts/run.mjs main.c [入力]       # エンジンだけで実行
+node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのスクリーンショットとブラウザのエラー（ポート 8128）
+gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解。tests/tools/gcc-oracle.js と同じオプション）
 ```
+
+## C で分かったこと（Phase 0）
+
+- **`@lezer/cpp` の式の木は使わない**（`*p = 1` を `*(p = 1)` と読むなど）。木からは式の範囲だけを使い、`parse.js` の `ExprParser` で読み直す。`@lezer/cpp` が誤りとした文も、自前の解析器で読み直してから説明を選ぶ（ADR-001）
+- gcc のエラーの文面の書き方：記号は `';' token`、名前は `'x'`、数・文字列は `numeric constant`・`string constant`。「`;` がない」は前の字句の直後（前の行）で知らせる。`; did you mean …?` は比べない
+- **gcc は関数の引数を右から評価する**。エンジンは左から（未規定。ADR-003）。比較のテストに、順序に頼るプログラムを入れない
+- gdb で変数の状態を比べるとき：`-ftrivial-auto-var-init=pattern` と `MALLOC_PERTURB_=1` で未初期化を 0xFE にして `?` と読む。見える変数は「宣言の行を通ったもの」。libc の中に入ったら `finish`。テストケースは 1 行 1 文で書く（`tests/tools/trace_states.py` の先頭）
+- gcc が警告だけで通すが、エンジンが止めるものは `tests/stricter/` に置く（範囲は Phase 2 で決める。ADR-004）

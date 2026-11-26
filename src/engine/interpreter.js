@@ -1,0 +1,790 @@
+/**
+ * interpreter.js — C の評価器
+ *
+ * 共通コア（js-interpreter/core）の Recorder で、各ノードの評価を enter/exit のイベントとして記録する
+ * （オムニシェント・デバッグ）。式の型は静的な検査（check.js）が付けた node.ctype を使う。
+ * 値の持ち方とメモリのモデルは memory.js（ADR-002）。
+ */
+import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal } from 'js-interpreter/core';
+import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
+import {
+  T, ptr, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote,
+} from './types.js';
+import {
+  UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
+  ptrAddr, decodeBytes,
+} from './memory.js';
+import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
+import { decay } from './check.js';
+
+const MAX_CALL_DEPTH = 2000;
+
+/** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
+function cCloneHook(val, clone, seen) {
+  if (Array.isArray(val) && val.__c) {
+    const c = [];
+    seen.set(val, c);
+    for (const x of val) c.push(clone(x));
+    c.__c = { ...val.__c };
+    return c;
+  }
+  return undefined;
+}
+export const cloneValue = createCloner(cCloneHook);
+
+export function createRecorder(maxSteps = 0) {
+  return new Recorder(maxSteps, { clone: cloneValue });
+}
+
+/** C のスコープ。types：変数の型、refs：&x の箱、blocks：このスコープの配列・構造体の箱、frame：関数のフレーム */
+export class CScope extends Scope {
+  constructor(parent = null, kind = 'block') {
+    super(parent, kind);
+    this.types = new Map();
+    this.refs = new Map();
+    this.blocks = [];
+    this.dead = false;
+    this.frame = parent?.frame ?? null;
+    this.fn = parent?.fn ?? null;
+  }
+}
+
+/** スコープを抜けた：中の変数はなくなる（指していたポインタは使えなくなる） */
+function killScope(scope) {
+  scope.dead = true;
+  for (const b of scope.blocks) b.__c.dead = true;
+}
+
+export function createRuntime(recorder, ast, { stdin = '' } = {}) {
+  const decoder = new TextDecoder('utf-8');
+  const rt = {
+    recorder, ast,
+    global: new CScope(null, 'global'),
+    functions: new Map(),
+    fnValues: new Map(),
+    alloc: new Allocator(),
+    rand: createRand(),
+    input: new InputBuffer(stdin),
+    callCount: 0,
+    globalTypes: {},
+    strings: new Map(),
+    stdout: [],
+    exitCode: 0,
+    write(bytes) {
+      rt.stdout.push(...bytes);
+      const text = decoder.decode(Uint8Array.from(bytes), { stream: true });
+      if (text) recorder.write(text);
+    },
+  };
+  return rt;
+}
+
+// ── 値 ─────────────────────────────────────────────────────────────────────────
+
+/** 数としての値（char・bool を数に） */
+const numeric = (v) => (v instanceof CChar ? v.code : typeof v === 'boolean' ? (v ? 1 : 0) : v);
+
+function uninitError(where, loc) {
+  return new CRuntimeError('uninit', `値を入れていない${where ? `変数 ${where} ` : '場所'}を読みました（C では、宣言しただけの変数の値は決まっていません）`, loc,
+    `use of uninitialized value${where ? ` '${where}'` : ''}`);
+}
+
+/** 条件として真か */
+function truthy(v, loc) {
+  if (v === UNINIT) throw uninitError(null, loc);
+  if (typeof v === 'boolean') return v;
+  if (v instanceof CChar) return v.code !== 0;
+  if (typeof v === 'bigint') return v !== 0n;
+  if (v === null) return false;
+  if (isPtr(v)) return true;
+  return v !== 0;
+}
+
+/** 値 v（型 from）を型 to に変換する */
+export function convert(v, from, to, loc) {
+  if (v === UNINIT) throw uninitError(null, loc);
+  if (isVoid(to)) return undefined;
+  if (to === T.bool) return truthy(v, loc);
+  if (isInteger(to)) {
+    if (v === null || isPtr(v)) {
+      throw new CRuntimeError('other', 'ポインタを整数に変換することは、まだ対応していません', loc, 'conversion from pointer to integer is not supported');
+    }
+    let n = numeric(v);
+    if (isFloating(from)) {
+      if (!Number.isFinite(n)) throw floatToIntError(n, to, loc);
+      n = Math.trunc(n);
+      if (n > 2 ** 63 || n < -(2 ** 63)) throw floatToIntError(n, to, loc);
+      if (to.size < 8 && !fitsInt(n, to)) throw floatToIntError(n, to, loc);
+      if (to.size === 8) {
+        const b = BigInt(n);
+        if (b !== (to.signed ? BigInt.asIntN(64, b) : BigInt.asUintN(64, b))) throw floatToIntError(n, to, loc);
+        return b;
+      }
+    }
+    return wrapInt(n, to);
+  }
+  if (isFloating(to)) {
+    if (v === null || isPtr(v)) throw new CRuntimeError('other', 'ポインタは小数に変換できません', loc, 'pointer value used where a floating-point was expected');
+    const x = Number(numeric(v));
+    return to === T.float ? Math.fround(x) : x;
+  }
+  if (isPointer(to)) {
+    if (v === null) return null;
+    if (isPtr(v)) return v.to === to.to ? v : makePtr(v.base, v.offset, to.to);
+    if (numeric(v) == 0) return null;   // 0 はヌルポインタ（0n も）
+    throw new CRuntimeError('other', '整数をポインタに変換することは、まだ対応していません', loc, 'conversion from integer to pointer is not supported');
+  }
+  return v;
+}
+
+function fitsInt(n, t) {
+  const bits = t.size * 8;
+  return t.signed ? n >= -(2 ** (bits - 1)) && n < 2 ** (bits - 1) : n >= 0 && n < 2 ** bits;
+}
+
+function floatToIntError(n, to, loc) {
+  return new CRuntimeError('overflow', `小数 ${n} を ${typeName(to)} に変換しようとしましたが、${typeName(to)} の範囲に入りません`, loc,
+    `${n} is outside the range of representable values of type '${typeName(to)}'`);
+}
+
+/** 整数を型 t の幅に折り返す（gcc と同じ。符号付きへの縮める変換も 2 の補数で折り返す） */
+function wrapInt(n, t) {
+  if (t.size === 8) {
+    const b = typeof n === 'bigint' ? n : BigInt(n);
+    return t.signed ? BigInt.asIntN(64, b) : BigInt.asUintN(64, b);
+  }
+  if (typeof n === 'bigint') n = Number(BigInt.asIntN(32, n));
+  switch (t.size) {
+    case 4: return t.signed ? n | 0 : n >>> 0;
+    case 2: return t.signed ? (n << 16) >> 16 : n & 0xffff;
+    case 1: return new CChar(t.signed ? (n << 24) >> 24 : n & 0xff);
+  }
+  return n;
+}
+
+function overflowError(a, op, b, t, loc) {
+  const range = t.size === 8 ? '-9223372036854775808〜9223372036854775807' : '-2147483648〜2147483647';
+  return new CRuntimeError('overflow',
+    `${typeName(t)} の計算があふれました（${a} ${op} ${b} は ${typeName(t)} の範囲 ${range} に入りません）`, loc,
+    `signed integer overflow: ${a} ${op} ${b} cannot be represented in type '${typeName(t)}'`);
+}
+
+function divZeroError(loc) {
+  return new CRuntimeError('div-zero', '整数を 0 で割りました', loc, 'division by zero');
+}
+
+/** 算術の 2 項演算。x・y は型 t に変換済み */
+function arith(op, x, y, t, loc) {
+  if (isFloating(t)) {
+    let r;
+    switch (op) {
+      case '+': r = x + y; break;
+      case '-': r = x - y; break;
+      case '*': r = x * y; break;
+      case '/': r = x / y; break;
+    }
+    return t === T.float ? Math.fround(r) : r;
+  }
+  if (t.size === 8) {
+    let r;
+    switch (op) {
+      case '+': r = x + y; break;
+      case '-': r = x - y; break;
+      case '*': r = x * y; break;
+      case '/': if (y === 0n) throw divZeroError(loc); r = x / y; break;
+      case '%': if (y === 0n) throw divZeroError(loc); r = x % y; break;
+      case '&': r = x & y; break;
+      case '|': r = x | y; break;
+      case '^': r = x ^ y; break;
+    }
+    if (!t.signed) return BigInt.asUintN(64, r);
+    if (r !== BigInt.asIntN(64, r)) throw overflowError(x, op, y, t, loc);
+    return r;
+  }
+  // int・unsigned int（JS の number）
+  let r;
+  switch (op) {
+    case '+': r = x + y; break;
+    case '-': r = x - y; break;
+    case '*': r = t.signed ? x * y : Math.imul(x, y) >>> 0; if (t.signed && Math.abs(r) > 2 ** 53) r = Number(BigInt(x) * BigInt(y)); break;
+    case '/': if (y === 0) throw divZeroError(loc); r = Math.trunc(x / y); break;
+    case '%': if (y === 0) throw divZeroError(loc); r = x % y; break;
+    case '&': r = x & y; break;
+    case '|': r = x | y; break;
+    case '^': r = x ^ y; break;
+  }
+  if (!t.signed) return r >>> 0;
+  if (r > 2147483647 || r < -2147483648) throw overflowError(x, op, y, t, loc);
+  return r | 0;
+}
+
+function shift(op, x, n, t, loc) {
+  const bits = t.size * 8;
+  const count = Number(n);
+  if (count < 0 || count >= bits) {
+    throw new CRuntimeError('overflow', `シフトの幅 ${count} が、${typeName(t)} の幅（0〜${bits - 1}）の外です`, loc,
+      `shift exponent ${count} is ${count < 0 ? 'negative' : `too large for ${bits}-bit type '${typeName(t)}'`}`);
+  }
+  const big = BigInt(x);
+  if (op === '>>') return t.size === 8 ? big >> BigInt(count) : wrapInt(Number(big >> BigInt(count)), t);
+  if (t.signed) {
+    if (big < 0n) throw new CRuntimeError('overflow', `負の数 ${x} を左にシフトしました`, loc, `left shift of negative value ${x}`);
+    const r = big << BigInt(count);
+    if (r >= 1n << BigInt(bits - 1)) {
+      throw new CRuntimeError('overflow', `${x} << ${count} は ${typeName(t)} に入りません`, loc, `left shift of ${x} by ${count} places cannot be represented in type '${typeName(t)}'`);
+    }
+    return t.size === 8 ? r : Number(r);
+  }
+  return wrapInt(t.size === 8 ? big << BigInt(count) : Number(BigInt.asUintN(32, big << BigInt(count))), t);
+}
+
+/** ポインタ p に n 個分（要素の大きさ × n バイト）を足す */
+function ptrAdd(p, n, loc) {
+  const k = Number(numeric(n));
+  if (p === null) {
+    if (k === 0) return null;
+    throw new CRuntimeError('null', 'ヌルポインタ（NULL）に数を足しました', loc, 'applying non-zero offset to null pointer');
+  }
+  if (p === UNINIT) throw uninitError(null, loc);
+  return makePtr(p.base, p.offset + k * Math.max(p.to.size, 1), p.to);
+}
+
+// ── 変数 ───────────────────────────────────────────────────────────────────────
+
+function scopeOf(name, env) {
+  for (let e = env; e; e = e.parent) if (e.bindings.has(name)) return e;
+  return null;
+}
+
+/** 変数を宣言する（箱を作り、型を記録する）。fill：'uninit'（ローカル変数）か 'zero'（グローバル変数） */
+function declareVar(env, name, type, rt, fill) {
+  const region = env === rt.global ? 'static' : 'stack';
+  if (isArray(type) || isStruct(type)) {
+    const c = makeStorage(type, fill, rt.alloc.meta(type, region, name));
+    env.define(name, c);
+    env.blocks.push(c);
+  } else {
+    env.define(name, fill === 'zero' ? zeroOf(type) : UNINIT);
+  }
+  env.types.set(name, type);
+  if (env.frame) env.frame.varTypes[name] = typeName(type);
+  else rt.globalTypes[name] = typeName(type);
+}
+
+/** 文字列リテラルの箱（同じリテラルは同じ箱。書き換えられない） */
+function stringBlock(node, rt) {
+  let b = rt.strings.get(node);
+  if (!b) {
+    const type = array(T.char, node.value.length + 1);
+    b = makeStorage(type, 'zero', rt.alloc.meta(type, 'rodata', null));
+    node.value.forEach((c, i) => { b[i] = new CChar((c << 24) >> 24); });
+    rt.strings.set(node, b);
+  }
+  return b;
+}
+
+// ── 評価 ───────────────────────────────────────────────────────────────────────
+
+/**
+ * ノードを評価して記録する。exit() は ExitSignal を投げるが、各ノードの記録は閉じてから投げ直す
+ * （トレースの enter/exit の対がそろうように）
+ */
+export function evaluate(node, env, rt, depth = 0, callDepth = 0) {
+  if (!node) return undefined;
+  let exit = null;
+  const v = rt.recorder.record(node, env, depth, callDepth, () => {
+    try {
+      return _eval(node, env, rt, depth, callDepth);
+    } catch (e) {
+      if (e instanceof ExitSignal) { exit = e; return undefined; }
+      throw e;
+    }
+  });
+  if (exit) throw exit;
+  return v;
+}
+
+/** 式の値（配列は先頭の要素へのポインタに。記録には配列そのものを残す） */
+function rv(node, env, rt, d, cd) {
+  if (isArray(node.ctype)) {
+    let p = null;
+    rt.recorder.record(node, env, d, cd, () => {
+      p = addrOf(node, env, rt, d, cd);
+      return locate(p, node.ctype, node.loc).get();
+    });
+    return makePtr(p.base, p.offset, node.ctype.of);
+  }
+  return evaluate(node, env, rt, d, cd);
+}
+
+/** 型 type の場所 p から読む（まだ値がなければ未定義動作） */
+function load(p, type, loc) {
+  const lv = locate(p, type, loc);
+  const v = lv.get();
+  if (v === UNINIT) throw uninitError(lv.where, loc);
+  return v;
+}
+
+function store(p, type, v, loc) {
+  const lv = locate(p, type, loc, { writing: true });
+  if (isStruct(type) || isArray(type)) assignAggregate(lv.get(), v);
+  else lv.set(v);
+}
+
+/** 左辺値の式の場所（ポインタ）。中の式（添字など）は評価して記録する */
+function addrOf(node, env, rt, d, cd) {
+  const ev = (n) => rv(n, env, rt, d, cd);
+  switch (node.type) {
+    case 'Identifier': {
+      const s = scopeOf(node.name, env);
+      if (!s) throw new CCompileError(`${node.name} が見つかりません`, node.loc, `'${node.name}' undeclared`);
+      const v = s.bindings.get(node.name);
+      const type = s.types.get(node.name);
+      if (isContainer(v)) return makePtr(v, 0, type);
+      return makePtr(varRef(s, node.name, type, rt.alloc), 0, type);
+    }
+    case 'Literal':
+      if (node.isString) return makePtr(stringBlock(node, rt), 0, node.ctype);
+      break;
+    case 'UnaryExpression':
+      if (node.operator === '*') {
+        const p = ev(node.argument);
+        if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);   // ヌル・未初期化のポインタの説明
+        return makePtr(p.base, p.offset, node.ctype);
+      }
+      break;
+    case 'MemberExpression': {
+      if (node.computed) {
+        let a = ev(node.object), i = ev(node.property);
+        if (node.swapped) [a, i] = [i, a];
+        const p = ptrAdd(a, i, node.loc);
+        if (p === null) locate(p, node.ctype, node.loc);
+        return makePtr(p.base, p.offset, node.ctype);
+      }
+      const f = node.field;
+      if (node.arrow) {
+        const p = ev(node.object);
+        if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);
+        return makePtr(p.base, p.offset + f.offset, f.type);
+      }
+      if (node.object.lvalue) {
+        const p = addrOf(node.object, env, rt, d, cd);
+        return makePtr(p.base, p.offset + f.offset, f.type);
+      }
+      // 関数の戻り値の構造体のフィールド（f().x）：一時的な箱
+      const v = ev(node.object);
+      const tmp = copyAggregate(v, rt.alloc.meta(node.object.ctype, 'stack', null));
+      return makePtr(tmp, f.offset, f.type);
+    }
+  }
+  throw new CCompileError('ここには変数・配列の要素など、値を入れる場所を書きます', node.loc, 'lvalue required');
+}
+
+const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal;
+
+function _eval(node, env, rt, depth, callDepth) {
+  const d = depth + 1;
+  const ev = (n, e = env) => evaluate(n, e, rt, d, callDepth);
+  const val = (n, e = env) => rv(n, e, rt, d, callDepth);
+
+  switch (node.type) {
+    case 'Program': return runProgram(node, env, rt, d, callDepth);
+
+    case 'BlockStatement': {
+      const benv = node.functionBody ? env : new CScope(env, 'block');
+      try {
+        for (const s of node.body) {
+          const r = ev(s, benv);
+          if (isSignal(r)) return r;
+        }
+      } finally {
+        if (!node.functionBody) killScope(benv);
+      }
+      return undefined;
+    }
+    case 'EmptyStatement': return undefined;
+    case 'ExpressionStatement': return node.expression.type === 'CallExpression' ? ev(node.expression) : ev(node.expression);
+
+    case 'VariableDeclaration': {
+      for (const decl of node.declarations) {
+        const name = decl.id.name;
+        const type = decl.ctype;
+        // 初期化子を評価してから変数を作る（初期化の途中の値を見せない。gdb でも、戻り値の構造体は変数に直接書かれる）
+        const v = decl.init ? initialValue(env, type, decl.init, rt, d, callDepth) : undefined;
+        declareVar(env, name, type, rt, node.global || node.static ? 'zero' : 'uninit');
+        if (decl.init) {
+          if (isArray(type) || isStruct(type)) assignAggregate(env.bindings.get(name), v);
+          else env.bindings.set(name, v);
+        }
+      }
+      return undefined;
+    }
+
+    case 'IfStatement':
+      if (truthy(val(node.test), node.test.loc)) return ev(node.consequent);
+      return node.alternate ? ev(node.alternate) : undefined;
+
+    case 'WhileStatement':
+      while (truthy(val(node.test), node.test.loc)) {
+        const r = ev(node.body);
+        if (r instanceof BreakSignal) break;
+        if (r instanceof ContinueSignal) continue;
+        if (isSignal(r)) return r;
+      }
+      return undefined;
+
+    case 'DoWhileStatement':
+      do {
+        const r = ev(node.body);
+        if (r instanceof BreakSignal) break;
+        if (r instanceof ContinueSignal) continue;
+        if (isSignal(r)) return r;
+      } while (truthy(val(node.test), node.test.loc));
+      return undefined;
+
+    case 'ForStatement': {
+      const fenv = new CScope(env, 'block');
+      try {
+        if (node.init) ev(node.init, fenv);
+        for (;;) {
+          if (node.test && !truthy(rv(node.test, fenv, rt, d, callDepth), node.test.loc)) break;
+          const r = ev(node.body, fenv);
+          if (r instanceof BreakSignal) break;
+          if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
+          if (node.update) ev(node.update, fenv);
+        }
+      } finally {
+        killScope(fenv);
+      }
+      return undefined;
+    }
+
+    case 'SwitchStatement': {
+      const v = Number(numeric(val(node.discriminant)));
+      let idx = node.cases.findIndex(c => !c.default && c.test.constValue === v);
+      if (idx < 0) idx = node.cases.findIndex(c => c.default);
+      if (idx < 0) return undefined;
+      const senv = new CScope(env, 'block');
+      try {
+        const c = node.cases[idx];
+        // 当てはまった case（ラベルの位置）で止まる（JavaVisualizer の CaseMatch と同じ）
+        rt.recorder.record({ type: 'CaseMatch', loc: c.head.loc, end: c.head.end }, senv, d, callDepth, () => v);
+        for (let k = idx; k < node.cases.length; k++) {
+          for (const s of node.cases[k].consequent) {
+            const r = ev(s, senv);
+            if (r instanceof BreakSignal) return undefined;
+            if (isSignal(r)) return r;
+          }
+        }
+      } finally {
+        killScope(senv);
+      }
+      return undefined;
+    }
+
+    case 'BreakStatement': return new BreakSignal();
+    case 'ContinueStatement': return new ContinueSignal();
+    case 'ReturnStatement': {
+      const fn = env.fn;
+      if (!node.argument) return new ReturnSignal(undefined);
+      const v = val(node.argument);
+      const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
+      return new ReturnSignal(r);
+    }
+
+    // ── 式 ──
+    case 'Literal':
+      if (node.isString) return stringBlock(node, rt);
+      return node.value;
+
+    case 'Identifier': {
+      if (node.enumValue !== undefined) return node.enumValue;
+      if (node.funcName) return fnValue(node.funcName, rt);
+      const s = scopeOf(node.name, env);
+      // 自分の初期化子の中の自分（int x = x;）：まだ値がない
+      if (!s) throw uninitError(node.name, node.loc);
+      const v = s.bindings.get(node.name);
+      if (v === UNINIT) throw uninitError(node.name, node.loc);
+      return v;
+    }
+
+    case 'MemberExpression':
+    case 'UnaryExpression':
+      if (node.type === 'MemberExpression' || node.operator === '*') {
+        return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);
+      }
+      return unary(node, env, rt, d, callDepth);
+
+    case 'BinaryExpression': return binary(node, val(node.left), val(node.right), node.loc);
+
+    case 'LogicalExpression': {
+      const a = truthy(val(node.left), node.left.loc);
+      if (node.operator === '&&' ? !a : a) return node.operator === '&&' ? 0 : 1;
+      return truthy(val(node.right), node.right.loc) ? 1 : 0;
+    }
+
+    case 'ConditionalExpression': {
+      const branch = truthy(val(node.test), node.test.loc) ? node.consequent : node.alternate;
+      return convert(val(branch), decay(branch.ctype), node.ctype, node.loc);
+    }
+
+    case 'AssignmentExpression': {
+      const p = addrOf(node.left, env, rt, d, callDepth);
+      const lt = node.left.ctype;
+      if (node.operator === '=') {
+        const v = convert(val(node.right), decay(node.right.ctype), lt, node.loc);
+        store(p, lt, v, node.loc);
+        return isStruct(lt) ? locate(p, lt, node.loc).get() : v;
+      }
+      const old = load(p, lt, node.loc);
+      const r = binaryOp(node.operator.slice(0, -1), old, lt, val(node.right), decay(node.right.ctype), node.opType, node.loc);
+      const v = convert(r, node.opType, lt, node.loc);
+      store(p, lt, v, node.loc);
+      return v;
+    }
+
+    case 'UpdateExpression': {
+      const p = addrOf(node.argument, env, rt, d, callDepth);
+      const t = node.argument.ctype;
+      const old = load(p, t, node.loc);
+      const delta = node.operator === '++' ? 1 : -1;
+      let nv;
+      if (isPointer(t)) nv = ptrAdd(old, delta, node.loc);
+      else if (isFloating(t)) nv = convert(old + delta, T.double, t, node.loc);
+      else if (t === T.bool) nv = node.operator === '++' ? true : !old;
+      else {
+        const pt = promote(t);
+        nv = convert(arith('+', convert(old, t, pt), pt.size === 8 ? BigInt(delta) : delta, pt, node.loc), pt, t, node.loc);
+      }
+      store(p, t, nv, node.loc);
+      return node.prefix ? nv : old;
+    }
+
+    case 'CastExpression': return convert(val(node.argument), decay(node.argument.ctype), node.targetType, node.loc);
+
+    case 'SizeofExpression': return BigInt(node.sizeValue);
+
+    case 'SequenceExpression': {
+      let v;
+      for (const e of node.expressions) v = val(e);
+      return v;
+    }
+
+    case 'CallExpression': return call(node, env, rt, d, callDepth);
+  }
+  throw new CCompileError(`まだ対応していない構文です（${node.type}）`, node.loc, `unsupported ${node.type}`);
+}
+
+function unary(node, env, rt, d, cd) {
+  const op = node.operator;
+  if (op === '&') return addrOf(node.argument, env, rt, d, cd);
+  const v = rv(node.argument, env, rt, d, cd);
+  const from = decay(node.argument.ctype);
+  if (op === '!') return truthy(v, node.loc) ? 0 : 1;
+  const t = node.ctype;
+  const x = convert(v, from, t, node.loc);
+  if (op === '+') return x;
+  if (op === '-') {
+    if (isFloating(t)) return -x;
+    if (t.size === 8) {
+      if (t.signed && x === -(2n ** 63n)) throw new CRuntimeError('overflow', `-(${x}) は ${typeName(t)} に入りません`, node.loc, `negation of ${x} cannot be represented in type '${typeName(t)}'`);
+      return wrapInt(-x, t);
+    }
+    if (t.signed && x === -2147483648) throw new CRuntimeError('overflow', `-(${x}) は int に入りません`, node.loc, `negation of ${x} cannot be represented in type 'int'; cast to an unsigned type to negate this value to itself`);
+    return wrapInt(-x, t);
+  }
+  if (op === '~') return t.size === 8 ? wrapInt(~x, t) : wrapInt(~x, t);
+  throw new CCompileError(`まだ対応していない演算子です（${op}）`, node.loc, `unsupported operator ${op}`);
+}
+
+/** 2 項演算（BinaryExpression） */
+function binary(node, a, b, loc) {
+  return binaryOp(node.operator, a, decay(node.left.ctype), b, decay(node.right.ctype), node.cmpType ?? node.ctype, loc);
+}
+
+/** 2 項演算。t は演算の型（比べる演算は比べる型、ポインタの比較は null） */
+function binaryOp(op, a, at, b, bt, t, loc) {
+  // ポインタの演算
+  if (isPointer(at) || isPointer(bt)) {
+    switch (op) {
+      case '+': return isPointer(at) ? ptrAdd(a, b, loc) : ptrAdd(b, a, loc);
+      case '-':
+        if (isPointer(bt)) {
+          if (a === null || b === null || a.base !== b.base) {
+            if (a === b) return 0n;
+            throw new CRuntimeError('other', '別々の配列を指すポインタどうしの引き算はできません', loc, 'subtraction of pointers to different objects');
+          }
+          return BigInt(Math.trunc((a.offset - b.offset) / Math.max(at.to.size, 1)));
+        }
+        return ptrAdd(a, -Number(numeric(b)), loc);
+      case '==': case '!=': {
+        const same = a === b || (a !== null && b !== null && isPtr(a) && isPtr(b) && a.base === b.base && a.offset === b.offset);
+        return (op === '==') === same ? 1 : 0;
+      }
+      default: {
+        const x = ptrAddr(a), y = ptrAddr(b);
+        return { '<': x < y, '>': x > y, '<=': x <= y, '>=': x >= y }[op] ? 1 : 0;
+      }
+    }
+  }
+  switch (op) {
+    case '<': case '>': case '<=': case '>=': case '==': case '!=': {
+      const x = convert(a, at, t, loc), y = convert(b, bt, t, loc);
+      const r = op === '<' ? x < y : op === '>' ? x > y : op === '<=' ? x <= y : op === '>=' ? x >= y : op === '==' ? x === y : x !== y;
+      return r ? 1 : 0;
+    }
+    case '<<': case '>>': {
+      const x = convert(a, at, t, loc);
+      return shift(op, numeric(x), numeric(b), t, loc);
+    }
+  }
+  const x = convert(a, at, t, loc), y = convert(b, bt, t, loc);
+  return arith(op, x, y, t, loc);
+}
+
+// ── 初期化 ─────────────────────────────────────────────────────────────────────
+
+/** 初期化子の値（配列・構造体は、書いていない要素を 0 にした中身） */
+function initialValue(env, type, init, rt, d, cd) {
+  if (isArray(type) || isStruct(type)) {
+    const box = makeStorage(type, 'zero');
+    initAggregate(box, type, init, env, rt, d, cd);
+    return box;
+  }
+  return convert(rv(init, env, rt, d, cd), decay(init.ctype), type, init.loc);
+}
+
+function initAggregate(box, type, init, env, rt, d, cd) {
+  if (init.isString && isArray(type)) {
+    init.value.forEach((c, i) => { if (i < type.length) box[i] = new CChar((c << 24) >> 24); });
+    return;
+  }
+  if (!init.initList) {
+    // 構造体の値で初期化（Point q = p;）
+    assignAggregate(box, rv(init, env, rt, d, cd));
+    return;
+  }
+  if (isArray(type)) {
+    let i = 0;
+    for (const e of init.elements) {
+      if (e.designator) i = e.designator.index;
+      setElement(box, i, type.of, e, env, rt, d, cd);
+      i++;
+    }
+    return;
+  }
+  for (const e of init.elements) setElement(box.fields, e.field, type.fields.find(f => f.name === e.field).type, e, env, rt, d, cd);
+}
+
+function setElement(holder, key, type, e, env, rt, d, cd) {
+  if (isArray(type) || isStruct(type)) {
+    initAggregate(holder[key], type, e, env, rt, d, cd);
+    return;
+  }
+  const x = e.initList ? e.elements[0] : e;
+  holder[key] = convert(rv(x, env, rt, d, cd), decay(x.ctype), type, x.loc);
+}
+
+// ── 関数 ───────────────────────────────────────────────────────────────────────
+
+/** 呼び出し先の値（画面がユーザー定義の関数の呼び出しと見なす形。JavaVisualizer の ADR-003） */
+function fnValue(name, rt) {
+  let v = rt.fnValues.get(name);
+  if (!v) {
+    const fn = rt.functions.get(name);
+    v = { __type__: 'JSFunction', name, params: fn ? fn.params.map(p => p.name) : [] };
+    rt.fnValues.set(name, v);
+  }
+  return v;
+}
+
+/** 可変長引数に渡すときの型（float → double、int より小さい整数 → int） */
+function defaultPromotion(t) {
+  if (t === T.float) return T.double;
+  return promote(t);
+}
+
+function call(node, env, rt, d, cd) {
+  const callee = node.callee;
+  const name = callee.name;
+  const builtin = callee.builtin;
+  const ft = callee.ctype;
+  // 呼び出し先を、引数より先に呼び出しの最初の子として記録する（JavaVisualizer の ADR-003 追記）
+  rt.recorder.record(callee, env, d, cd, () => (builtin ? BUILTINS[builtin] : fnValue(name, rt)));
+  const argTypes = node.arguments.map((a, i) => (i < ft.params.length ? ft.params[i] : defaultPromotion(decay(a.ctype))));
+  const args = node.arguments.map((a, i) => {
+    const v = rv(a, env, rt, d, cd);
+    return isStruct(argTypes[i]) ? v : convert(v, decay(a.ctype), argTypes[i], a.loc);
+  });
+  if (builtin) {
+    const ctx = {
+      rt, loc: node.loc, node, argTypes,
+      store: (p, t, v) => store(p, t, v, node.loc),
+      load: (p, t) => load(p, t, node.loc),
+      convert: (v, from, to) => convert(v, from, to, node.loc),
+    };
+    return BUILTINS[builtin](args, ctx);
+  }
+  const fn = rt.functions.get(name);
+  if (!fn) {
+    throw new CCompileError(`関数 ${name} は宣言だけで、定義（本体）がありません`, node.loc, `undefined reference to \`${name}'`);
+  }
+  return callFunction(fn, args, rt, d, cd, node.loc, node);
+}
+
+/** ユーザーの関数を呼ぶ */
+export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = null) {
+  if (callDepth + 1 > MAX_CALL_DEPTH) {
+    throw new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）', loc, 'stack overflow');
+  }
+  const frame = { name: fn.id.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
+  const fenv = new CScope(rt.global, 'function');
+  fenv.frame = frame;
+  fenv.fn = fn;
+  fn.params.forEach((p, i) => {
+    declareVar(fenv, p.name, p.ctype, rt, 'uninit');
+    if (isStruct(p.ctype)) assignAggregate(fenv.bindings.get(p.name), args[i]);
+    else fenv.bindings.set(p.name, args[i]);
+  });
+  rt.callCount += 1;
+  frame.args = args.map(a => cloneValue(a));
+  frame.callId = rt.callCount;
+  const recorder = rt.recorder;
+  recorder.pushFrame(frame, fenv);
+  let result;
+  try {
+    result = evaluate(fn.body, fenv, rt, depth, callDepth + 1);
+  } finally {
+    recorder.popFrame();
+    killScope(fenv);
+  }
+  if (result instanceof ReturnSignal) return result.value;
+  if (isVoid(fn.returnType)) return undefined;
+  if (fn.id.name === 'main') return 0;
+  // 値を返さずに関数の終わりに来た。値を使うなら未定義動作
+  if (callNode && !callNode.discarded) {
+    throw new CRuntimeError('other', `関数 ${fn.id.name} が、return で値を返さずに終わりました`, fn.bodyEnd ?? loc,
+      `control reached end of non-void function '${fn.id.name}' and its value was used`);
+  }
+  return undefined;
+}
+
+function runProgram(node, env, rt, d, cd) {
+  for (const item of node.body) if (item.type === 'FunctionDeclaration') rt.functions.set(item.id.name, item);
+  // グローバル変数（main の前に、0 で埋めてから初期化）
+  for (const item of node.body) if (item.type === 'VariableDeclaration') evaluate(item, rt.global, rt, d, cd);
+  const main = rt.functions.get('main');
+  const args = [];
+  if (main.params.length >= 1) args.push(1);
+  if (main.params.length >= 2) {
+    const prog = { type: 'Literal', value: [...new TextEncoder().encode('./main')], isString: true };
+    const av = makeStorage(array(ptr(T.char), 2), 'zero', rt.alloc.meta(array(ptr(T.char), 2), 'stack', 'argv'));
+    av[0] = makePtr(stringBlock(prog, rt), 0, T.char);
+    args.push(makePtr(av, 0, ptr(T.char)));
+  }
+  const code = callFunction(main, args, rt, d, cd, main.loc);
+  rt.exitCode = Number(BigInt.asUintN(8, BigInt(numeric(code ?? 0))));
+  return undefined;
+}
+
+export { decodeBytes, numeric, BUILTIN_SIGS };
