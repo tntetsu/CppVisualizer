@@ -21,6 +21,7 @@ Phase 0 の前に分かっていること：
    sudo apt update && sudo apt install -y build-essential gdb
    ```
    入ったことを `gcc --version`・`g++ --version`・`gdb --version` で確かめる。CI（`ubuntu-latest`）には `gcc`・`g++` は最初から入っている（`gdb` は入れる手順が要る）
+   - **済み（2026-11-26）**：gcc・g++ 13.3.0、gdb 15.1。C（`-std=c17 -Wall -g`）と C++ のコンパイル・実行、`sizeof(long)` が 8（LP64）、gdb のバッチモードと **Python の API が使える**ことを確かめた（変数の状態の比較の道具は、gdb の Python スクリプトで作れる見込み）
 2. CLAUDE.md・development-plan.md を読む。JavaVisualizer の `docs/phase0-report.md`（Phase 0 の報告書の形）と `CLAUDE.md` の「Java で分かったこと」も読む
 3. **Phase 0（スパイク）**を、次の順で進める（JavaVisualizer の Phase 0 と同じ流れ）：
    1. `@lezer/cpp` の木を見て、C の入門の構文がどう読めるかを確かめる（JavaVisualizer の Phase 0 の `@lezer/java` の評価と同じ）
