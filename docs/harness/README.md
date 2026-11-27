@@ -32,6 +32,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [005](HAR-005-pkill-own-shell.md) | `pkill -f` が自分のシェルにも当たった | hook `command-guard.py` | 済み |
 | [006](HAR-006-stray-files-in-root.md) | コマンドの途中の失敗で、ファイルがリポジトリの直下に書かれた | テスト（リポジトリの直下） | 済み |
 | [007](HAR-007-protect-production.md) | 「運用中の main に触らない」が文章のルールだけだった | hook `protect-production.py` | 済み |
+| [008](HAR-008-ci-failure-invisible.md) | CI でテストが失敗しても、どのテストかが分からなかった | `scripts/coverage-check.mjs` が失敗したテストを表示する | 済み |
 
 ## エージェントが使う道具
 

@@ -15,7 +15,7 @@
  * テストのファイルを足しただけで interpreter.js の throw の行が「通った」になった。どのテストを単独で流しても 0 回）。
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -32,10 +32,14 @@ if (!lcovFile) {
   console.log('テストを流してカバレッジを測っています（2 分ほど）…');
   try {
     execFileSync('node', ['--test', '--experimental-test-coverage', '--test-coverage-include=src/**',
-      '--test-reporter=dot', '--test-reporter-destination=stdout', '--test-reporter=lcov', `--test-reporter-destination=${lcovFile}`,
+      '--test-reporter=spec', `--test-reporter-destination=${join(tmp, 'spec.txt')}`, '--test-reporter=lcov', `--test-reporter-destination=${lcovFile}`,
       'tests/**/*.test.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
   } catch {
+    // どのテストが、なぜ失敗したかを表示する（CI のログだけで直せるように。HAR-008）
+    const spec = existsSync(join(tmp, 'spec.txt')) ? readFileSync(join(tmp, 'spec.txt'), 'utf8') : '';
+    const i = spec.indexOf('✖ failing tests:');
     console.log('テストが失敗した（先に npm test で直す）');
+    if (i >= 0) console.log(spec.slice(i, i + 6000));
     process.exit(1);
   }
 }
