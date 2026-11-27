@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pageSnapshot } from './page-snapshot.mjs';
 
 const SITE = resolve(process.argv[2]);
 const JSV_BASE = resolve(process.argv[3]);
@@ -80,13 +81,7 @@ async function capture(port, id, perturb) {
     for (const t of tabs) {
       await domClick(`#view-tabs [data-view="${t}"]`);
       await page.waitForTimeout(WAIT);
-      const s = await page.evaluate(() => ({
-        view: document.querySelector('#view-container')?.innerHTML ?? '',
-        console: document.querySelector('#console-panel')?.innerText ?? '',
-        counter: document.querySelector('#step-counter')?.textContent ?? '',
-        error: document.querySelector('#error-msg')?.hidden ? '' : document.querySelector('#error-msg')?.innerText ?? '',
-        code: document.querySelector('#code-display')?.innerHTML ?? '',
-      }));
+      const s = await page.evaluate(pageSnapshot);
       out[`${pos}|${t}`] = normalize(s.view);
       out[`${pos}|code`] = normalize(s.code);   // コード表示はタブで変わらないので、位置ごとに 1 つ
       out[`${pos}|status`] = `ステップ ${s.counter} / エラー ${s.error} / コンソール ${s.console}`;

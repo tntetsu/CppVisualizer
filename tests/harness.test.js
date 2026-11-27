@@ -243,3 +243,27 @@ test('作業ツリーに重ねるファイル：ステージした移動・削�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── 画面の回帰テストの取り込み（HAR-013） ──
+
+test('画面の取り込みは、あとから描かれる実行トレースの図の中身を空にし、ほかの表示は残す', async () => {
+  const { chromium } = await import('playwright');
+  const { pageSnapshot } = await import('../scripts/lib/page-snapshot.mjs');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<div id="view-container"><table><tr>
+      <td><div class="et-diag-scroll" data-row="3" style="min-height: 40px"><div class="cb-array-block">arr</div></div></td>
+      <td><div class="et-diag-scroll"></div></td><td><span class="v-num">5</span></td></tr></table></div>
+      <div id="step-counter">3 / 9</div><div id="error-msg" hidden>x</div>`);
+    const s = await page.evaluate(pageSnapshot);
+    assert.match(s.view, /<div class="et-diag-scroll" data-row="3"><\/div>/);
+    assert.match(s.view, /<span class="v-num">5<\/span>/);
+    assert.equal(s.counter, '3 / 9');
+    assert.equal(s.error, '');
+    // 画面そのものは変えない（複製を空にする）
+    assert.equal(await page.locator('.cb-array-block').count(), 1);
+  } finally {
+    await browser.close();
+  }
+});

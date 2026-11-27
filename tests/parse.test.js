@@ -70,7 +70,25 @@ test('まだ対応していない構文は「まだ対応していません」',
   assert.throws(() => parse('int main(void) { int (*f)(int); }'), /まだ対応していません/);
 });
 
-test('分類できない構文エラーは、位置と前後の字句で説明する（gcc の文面に合わせるのは Phase 2）', () => {
+test('for のかっこの閉じ忘れは、文の形から読んで gcc と同じ場所・文面で知らせる（structure.js）', () => {
   assert.throws(() => parse('int main(void) {\n    for (int i = 0; i < 3; i++ {\n    }\n    return 0;\n}\n'),
-    (e) => e.line === 2 && /ここで文法の誤りがあります（「\{」の前後）/.test(e.message));
+    (e) => e.line === 2 && e.message === '構文エラー（2行目）: 「)」が必要です（for のかっこが閉じていません）' && e.gcc === "expected ')' before '{' token");
+});
+
+test('文の形の読み方が分からない形（関数へのポインタの宣言）のあとは、誤りの位置と前後の字句で説明する', () => {
+  // structure.js がやめたとき。gcc は expected ')' before '{' token だが、ここでは一般的な説明になる（ADR-001 の Phase 2 の追記）
+  assert.throws(() => parse('int main(void) {\n    int (*f)(int);\n    int x = 1;\n    if (x > 0 {\n    }\n    return 0;\n}\n'),
+    (e) => e.line === 4 && /ここで文法の誤りがあります（「\{」の前後）/.test(e.message));
+});
+
+test('文の形の読み方がやめたあと、条件のかっこの中で値が続く誤りは「演算子か ; が必要」と説明する', () => {
+  // gcc は expected ')' before numeric constant。受け皿の読み方では値が 2 つ続くことだけを言う（ADR-001 の Phase 2 の追記）
+  assert.throws(() => parse('int main(void) {\n    int (*f)(int);\n    int x = 1;\n    if (x 1) {\n    }\n    return 0;\n}\n'),
+    (e) => e.line === 4 && e.message === '構文エラー（4行目）: 「1」の前に演算子か「;」が必要です');
+});
+
+test('文の形の読み方がやめたあとも、for の中の誤りで、関数の先頭の正しい宣言を誤りとしない', () => {
+  // 以前は、誤りを含む文を探して関数の定義まで上がり、int i = 0, x = 1; を読み直して誤りとしていた（ADR-001 の Phase 2 の追記）
+  assert.throws(() => parse('int main(void) {\n    int i = 0, x = 1;\n    int (*f)(int);\n    for (i = 0; i < 3; i++ {\n    }\n    return 0;\n}\n'),
+    (e) => e.line === 4);
 });

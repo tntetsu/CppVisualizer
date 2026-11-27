@@ -84,6 +84,23 @@ test('ADR-003 例 3：switch は当てはまった case の行で止まる', () 
   assert.deepEqual(stops.map(s => s.line).slice(0, 3), [5, 10, 11]);
 });
 
+const syntaxError = (src) => { try { runC(src); } catch (e) { return e; } assert.fail('止まらなかった'); };
+
+test('ADR-001 例 4：後ろの誤りのせいで、前の正しい宣言を誤りとしない（for のかっこの閉じ忘れは、その行で知らせる）', () => {
+  const e = syntaxError(prog('    int i = 0, x = 1;\n    for (i = 0; i < 3; i++ {\n        x++;\n    }'));
+  assert.equal(e.message, '構文エラー（6行目）: 「)」が必要です（for のかっこが閉じていません）');
+});
+
+test('ADR-001 例 5：if の条件の「(」の忘れ', () => {
+  const e = syntaxError(prog('    int x = 1;\n    if x > 0) {\n        x = 2;\n    }'));
+  assert.equal(e.message, '構文エラー（6行目）: if のあとには「(」が必要です（if (条件) の形にします）');
+});
+
+test('ADR-001 例 6：case の「:」の忘れは、gcc と同じく次の行の位置で知らせる', () => {
+  const e = syntaxError(prog('    int x = 1;\n    switch (x) {\n    case 1\n        break;\n    }'));
+  assert.equal(e.message, '構文エラー（8行目）: case の値のあとに「:」が必要です');
+});
+
 test('ADR-004 例 1：配列の範囲の外は、その行で説明して止まる（それまでの出力は残る）', () => {
   const e = runError(prog('    int a[3] = {1, 2, 3};\n    printf("start\\n");\n    a[3] = 4;'));
   assert.match(e.message, /^実行時エラー（7行目）: 配列 a の範囲の外（添字 3）を書き込もうとしました。添字は 0 から 2 までです/);

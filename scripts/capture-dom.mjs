@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
+import { pageSnapshot } from './lib/page-snapshot.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
@@ -96,13 +97,7 @@ async function capture(port, id, perturb) {
     for (const t of tabs) {
       await domClick(`#view-tabs [data-view="${t}"]`);
       await page.waitForTimeout(WAIT);
-      const s = await page.evaluate(() => ({
-        view: document.querySelector('#view-container')?.innerHTML ?? '',
-        console: document.querySelector('#console-panel')?.innerText ?? '',
-        counter: document.querySelector('#step-counter')?.textContent ?? '',
-        error: document.querySelector('#error-msg')?.hidden ? '' : document.querySelector('#error-msg')?.innerText ?? '',
-        code: document.querySelector('#code-display')?.innerHTML ?? '',
-      }));
+      const s = await page.evaluate(pageSnapshot);
       out[`${pos}|${t}`] = normalize(s.view);
       out[`${pos}|code`] = normalize(s.code);   // コード表示はタブで変わらないので、位置ごとに 1 つ
       out[`${pos}|status`] = `ステップ ${s.counter} / エラー ${s.error} / コンソール ${s.console}`;

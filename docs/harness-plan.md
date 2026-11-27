@@ -116,7 +116,7 @@ A〜C は Phase 2 の前に行う（Phase 2 から、強制された状態で作
 | 要件 | 判定 | 根拠 |
 |---|---|---|
 | H1 | 満たす | 道具（`npm run doctor`・`scripts/shot.mjs`・`scripts/check-siblings.mjs`・`npm run mutation:check`）がリポジトリにあり、使い方は [harness/README.md](harness/README.md)。CI の失敗の中身もログで見える（HAR-008） |
-| H2 | 満たす | gcc・gdb・UBSan との比較に加え、C の画面の正しさ（矢印の元と先）もブラウザの DOM で機械が判定する（`tests/ui-memory.test.js`）。テストが誤りを見つけられるかも機械で確かめる（`mutation:check`、22 通り。Phase 2 で 25 通り） |
+| H2 | 満たす | gcc・gdb・UBSan との比較に加え、C の画面の正しさ（矢印の元と先）もブラウザの DOM で機械が判定する（`tests/ui-memory.test.js`）。テストが誤りを見つけられるかも機械で確かめる（`mutation:check`、22 通り。Phase 2 で 28 通り） |
 | H3 | 満たす（範囲は [harness/README.md](harness/README.md) の表） | hooks 3 つ（運用中の main・危ないコマンド・コミットとタグの前の印）、権限、CI。文章のまま残ったルールは README に明記 |
 | H4 | 満たす | 失敗を HAR-001〜011 に記録し、どれも仕組み（テスト・スクリプト・hook・CI）を直した。仕組みを入れる途中で起きた失敗（hook が hook を直すコマンドを止めた、コミットの hook の穴、テストの見逃し）も、同じ手順で記録した |
 

@@ -20,7 +20,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。あわせて**ハーネスエンジニアリング**（agentic-coding-notes の 07 章の H1〜H4）の段階 A〜C を済ませた（[docs/harness-plan.md](docs/harness-plan.md)・[docs/harness/](docs/harness/README.md)。hooks・CI・印・わざと壊す確認・画面の DOM のテスト）。**Phase 2（C のエンジンの MVP）を進めている**（2026-11-27 から。静的な検査の範囲は決めた：ADR-004 の追記）。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
+**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。あわせて**ハーネスエンジニアリング**（agentic-coding-notes の 07 章の H1〜H4）の段階 A〜C を済ませた（[docs/harness-plan.md](docs/harness-plan.md)・[docs/harness/](docs/harness/README.md)。hooks・CI・印・わざと壊す確認・画面の DOM のテスト）。**Phase 2（C のエンジンの MVP）を進めている**（2026-11-27 から。静的な検査の範囲：ADR-004 の追記。構文エラーを gcc と同じ順で：ADR-001 の追記）。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
 
 ## 関連リポジトリ
 
@@ -102,7 +102,8 @@ gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解�
 ## C で分かったこと（Phase 0）
 
 - **`@lezer/cpp` の式の木は使わない**（`*p = 1` を `*(p = 1)` と読むなど）。木からは式の範囲だけを使い、`parse.js` の `ExprParser` で読み直す。`@lezer/cpp` が誤りとした文も、自前の解析器で読み直してから説明を選ぶ（ADR-001）
-- gcc のエラーの文面の書き方：記号は `';' token`、名前は `'x'`、数・文字列は `numeric constant`・`string constant`。「`;` がない」は前の字句の直後（前の行）で知らせる。`; did you mean …?` は比べない
+- gcc のエラーの文面の書き方：記号は `';' token`、名前は `'x'`、数・文字列は `numeric constant`・`string constant`。「`;`・`)`・`]` がない」は前の字句の直後（前の行）で、それ以外（`while`・`case` の `:`・宣言の終わり）は次の字句の位置で知らせる。`; did you mean …?` は比べない
+- 構文エラーは、lezer が誤りを見つけたら、まず文の形を gcc と同じ順で読む（`src/engine/structure.js`。ADR-001 の Phase 2 の追記）。正しいプログラムを誤りとしないことは `tests/structure.test.js`
 - **gcc は関数の引数を右から評価する**。エンジンは左から（未規定。ADR-003）。比較のテストに、順序に頼るプログラムを入れない
 - gdb で変数の状態を比べるとき：`-ftrivial-auto-var-init=pattern` と `MALLOC_PERTURB_=1` で未初期化を 0xFE にして `?` と読む。見える変数は「宣言の行を通ったもの」。libc の中に入ったら `finish`。テストケースは 1 行 1 文で書く（`tests/tools/trace_states.py` の先頭）
 - gcc が警告だけで通すが、エンジンが止めるもの（gcc 14 でエラーになったもの・書式の型の違いなど結果が決まらないもの）は `tests/stricter/` に置き、gcc の警告（`-Wall -pedantic`）と行・文面を比べる。意味の決まっている警告（`if (x = 1)`・使わない変数）は止めない。gcc は通すがまだ対応していない構文は `tests/unsupported/`（ADR-004 の Phase 2 の追記）

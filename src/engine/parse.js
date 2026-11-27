@@ -15,6 +15,7 @@
 import { parser as cppParser } from '@lezer/cpp';
 import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
+import { structureError } from './structure.js';
 import { T, CType, ptr, array, func, struct, defineStruct, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
 
 /** ソースの位置 → 行・桁 */
@@ -378,6 +379,10 @@ class ExprParser {
       return this.node('Literal', tk.from, tk.to, { value: ctype === T.float ? Math.fround(v) : v, raw, ctype });
     }
     const m = raw.match(/^(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([uU]?(?:ll|LL|l|L)?[uU]?)$/);
+    const oct = raw.match(/^0[0-7]*([89])[0-9]*[uUlL]*$/);
+    if (!m && oct) {
+      throw this.ctx.syntaxError(`0 で始まる数は 8 進数なので、${oct[1]} は使えません（${raw}。10 進数なら先頭の 0 を取ります）`, tk.from, `invalid digit "${oct[1]}" in octal constant`);
+    }
     if (!m) throw this.ctx.syntaxError(`数の書き方が正しくありません（${raw}）`, tk.from, `invalid suffix "${raw.replace(/^[0-9a-fA-Fx]+/, '')}" on integer constant`);
     const digits = m[1];
     const big = isHex ? BigInt(digits) : digits.length > 1 && digits[0] === '0' ? BigInt(`0o${digits.slice(1)}`) : BigInt(digits);
@@ -600,8 +605,14 @@ function explainSyntaxError(ctx, errNode) {
  * - どちらでもなければ null（誤りのノードの位置から説明を選ぶ）
  */
 function diagnoseStatement(ctx, src, errNode) {
+  // 誤りを含む文。先にブロック・制御文に当たったら、文の中の誤りではない（for (…; i++ { など。以前はここで
+  // 関数の定義まで上がり、関数の先頭の正しい宣言を読み直して誤りとしていた）
   let st = errNode;
-  while (st && !['ExpressionStatement', 'Declaration', 'FunctionDefinition', 'ReturnStatement'].includes(st.name)) st = st.parent;
+  // （int int x; は @lezer/cpp が関数の定義と読むので、FunctionDefinition も文に数える）
+  while (st && !['ExpressionStatement', 'Declaration', 'FunctionDefinition', 'ReturnStatement'].includes(st.name)) {
+    if (['CompoundStatement', 'ForStatement', 'IfStatement', 'WhileStatement', 'DoStatement', 'SwitchStatement', 'CaseStatement', 'ConditionClause'].includes(st.name)) return null;
+    st = st.parent;
+  }
   if (!st) return null;
   let toks;
   try { toks = tokenize(ctx.src, st.from); } catch { return null; }
@@ -617,9 +628,20 @@ function diagnoseStatement(ctx, src, errNode) {
       let i = 0;
       while (body[i]?.t === 'id' && TYPE_WORDS.has(body[i].v)) words.push({ t: 'word', v: body[i].v, from: body[i++].from });
       specifierType(ctx, words, body[0].from);
-      const eq = body.findIndex(t => t.v === '=' && t.t === 'op');
-      if (eq > 0) {
-        const p = new ExprParser(ctx, body.slice(eq + 1), end, semi);
+      // 変数ごと（, で区切る。かっこ・{ } の中の , は区切りではない）に、初期化子を読む
+      const pieces = [[]];
+      let depth = 0;
+      for (const tk of body.slice(i)) {
+        if (tk.t === 'op' && '([{'.includes(tk.v)) depth++;
+        if (tk.t === 'op' && ')]}'.includes(tk.v)) depth--;
+        if (depth === 0 && tk.t === 'op' && tk.v === ',') { pieces.push([]); pieces.at(-2).endTok = tk; continue; }
+        pieces.at(-1).push(tk);
+      }
+      for (const piece of pieces) {
+        const eq = piece.findIndex(t => t.v === '=' && t.t === 'op');
+        if (eq < 0) continue;
+        const endTok = piece.endTok ?? semi;
+        const p = new ExprParser(ctx, piece.slice(eq + 1), endTok.from, endTok);
         p.parseInitializer();
         if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「;」が必要です`, p.peek().from, `expected ',' or ';' before ${quoteTok(p.peek())}`);
       }
@@ -664,6 +686,11 @@ export function parse(source, { lang = 'c' } = {}) {
     let firstErr = null;
     tree.iterate({ enter: (n) => { if (!firstErr && n.type.isError) firstErr = n.node; } });
     if (!firstErr) break;
+    // まず、文の形を先頭から gcc と同じ順で読む（for (…; i++ { など。structure.js）。形が正しければ、誤りの文を読み直す
+    if (iter === 0 && lang === 'c') {
+      const se = structureError(source, pm);
+      if (se) throw se;
+    }
     const d = diagnoseStatement(ctx, lezerSrc, firstErr);
     if (d?.error) throw d.error;
     if (!d) throw explainSyntaxError(ctx, firstErr);
@@ -1156,4 +1183,4 @@ function initListLength(list) {
   return max;
 }
 
-export { typeName, CType };
+export { typeName, CType, Ctx, ExprParser, quoteTok, TYPE_WORDS };

@@ -53,6 +53,14 @@ const MUTATIONS = [
   { name: '静的な検査：指す先の型が違うポインタを通す', file: 'src/engine/check.js',
     from: '    if (isPointer(to) && isPointer(from) && (isVoid(to.to) || sameType(to, from))) return;', to: '    if (isPointer(to) && isPointer(from)) return;', test: 'tests/check.test.js' },
 
+  // 構文エラーを gcc と同じ順で知らせる（ADR-001 の追記、Phase 2）
+  { name: '構文エラー：誤りを含む文を探して関数の定義まで上がる（以前の不具合）', file: 'src/engine/parse.js',
+    from: "    if (['CompoundStatement', 'ForStatement',", to: "    if (['ForStatementX',", test: 'tests/parse.test.js' },
+  { name: '構文エラー：for の「)」の忘れを見逃す', file: 'src/engine/structure.js',
+    from: "          this.expect(')', '「)」が必要です（for のかっこが閉じていません）');", to: "          if (this.isOp(')')) this.next();", test: 'tests/compile-errors.test.js' },
+  { name: '構文エラー：「;」を前の字句の直後で知らせない', file: 'src/engine/structure.js',
+    from: "const AFTER_PREV = new Set([';', ')', ']']);", to: 'const AFTER_PREV = new Set([]);', test: 'tests/compile-errors.test.js' },
+
   // 画面への見せ方（ADR-005）
   { name: 'ポインタ：配列の要素でなく箱の全体を指す', file: 'src/engine/memory.js',
     from: '      return { target: obj, key: i, path: `${path}[${i}]` };', to: '      return { target: obj, key: null, path: `${path}[${i}]` };', test: 'tests/adr-examples.test.js' },
