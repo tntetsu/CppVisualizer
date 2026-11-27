@@ -1,0 +1,46 @@
+# ハーネス（エージェントが動く環境）の記録
+
+CppVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
+
+## ルールと、それを強制している仕組み
+
+CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組みを足したら、ここと CLAUDE.md の該当の行を直す（CLAUDE.md の行は、仕組みを指す 1 行にする）。
+
+| ルール | 仕組み | 確かめているテスト |
+|---|---|---|
+| JSInterpreter・JSVisualizer・BhvVisualizer（運用中）の main を書き換えない | PreToolUse の hook [`.claude/hooks/protect-production.py`](../../.claude/hooks/protect-production.py)：そのファイルの Edit・Write と、書き換えるコマンドを止める（HAR-007） | `tests/harness.test.js` |
+| push・タグの push・公開につながる操作は、確認を取る | `.claude/settings.json` の `permissions.ask`（`git push` など）と、hook [`.claude/hooks/command-guard.py`](../../.claude/hooks/command-guard.py)（`git -C x push` の形も拾う） | `tests/harness.test.js` |
+| `pkill -f`・`killall` を使わない（自分のシェルに当たる） | hook `command-guard.py` が止める（HAR-005） | `tests/harness.test.js` |
+| リポジトリと一時ディレクトリの外を `rm -r` で消さない | hook `command-guard.py` が人に確かめる | `tests/harness.test.js` |
+| リポジトリの直下に、決まったもの以外を置かない | テスト（HAR-006） | `tests/harness.test.js` |
+| テストが通り、通っていない行に理由がある状態で main に入れる | CI（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)。push・プルリクエストで `npm run coverage:check`、gcc・gdb との比較を含む） | `tests/harness.test.js`（CI の参照するタグと CLAUDE.md の一致） |
+| エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
+| 本物の処理系と同じに動く | テスト（gcc・gdb・UBSan と比べる） | `tests/oracle.test.js` ほか |
+
+**まだ文章だけのルール**（段階 B・C で仕組みにする。[harness-plan.md](../harness-plan.md) 4 節）：コミットの前の `coverage:check`・`test:dom`（3-3・3-4）、画面を変えたときの JS・Python・Java の比較（3-5）、ADR の例のテスト（2-4）。
+
+## ハーネスの変更の記録（HAR）
+
+失敗が起きたら、指示を足すだけで済ませず、ハーネス（テスト・スクリプト・hooks・CI）の側を直し、ここに記録する（[harness-plan.md](../harness-plan.md) 3.4 節）。形は ADR と同じ：起きた失敗、変えた仕組み、その仕組みが失敗を止めることの確かめ方。
+
+| HAR | 失敗・きっかけ | 仕組み | 状態 |
+|---|---|---|---|
+| [001](HAR-001-precedence-blind-spot.md) | 優先順位のテストが、シフトと `+` の入れ替えを見逃した | 生成の修正。わざと壊す確認のスクリプト化（2-2） | 生成は済み。スクリプトは段階 C |
+| [002](HAR-002-gdb-visibility.md) | gdb の比較で、宣言の前の変数・libc の中で止まる | `tests/tools/trace_states.py` | 済み |
+| [003](HAR-003-coverage-stale-flake.md) | カバレッジの「古い登録」が、測り方のぶれで失敗 | `scripts/coverage-check.mjs` | 済み |
+| [004](HAR-004-stale-build-compare.md) | 画面の比較の途中でコードを直し、古いビルドを比べていた | `scripts/check-siblings.mjs`（3-5・1-3） | 段階 B |
+| [005](HAR-005-pkill-own-shell.md) | `pkill -f` が自分のシェルにも当たった | hook `command-guard.py` | 済み |
+| [006](HAR-006-stray-files-in-root.md) | コマンドの途中の失敗で、ファイルがリポジトリの直下に書かれた | テスト（リポジトリの直下） | 済み |
+| [007](HAR-007-protect-production.md) | 「運用中の main に触らない」が文章のルールだけだった | hook `protect-production.py` | 済み |
+
+## エージェントが使う道具
+
+| 道具 | 使い方 |
+|---|---|
+| 全テスト | `npm test`（gcc・gdb との比較を含む。結果は `tests/.cache/`） |
+| カバレッジの抜け | `npm run coverage:check` |
+| 画面の回帰 | `npm run test:dom`（HEAD と作業中のソース） |
+| 全サンプル × 全タブの撮影 | `node scripts/capture-spike.mjs <出力先>` |
+| エンジンだけで実行 | `node scripts/run.mjs main.c [入力]` |
+
+段階 C で、環境の点検（`npm run doctor`）・1 つの場面の撮影（`scripts/shot.mjs`）・兄弟の画面の比較（`scripts/check-siblings.mjs`）を足す。

@@ -42,15 +42,22 @@ Visualizer のファミリーと、その記事・論文・ノートのリポジ
 
 JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30〜2027 年 1 月）で本番稼働中。BhvVisualizer は JSVisualizer の公開版を `<iframe>` で埋め込んでいるため、JSVisualizer の main への push はその日のうちに学生の画面を変える。
 
-- JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
+- JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**（**hook が強制する**：`.claude/hooks/protect-production.py` が `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` の書き換えを止める。HAR-007）。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる：JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs` で、変更前後のビルドの画面の HTML を比べる）、Python 版（PyVisualizer のテスト）、Java 版（JavaVisualizer の `npm test` と `npm run test:dom`）
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
 - **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-27 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.27`（CppVisualizer の Phase 1。C のメモリの見せ方、ADR-056）。CppVisualizer の CI（Phase 4 で作る）はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
 
+### ハーネス（[docs/harness/](docs/harness/README.md)、計画は [docs/harness-plan.md](docs/harness-plan.md)）
+
+- ルールは、できるだけ文章でなく仕組み（hooks・権限・テスト・CI）で強制する。どのルールをどの仕組みが強制しているかは [docs/harness/README.md](docs/harness/README.md) の表
+- **失敗が起きたら、指示を足すだけで済ませない**。その回のうちにハーネス（テスト・スクリプト・hooks・CI）の側を直し、`docs/harness/HAR-NNN-*.md` に記録する（起きた失敗・変えた仕組み・確かめ方）
+- hook に止められたら、返された理由に従う（回り道をして同じことをしない）。hook の判定が誤っているときは、hook を直し、`tests/harness.test.js` に例を足す
+- CI（`.github/workflows/ci.yml`）は push・プルリクエストで `npm run coverage:check` を流す。兄弟リポジトリのタグを上げたら、CI の `env` も上げる（`tests/harness.test.js` が CLAUDE.md との食い違いを調べる）
+
 ### 確認を取ること
 
-- push、GitHub のリポジトリの作成・公開設定の変更、タグの push、デプロイにつながる操作は、実行する前に確認を取る（「コミット・プッシュ・公開をお願いします」と言われたら、その回の分は進めてよい）
+- push、GitHub のリポジトリの作成・公開設定の変更、タグの push、デプロイにつながる操作は、実行する前に確認を取る（「コミット・プッシュ・公開をお願いします」と言われたら、その回の分は進めてよい）。**仕組みが強制する**：`.claude/settings.json` の `permissions.ask` と hook `.claude/hooks/command-guard.py` が、push・公開につながる `gh` の操作で利用者に確かめる
 - 計画・方針を変えたら [docs/development-plan.md](docs/development-plan.md) とこのファイルのステータスを更新する
 
 ### ドキュメント

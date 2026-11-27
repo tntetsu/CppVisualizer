@@ -1,0 +1,64 @@
+name: Test
+
+# push・プルリクエストのたびに、全テストをカバレッジを測りながら流す（docs/harness-plan.md 3-6、docs/harness/README.md）。
+# テストが通らない・テストが通っていない行に理由（tests/coverage-allowlist.json）がない、のどちらかで失敗する。
+# 本物の処理系との比較（gcc・gdb）も流す。公開（GitHub Pages）は Phase 4 で足す。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 共通の土台（兄弟リポジトリ）は、ブランチの最新ではなくタグで固定して参照する（PyVisualizer の docs/multilang-plan.md 3.1 節）。
+# 土台を変えたら、兄弟リポジトリに新しいタグを付けて、ここと CLAUDE.md を書き換える（tests/harness.test.js が食い違いを調べる）
+env:
+  INTERP_CORE_REF: multilang-core-2026.11.25.2   # JSInterpreter の feature/interp-core（共通コア）
+  VISUALIZER_REF: multilang-2026.11.27           # JSVisualizer の feature/multilang（言語プロファイルの画面。ADR-056）
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout CppVisualizer
+        uses: actions/checkout@v5
+
+      # package.json の file: 参照に合わせて、兄弟リポジトリを取得する（上の env のタグ）
+      - name: Clone sibling repositories
+        run: |
+          git clone --depth 1 --branch "$INTERP_CORE_REF" https://github.com/tntetsu/JSInterpreter.git ../JSInterpreter-core
+          git clone --depth 1 --branch "$VISUALIZER_REF" https://github.com/tntetsu/JSVisualizer.git ../JSVisualizer-multilang
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # 本物の処理系との比較用。gcc 13 はランナーにある。gdb（Python の API つき）は入れる
+      - name: Install gdb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdb
+          gcc --version | head -1
+          gdb --version | head -1
+
+      - name: Install JSVisualizer dependencies
+        working-directory: ../JSVisualizer-multilang
+        run: npm ci
+
+      - name: Install dependencies
+        run: npm ci
+
+      # npm test と同じテストを、カバレッジを測りながら流す
+      - name: Run tests (with coverage check)
+        run: npm run coverage:check
+
+      - name: Build
+        run: node scripts/build.mjs
