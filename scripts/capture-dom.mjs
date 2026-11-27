@@ -23,6 +23,7 @@ import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
+import { hashOf, writeStamp } from './harness-stamp.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
@@ -128,6 +129,7 @@ function compare(id, a, b) {
 }
 
 const ids = codes.map(c => c.id).filter(id => !ONLY || ONLY.has(id));
+const hashAtStart = hashOf('test-dom');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
 let changed = 0, added = 0, total = 0;
 for (const id of ids) {
   if (!baseIds.includes(id)) { added++; console.log(`+ ${id}：新しいサンプル（比べる相手がない）`); continue; }
@@ -139,5 +141,14 @@ for (const id of ids) {
   console.log(`${d ? '✗' : '✓'} ${id}${d ? `：${d} 件が違う` : ''}${b.pageerrors ? `（ブラウザのエラー：${b.pageerrors.split('\n')[0]}）` : ''}`);
 }
 await browser.close();
+// 全サンプルを比べたら、確かめたソースの印を書く（違いの数も残す。コミットの前に hook が照らし合わせる）
+if (!ONLY && !PERTURB && BASE === 'HEAD') {
+  if (hashOf('test-dom') === hashAtStart) {
+    writeStamp('test-dom', { changedSamples: changed, compared: ids.length - added, records: total }, hashAtStart);
+    console.log('印を書いた（.harness/test-dom.json）');
+  } else {
+    console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+  }
+}
 console.log(changed ? `${ids.length - added} 本のうち ${changed} 本で表示が変わった（意図した変更かを確かめる）` : `${ids.length - added} 本・${total} 件の表示がすべて変更前と同じ${added ? `（新しいサンプル ${added} 本は比べていない）` : ''}`);
 process.exit(changed ? 1 : 0);

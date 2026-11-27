@@ -18,12 +18,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { hashOf, writeStamp } from './harness-stamp.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const ALLOW = join(ROOT, 'tests/coverage-allowlist.json');
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 
 let lcovFile = arg('--lcov');
+const hashAtStart = lcovFile ? null : hashOf('coverage');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
 let tmp = null;   // 測った結果を置く一時ディレクトリ（最後に消す）
 if (!lcovFile) {
   tmp = mkdtempSync(join(tmpdir(), 'cppvisualizer-coverage-'));
@@ -92,4 +94,14 @@ if (process.argv.includes('--write-template')) {
 }
 const empty = Object.values(allow).flat().filter(a => !a.why).length;
 if (empty) console.log(`\n理由（why）が空の登録が ${empty} 件ある`);
-process.exit(fresh.length || empty ? 1 : 0);
+const failed = fresh.length || empty;
+// 通ったら、確かめたソースの印を書く（コミットの前に hook が照らし合わせる。docs/harness/README.md）
+if (!failed && hashAtStart) {
+  if (hashOf('coverage') === hashAtStart) {
+    writeStamp('coverage', { lines: `${lh}/${lf}` }, hashAtStart);
+    console.log('印を書いた（.harness/coverage.json）');
+  } else {
+    console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+  }
+}
+process.exit(failed ? 1 : 0);

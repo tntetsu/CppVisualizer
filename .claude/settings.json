@@ -31,6 +31,17 @@
             "statusMessage": "危ないコマンドかを確かめています"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/commit-gate.py",
+            "timeout": 60,
+            "statusMessage": "コミット・タグの前の確認（印）を照らし合わせています"
+          }
+        ]
       }
     ]
   }

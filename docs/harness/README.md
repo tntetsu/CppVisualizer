@@ -14,10 +14,14 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | リポジトリと一時ディレクトリの外を `rm -r` で消さない | hook `command-guard.py` が人に確かめる | `tests/harness.test.js` |
 | リポジトリの直下に、決まったもの以外を置かない | テスト（HAR-006） | `tests/harness.test.js` |
 | テストが通り、通っていない行に理由がある状態で main に入れる | CI（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)。push・プルリクエストで `npm run coverage:check`、gcc・gdb との比較を含む） | `tests/harness.test.js`（CI の参照するタグと CLAUDE.md の一致） |
+| `src/`・`tests/`・`samples/` を変えたら、コミットの前に `npm run coverage:check` を通す | `coverage:check` が通ると印（`.harness/coverage.json`、確かめたファイルの中身のハッシュ）を書き、hook [`.claude/hooks/commit-gate.py`](../../.claude/hooks/commit-gate.py) が `git commit` の前に照らし合わせる | `tests/harness.test.js` |
+| エンジン・言語プロファイル・サンプルを変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
+| 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs) がすべて同じなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。比べている途中でソースが変わったら失敗にする（HAR-004） | `tests/harness.test.js` |
+| 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`check-siblings.mjs` は、始まりと終わりのハッシュが違えば印を書かない（HAR-004） | — |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
 | 本物の処理系と同じに動く | テスト（gcc・gdb・UBSan と比べる） | `tests/oracle.test.js` ほか |
 
-**まだ文章だけのルール**（段階 B・C で仕組みにする。[harness-plan.md](../harness-plan.md) 4 節）：コミットの前の `coverage:check`・`test:dom`（3-3・3-4）、画面を変えたときの JS・Python・Java の比較（3-5）、ADR の例のテスト（2-4）。
+**まだ文章だけのルール**（段階 C で仕組みにする。[harness-plan.md](../harness-plan.md) 4 節）：ADR の例のテスト（2-4）、テストを変えたらわざと壊して確かめる（2-2）。
 
 ## ハーネスの変更の記録（HAR）
 
@@ -28,7 +32,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [001](HAR-001-precedence-blind-spot.md) | 優先順位のテストが、シフトと `+` の入れ替えを見逃した | 生成の修正。わざと壊す確認のスクリプト化（2-2） | 生成は済み。スクリプトは段階 C |
 | [002](HAR-002-gdb-visibility.md) | gdb の比較で、宣言の前の変数・libc の中で止まる | `tests/tools/trace_states.py` | 済み |
 | [003](HAR-003-coverage-stale-flake.md) | カバレッジの「古い登録」が、測り方のぶれで失敗 | `scripts/coverage-check.mjs` | 済み |
-| [004](HAR-004-stale-build-compare.md) | 画面の比較の途中でコードを直し、古いビルドを比べていた | `scripts/check-siblings.mjs`（3-5・1-3） | 段階 B |
+| [004](HAR-004-stale-build-compare.md) | 画面の比較の途中でコードを直し、古いビルドを比べていた | `scripts/check-siblings.mjs`、印の始まりと終わりのハッシュ、`commit-gate.py` | 済み |
 | [005](HAR-005-pkill-own-shell.md) | `pkill -f` が自分のシェルにも当たった | hook `command-guard.py` | 済み |
 | [006](HAR-006-stray-files-in-root.md) | コマンドの途中の失敗で、ファイルがリポジトリの直下に書かれた | テスト（リポジトリの直下） | 済み |
 | [007](HAR-007-protect-production.md) | 「運用中の main に触らない」が文章のルールだけだった | hook `protect-production.py` | 済み |
@@ -44,5 +48,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 画面の回帰 | `npm run test:dom`（HEAD と作業中のソース） |
 | 全サンプル × 全タブの撮影 | `node scripts/capture-spike.mjs <出力先>` |
 | エンジンだけで実行 | `node scripts/run.mjs main.c [入力]` |
+| 兄弟の画面の比較（画面を変えたとき） | `node scripts/check-siblings.mjs`（約 1 時間。通ると印を書く） |
+| 印の確認 | `node scripts/harness-stamp.mjs check coverage｜test-dom｜siblings` |
 
-段階 C で、環境の点検（`npm run doctor`）・1 つの場面の撮影（`scripts/shot.mjs`）・兄弟の画面の比較（`scripts/check-siblings.mjs`）を足す。
+段階 C で、環境の点検（`npm run doctor`）・1 つの場面の撮影（`scripts/shot.mjs`）を足す。

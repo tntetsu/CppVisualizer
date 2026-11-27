@@ -13,3 +13,6 @@ a.out
 
 # 本物の gcc の結果のキャッシュ（tests/tools/gcc-oracle.js）
 tests/.cache/
+
+# ハーネスの印（scripts/harness-stamp.mjs。確かめたソースのハッシュ）
+.harness/

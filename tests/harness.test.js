@@ -16,13 +16,13 @@ const PROJECTS = resolve(ROOT, '..');
 const HOOKS = join(ROOT, '.claude/hooks');
 
 /** フックを動かし、判定（'deny'・'ask'・null＝何もしない）を返す */
-function run(hook, tool_name, tool_input, cwd = ROOT) {
-  const r = spawnSync('python3', [join(HOOKS, hook)], { input: JSON.stringify({ tool_name, tool_input, cwd }), encoding: 'utf8' });
+function run(hook, tool_name, tool_input, cwd = ROOT, env = {}) {
+  const r = spawnSync('python3', [join(HOOKS, hook)], { input: JSON.stringify({ tool_name, tool_input, cwd }), encoding: 'utf8', env: { ...process.env, ...env } });
   assert.equal(r.status, 0, r.stderr);
   if (!r.stdout.trim()) return null;
   return JSON.parse(r.stdout).hookSpecificOutput.permissionDecision;
 }
-const bash = (hook, command, cwd) => run(hook, 'Bash', { command }, cwd);
+const bash = (hook, command, cwd, env) => run(hook, 'Bash', { command }, cwd, env);
 
 // ── 運用中のリポジトリを守る（HAR-007） ──
 
@@ -147,4 +147,53 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
   assert.deepEqual([core, master, vis], [latest[1], latest[2], latest[3]]);
   // CI は npm run coverage:check を流す（テストとカバレッジの抜けの確認）
   assert.match(ci, /npm run coverage:check/);
+});
+
+// ── コミット・タグの前の印（docs/harness-plan.md 3-3〜3-5） ──
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { writeStamp } from '../scripts/harness-stamp.mjs';
+
+test('コミットの前に、変えたものに応じて coverage:check・test:dom の印を求める', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const prev = process.env.HARNESS_STAMP_DIR;
+  process.env.HARNESS_STAMP_DIR = dir;
+  t.after(() => { if (prev === undefined) delete process.env.HARNESS_STAMP_DIR; else process.env.HARNESS_STAMP_DIR = prev; });
+  const h = 'commit-gate.py';
+  const env = (files) => ({ HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: files.join('\n') });
+  const engine = env(['src/engine/parse.js', 'docs/a.md']);
+
+  assert.equal(bash(h, 'git commit -m docs', ROOT, env(['docs/a.md', 'CLAUDE.md'])), null);   // 文書だけ
+  assert.equal(bash(h, 'git add -A && git commit -m x', ROOT, engine), 'deny');                 // 印がない
+  writeStamp('coverage', {}, 'old-hash');
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // 流したあとで変わった
+  writeStamp('coverage');
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['tests/a.test.js'])), null);                // テストだけ：coverage だけでよい
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // エンジン：test:dom も要る
+  writeStamp('test-dom', { changedSamples: 0 });
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), null);
+  writeStamp('test-dom', { changedSamples: 2 });
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // 表示が変わった：理由を書く
+  assert.equal(bash(h, 'git commit -m "feat: x（test:dom：意図した違い（2 本））"', ROOT, engine), null);
+  // ほかのリポジトリでのコミット・コミットでない git は見ない
+  assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git commit -am x', ROOT, engine), null);
+  assert.equal(bash(h, 'git status && git log', ROOT, engine), null);
+});
+
+test('画面の作業ブランチのタグの前に、兄弟の画面の比較の印を求める', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const h = 'commit-gate.py';
+  const env = { HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: '' };
+  assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git tag -a multilang-x -m x', ROOT, env), 'deny');
+  assert.equal(bash(h, 'git -C ../JSVisualizer-multilang tag multilang-x', ROOT, env), 'deny');
+  assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git tag -l "multilang-*"', ROOT, env), null);
+  assert.equal(bash(h, 'git tag v1', ROOT, env), null);   // CppVisualizer のタグ
+});
+
+test('設定が commit-gate を登録している', () => {
+  const s = JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
+  assert.ok(s.hooks.PreToolUse.some(e => e.matcher === 'Bash' && e.hooks.some(x => x.command.includes('commit-gate.py'))));
 });

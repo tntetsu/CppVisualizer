@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""コミット・タグの前に、重い確認の「印」を照らし合わせる PreToolUse フック（Bash 用。docs/harness-plan.md 3-3〜3-5）。
+
+CLAUDE.md の「src/ を変えたら、コミットの前に coverage:check」「エンジン・言語プロファイルを変えたら test:dom」
+「画面を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける」を、仕組みで強制する。
+印は、確認が通ったときに scripts/harness-stamp.mjs が書く（確かめたファイルの中身のハッシュ）。
+
+- CppVisualizer での git commit:
+    変更（追跡中の変更・ステージした変更・未追跡のファイル）に src/・tests/・samples/ などがある
+        → 印 coverage が今の中身と合わなければ止める（npm run coverage:check を流す）
+    変更に src/engine/・src/lang/・samples/ がある
+        → 印 test-dom が合わなければ止める（npm run test:dom を流す）。表示が変わったサンプルがあるときは、
+          コミットのメッセージに「test:dom」と、意図した違いであることを書く
+- ../JSVisualizer-multilang での git tag（タグを作るとき）
+        → 印 siblings が合わなければ止める（node scripts/check-siblings.mjs を流す）
+
+テスト用の環境変数：HARNESS_CHANGED_FILES（変更のあるファイルの一覧。改行区切り）、HARNESS_STAMP_DIR（印の置き場所）
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+JSV = os.path.realpath(os.path.join(ROOT, "..", "JSVisualizer-multilang"))
+
+COVERAGE_PATHS = ("src/", "tests/", "samples/", "scripts/coverage-check.mjs", "package.json")
+TEST_DOM_PATHS = ("src/engine/", "src/lang/", "samples/")
+
+
+def deny(reason):
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason + "（.claude/hooks/commit-gate.py。docs/harness/README.md）"}}, ensure_ascii=False))
+
+
+def git_calls(command, cwd):
+    """(git を実行するディレクトリ, サブコマンド, 残りの引数) の列。cd で移った先を追う"""
+    eff = cwd
+    out = []
+    for seg in re.split(r"&&|\|\||;|\|", command):
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            continue
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] == "cd":
+            eff = os.path.join(eff, os.path.expanduser(words[1])) if len(words) > 1 else os.path.expanduser("~")
+            continue
+        if os.path.basename(words[0]) != "git":
+            continue
+        gdir, i, args = eff, 1, words
+        while i < len(args) and args[i].startswith("-"):
+            if args[i] == "-C" and i + 1 < len(args):
+                gdir = os.path.join(eff, os.path.expanduser(args[i + 1]))
+                i += 2
+                continue
+            i += 2 if args[i] in ("-c", "--git-dir", "--work-tree") else 1
+        if i < len(args):
+            out.append((os.path.realpath(gdir), args[i], args[i + 1:]))
+    return out
+
+
+def changed_files():
+    env = os.environ.get("HARNESS_CHANGED_FILES")
+    if env is not None:
+        return [f for f in env.split("\n") if f]
+    r = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True)
+    files = []
+    for line in r.stdout.splitlines():
+        path = line[3:]
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        files.append(path.strip('"'))
+    return files
+
+
+def check(name):
+    r = subprocess.run(["node", os.path.join(ROOT, "scripts", "harness-stamp.mjs"), "check", name],
+                       capture_output=True, text=True, env=os.environ)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"ok": False, "reason": "error", "detail": r.stderr.strip()[:300]}
+
+
+def inside(path, root):
+    return path == root or path.startswith(root + os.sep)
+
+
+def main():
+    data = json.load(sys.stdin)
+    if data.get("tool_name") != "Bash":
+        return
+    command = (data.get("tool_input") or {}).get("command", "")
+    cwd = data.get("cwd") or os.getcwd()
+    for gdir, sub, args in git_calls(command, cwd):
+        if sub == "commit" and inside(gdir, ROOT):
+            files = changed_files()
+            if any(f.startswith(COVERAGE_PATHS) for f in files):
+                r = check("coverage")
+                if not r.get("ok"):
+                    why = "まだ流していない" if r.get("reason") == "missing" else "流したあとでソースが変わった"
+                    deny(f"src/・tests/ などを変えたコミットの前に、npm run coverage:check を通してください（{why}）。"
+                         "通ると印（.harness/coverage.json）が書かれ、コミットできるようになります")
+                    return
+            if any(f.startswith(TEST_DOM_PATHS) for f in files):
+                r = check("test-dom")
+                if not r.get("ok"):
+                    why = "まだ流していない" if r.get("reason") == "missing" else "流したあとでソースが変わった"
+                    deny(f"エンジン・言語プロファイル・サンプルを変えたコミットの前に、npm run test:dom（約 5 分）を流し、"
+                         f"出た違いが意図どおりかを読んでください（{why}）。全サンプルを比べ終わると印（.harness/test-dom.json）が書かれます")
+                    return
+                n = (r.get("stamp") or {}).get("changedSamples", 0)
+                if n and "test:dom" not in command:
+                    deny(f"test:dom で {n} 本のサンプルの表示が変わっています。意図した違いなら、コミットのメッセージに"
+                         f"「test:dom：意図した違い（{n} 本。何が変わったか）」と書いてください")
+                    return
+        if sub == "tag" and inside(gdir, JSV):
+            listing = not args or any(a in ("-l", "--list", "-d", "--delete", "-v", "--verify") for a in args)
+            if not listing:
+                r = check("siblings")
+                if not r.get("ok"):
+                    why = "まだ流していない" if r.get("reason") == "missing" else "流したあとで画面のソースが変わった"
+                    deny("画面（JSVisualizer の作業ブランチ）にタグを付ける前に、node scripts/check-siblings.mjs で、"
+                         f"JS 版・Python 版・Java 版の画面が変わらないことを確かめてください（{why}。約 1 時間）")
+                    return
+
+
+if __name__ == "__main__":
+    main()

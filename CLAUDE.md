@@ -43,7 +43,7 @@ Visualizer のファミリーと、その記事・論文・ノートのリポジ
 JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30〜2027 年 1 月）で本番稼働中。BhvVisualizer は JSVisualizer の公開版を `<iframe>` で埋め込んでいるため、JSVisualizer の main への push はその日のうちに学生の画面を変える。
 
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**（**hook が強制する**：`.claude/hooks/protect-production.py` が `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` の書き換えを止める。HAR-007）。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
-- 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる：JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs` で、変更前後のビルドの画面の HTML を比べる）、Python 版（PyVisualizer のテスト）、Java 版（JavaVisualizer の `npm test` と `npm run test:dom`）
+- 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる（`node scripts/check-siblings.mjs` が 3 つをまとめて比べる。タグを付ける前に hook が印を照らし合わせる）：JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs` で、変更前後のビルドの画面の HTML を比べる）、Python 版（PyVisualizer のテスト）、Java 版（JavaVisualizer の `npm test` と `npm run test:dom`）
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
 - **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-27 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.27`（CppVisualizer の Phase 1。C のメモリの見せ方、ADR-056）。CppVisualizer の CI（Phase 4 で作る）はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
@@ -75,8 +75,8 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - **利用者に見える ADR には例とテストを付ける**：画面やステップ実行で何が表示される／されないかを決める・直す ADR には、利用者に見える例（入力のプログラムと「表示される／されない」）を実装用語なしで書き、同じ例をテストにする（テスト名に ADR 番号。`tests/adr-examples.test.js`）。テストは、直す前のコードで失敗することを確かめてから足す
 - **エラーメッセージ**：日本語は初学者向けの説明、英語表示では本物の処理系（`gcc`・`g++`）と同じ文面。エラーを作る場所で日本語と英語を対にし、訳し漏れを、エンジンのソースからメッセージを集めて検出するテストを最初から作る（JavaVisualizer の `tests/messages-en.test.js`）
 - **ルーチン**（JavaVisualizer で決めたもの。Phase 0 の途中から、スクリプトを写して始める）：
-  - `src/` を変えたら、コミットの前に `npm run coverage:check` を流す。テストが通っていない行のうち、理由（`tests/coverage-allowlist.json`）のないものが出たら、(1) 届く行ならテストを足す（本物と比べられるものは比較のケースに、比べられないものは決めた形のテストに）、(2) 届かない守りの行なら理由を書いて登録する。CI もこれで流す
-  - エンジン（トレースの形）か言語プロファイル（画面への見せ方）を変えたら、コミットの前に `npm run test:dom`（HEAD と作業中のソースで、全サンプル × 全タブの表示を比べる）を流し、出た違いが意図どおりかを読む
+  - `src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：通ると印が書かれ、`commit-gate.py` が照らし合わせる）。テストが通っていない行のうち、理由（`tests/coverage-allowlist.json`）のないものが出たら、(1) 届く行ならテストを足す（本物と比べられるものは比較のケースに、比べられないものは決めた形のテストに）、(2) 届かない守りの行なら理由を書いて登録する。CI もこれで流す
+  - エンジン（トレースの形）か言語プロファイル（画面への見せ方）を変えたら、コミットの前に `npm run test:dom`（**hook が強制する**。表示が変わったら、コミットのメッセージに「test:dom」と意図した違いを書く）（HEAD と作業中のソースで、全サンプル × 全タブの表示を比べる）を流し、出た違いが意図どおりかを読む
 
 ## JavaVisualizer の手本
 
