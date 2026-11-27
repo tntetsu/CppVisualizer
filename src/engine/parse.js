@@ -696,7 +696,10 @@ class Converter {
       case ';': return [];
     }
     if (n.name.startsWith('Preproc')) { this.preproc(n); return []; }
-    throw ctx.syntaxError(`ここに「${text(ctx, n).split('\n')[0].slice(0, 20)}」は書けません（関数の外に書けるのは、宣言と関数の定義です）`, n.from, 'expected declaration');
+    // x = 3;（関数の外の代入）：gcc は型のない宣言（int x = 3）と読んで警告する（gcc 14 からはエラー）
+    const src = text(ctx, n);
+    throw ctx.syntaxError(`ここに「${src.split('\n')[0].slice(0, 20)}」は書けません（関数の外に書けるのは、宣言と関数の定義です）`, n.from,
+      /^\s*[A-Za-z_]\w*\s*=[^=]/.test(src) ? 'data definition has no type or storage class' : 'expected declaration');
   }
 
   preproc(n) {
@@ -834,7 +837,13 @@ class Converter {
         let length = null;
         if (lb && rb && rb.from > lb.to) {
           const toks = ctx.tokens(lb.to, rb.from);
-          if (toks.length) length = constInt(ctx, new ExprParser(ctx, toks, rb.from).parseAll());
+          if (toks.length) {
+            const e = new ExprParser(ctx, toks, rb.from).parseAll();
+            const v = constValue(ctx, e);
+            // 大きさが定数でない配列（int a[n]。C99 の可変長の配列）。gcc は通す。MVP では扱わない（ADR-004 の追記）
+            if (v === null) throw ctx.unsupported('可変長の配列（大きさが定数でない配列。int a[n] など）', lb.to, 'variable length arrays');
+            length = Number(v);
+          }
           if (length !== null && length <= 0) {
             throw ctx.syntaxError(`配列の長さは 1 以上にします（${length}）`, lb.to, length < 0 ? `size of array is negative` : 'zero-size array');
           }
@@ -887,12 +896,15 @@ class Converter {
     const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator'].includes(k.name));
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
+    // f(void) { … }（戻り値の型がない）：C89 では int とみなしたが、C99 からは誤り（gcc 14 からはエラー）
+    if (di === 0) throw ctx.syntaxError('関数の戻り値の型がありません（int f(void) のように、名前の前に型を書きます）', n.from, "return type defaults to 'int'");
     const ret = this.baseType(ks.slice(0, di));
     const d = this.declarator(ks[di], ret);
     if (!isFunc(d.type)) throw ctx.syntaxError('関数の定義が正しくありません', n.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
     if (d.params.some(p => !p.name)) {
       const p = d.params.find(q => !q.name);
-      throw new CSyntaxError('関数の定義では、引数に名前が必要です', p.loc, 'parameter name omitted');
+      // C17 では誤り（gcc は -pedantic で警告。C23 からは書ける）
+      throw new CSyntaxError('関数の定義では、引数に名前が必要です', p.loc, 'ISO C does not support omitting parameter names in function definitions before C2X');
     }
     const body = this.block(bodyNode);
     body.functionBody = true;

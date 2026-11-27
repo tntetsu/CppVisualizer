@@ -154,3 +154,19 @@ export function typeName(t, name = '') {
     default: return `${t.name}${inner(name)}`;
   }
 }
+
+const GCC_INT_NAMES = {
+  short: 'short int', ushort: 'short unsigned int', long: 'long int', ulong: 'long unsigned int',
+  llong: 'long long int', ullong: 'long long unsigned int',
+};
+
+/** gcc の診断の型の書き方（long は 'long int'、unsigned long は 'long unsigned int'。ほかは typeName と同じ） */
+export function gccTypeName(t, name = '') {
+  if (t.kind === 'ptr') {
+    const n = t.to.kind === 'array' || t.to.kind === 'func' ? `(*${name})` : `*${name}`;
+    return gccTypeName(t.to, n).replace(/ \*/, ' *');
+  }
+  if (t.kind === 'array') return gccTypeName(t.of, `${name}[${t.length ?? ''}]`);
+  if (GCC_INT_NAMES[t.kind]) return `${GCC_INT_NAMES[t.kind]}${name ? ` ${name}` : ''}`;
+  return typeName(t, name);
+}

@@ -47,11 +47,12 @@ export function runGcc(source, stdin = '', { flags = [] } = {}) {
 }
 
 /**
- * gcc の警告（コンパイルだけ。-fsyntax-only）。{ line, message } の列。結果は tests/.cache/ に残す
+ * gcc の警告（コンパイルだけ。-fsyntax-only）。{ line, message } の列（末尾の [-Wformat=] などは取り除く）。結果は tests/.cache/ に残す
+ * （取り出し方を変えたら、キャッシュの鍵の 'warn-v2' を上げる）
  * @param {string[]} flags 警告を出すオプション（['-Wsequence-point'] など）
  */
 export function gccWarnings(source, flags) {
-  const key = createHash('sha256').update(['warn', ...GCC_FLAGS, ...flags].join(' ')).update('\0').update(source).digest('hex').slice(0, 24);
+  const key = createHash('sha256').update(['warn-v2', ...GCC_FLAGS, ...flags].join(' ')).update('\0').update(source).digest('hex').slice(0, 24);
   mkdirSync(CACHE, { recursive: true });
   const cacheFile = join(CACHE, `gccw-${key}.json`);
   if (existsSync(cacheFile)) return JSON.parse(readFileSync(cacheFile, 'utf8'));
@@ -59,7 +60,7 @@ export function gccWarnings(source, flags) {
   try {
     writeFileSync(join(dir, 'main.c'), source);
     const cc = spawnSync('gcc', ['-std=c17', '-fsyntax-only', ...flags, join(dir, 'main.c')], { encoding: 'utf8' });
-    const out = [...cc.stderr.matchAll(/main\.c:(\d+):\d+: warning: (.*?)(?: \[-W[\w-]+\])?$/gm)]
+    const out = [...cc.stderr.matchAll(/main\.c:(\d+):\d+: warning: (.*?)(?: \[-W[\w=-]+\])?$/gm)]
       .map(m => ({ line: Number(m[1]), message: m[2].replace(/[‘’]/g, "'") }));
     writeFileSync(cacheFile, JSON.stringify(out));
     return out;

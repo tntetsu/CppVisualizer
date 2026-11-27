@@ -29,6 +29,7 @@ export class CSyntaxError extends Error {
 export class CUnsupportedError extends CSyntaxError {
   constructor(what, loc, whatEn) {
     super(`${what} はまだ対応していません`, loc, `${whatEn} ${/s$/.test(whatEn) ? 'are' : 'is'} not supported yet`);
+    this.unsupported = true;
   }
 }
 

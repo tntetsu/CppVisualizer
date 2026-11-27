@@ -213,3 +213,33 @@ test('設定が commit-gate を登録している', () => {
   const s = JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
   assert.ok(s.hooks.PreToolUse.some(e => e.matcher === 'Bash' && e.hooks.some(x => x.command.includes('commit-gate.py'))));
 });
+
+// ── わざと壊す確認の作業ツリー（HAR-012） ──
+
+test('作業ツリーに重ねるファイル：ステージした移動・削除・追加、未ステージの変更、未追跡のファイルをすべて拾う', async () => {
+  const { overlayFiles } = await import('../scripts/lib/worktree-overlay.mjs');
+  const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-overlay-'));
+  try {
+    const git = (...a) => { const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+    git('init', '-q');
+    mkdirSync(join(dir, 'a'));
+    for (const f of ['a/moved.c', 'a/deleted.c', 'a/edited.c', 'a/same.c']) writeFileSync(join(dir, f), f);
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base');
+    mkdirSync(join(dir, 'b'));
+    git('mv', 'a/moved.c', 'b/moved.c');          // ステージした移動（ls-files -mo では新しい場所が出ない）
+    git('rm', '-q', 'a/deleted.c');               // ステージした削除
+    writeFileSync(join(dir, 'a/edited.c'), 'x');  // 未ステージの変更
+    writeFileSync(join(dir, 'b/added.c'), 'y');
+    git('add', 'b/added.c');                      // ステージした追加
+    writeFileSync(join(dir, 'b/new.c'), 'z');     // 未追跡
+    assert.deepEqual(overlayFiles(dir), {
+      copy: ['a/edited.c', 'b/added.c', 'b/moved.c', 'b/new.c'],
+      remove: ['a/deleted.c', 'a/moved.c'],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

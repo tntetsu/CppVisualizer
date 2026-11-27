@@ -18,7 +18,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | エンジン・言語プロファイル・サンプルを変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
 | 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs) がすべて同じなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。比べている途中でソースが変わったら失敗にする（HAR-004） | `tests/harness.test.js` |
 | 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`check-siblings.mjs` は、始まりと終わりのハッシュが違えば印を書かない（HAR-004） | — |
-| テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、22 通りの壊し方のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる（HAR-001・HAR-010） | `tests/harness.test.js` |
+| テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、25 通りの壊し方のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる（HAR-001・HAR-010） | `tests/harness.test.js` |
 | 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト | [`tests/docs.test.js`](../../tests/docs.test.js) |
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
@@ -43,6 +43,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [009](HAR-009-local-only-file.md) | 手元にだけあるファイル（`web/interpreter.bundle.js`）に、テストが頼っていた | CI の手順、CI のタグと CLAUDE.md の一致のテスト、`npm run doctor`（段階 C） | CI は済み |
 | [010](HAR-010-commit-gate-timing.md) | 同じコマンドの中で書き換えてからコミットすると、コミットの hook が変更を見られなかった | `commit-gate.py` が、書き換えとコミットを 1 つのコマンドにすることを止める | 済み |
 | [011](HAR-011-gate-test-masking.md) | 確認が重なる hook のテストで、1 つの確認が働いているかを区別できなかった（わざと壊す確認で 2 回見つけた） | 確認ごとに、その確認だけが止める例を置く。`mutation:check` をテスト・hook の変更の前に求める | 済み |
+| [012](HAR-012-overlay-staged-moves.md) | わざと壊す確認が、ステージした移動（`git mv`）・追加・削除を作業ツリーに写していなかった | `scripts/lib/worktree-overlay.mjs` | 済み |
 
 ## エージェントが使う道具
 

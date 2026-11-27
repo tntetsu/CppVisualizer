@@ -9,6 +9,7 @@ import { T, ptr, isPointer, isFloating, isInteger, isWide, isCharType } from './
 import { CChar, UNINIT, makePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate } from './memory.js';
 import { CRuntimeError, ExitSignal } from './errors.js';
 import { formatFloat, pad } from './format.js';
+import { formatIssue } from './format-spec.js';
 
 const cstr = ptr(T.char);
 const vptr = ptr(T.void);
@@ -97,13 +98,15 @@ export function createRand() {
 
 // ── printf ─────────────────────────────────────────────────────────────────────
 
-/** 書式の文字列と引数から、出力のバイトの列を作る */
+/**
+ * 書式の文字列と引数から、出力のバイトの列を作る。
+ * 書式と引数の型は、呼ぶ前に formatIssue で照らし合わせてある（指定の数だけ引数があり、型が合い、対応している指定だけ）
+ */
 export function formatPrintf(fmtCodes, args, types, loc) {
   const out = [];
   const pushStr = (s) => { for (const b of new TextEncoder().encode(s)) out.push(b); };
   let ai = 0;
   const nextArg = () => {
-    if (ai >= args.length) throw new CRuntimeError('other', 'printf の書式（% の指定）の数に対して、引数が足りません', loc, 'too few arguments for format');
     const i = ai++;
     return { v: args[i], t: types[i] };
   };
@@ -186,11 +189,15 @@ export function formatPrintf(fmtCodes, args, types, loc) {
         pushStr(pad(v === null ? '(nil)' : `0x${ptrAddr(v).toString(16)}`, false, { ...f, zero: false }, ''));
         break;
       }
-      default:
-        throw new CRuntimeError('other', `printf の書式 %${conv} はまだ対応していません`, loc, `unsupported conversion '%${conv}'`);
     }
   }
   return out;
+}
+
+/** 書式が文字列リテラルでないとき（char *fmt）、実行時に書式と引数の型を照らし合わせる。リテラルなら静的な検査で済んでいる */
+function checkFormat(fn, fmt, types, ctx) {
+  const issue = formatIssue(fn, fmt, types, ctx.node.arguments.slice(1));
+  if (issue) throw new CRuntimeError('other', issue.ja, ctx.loc, issue.en);
 }
 
 // ── scanf ──────────────────────────────────────────────────────────────────────
@@ -295,6 +302,7 @@ function allocate(ctx, size, fill) {
 export const BUILTINS = {
   printf(args, ctx) {
     const fmt = readCString(args[0], ctx.loc);
+    checkFormat('printf', fmt, ctx.argTypes.slice(1), ctx);
     const bytes = formatPrintf(fmt, args.slice(1), ctx.argTypes.slice(1), ctx.loc);
     ctx.rt.write(bytes);
     return bytes.length;
@@ -314,6 +322,7 @@ export const BUILTINS = {
   },
   scanf(args, ctx) {
     const fmt = readCString(args[0], ctx.loc);
+    checkFormat('scanf', fmt, ctx.node.scanfTypes, ctx);
     return scanfImpl(fmt, args.slice(1), ctx.node.scanfTypes, ctx);
   },
   malloc(args, ctx) { return allocate(ctx, args[0], 'uninit'); },

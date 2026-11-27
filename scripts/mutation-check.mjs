@@ -13,6 +13,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { tmpdir } from 'node:os';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
 import { dirname, join, resolve } from 'node:path';
+import { overlayFiles } from './lib/worktree-overlay.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 
@@ -42,6 +43,15 @@ const MUTATIONS = [
     from: "  if (r > 2147483647 || r < -2147483648) throw overflowError(x, op, y, t, loc);", to: '', test: 'tests/ub.test.js' },
   { name: '未定義動作：順序の決まっていない書き換えを見逃す', file: 'src/engine/check.js',
     from: '        if (parts.w.has(target.name)) throw conflict(target.name, e);', to: '', test: 'tests/sequence.test.js' },
+
+  // gcc より厳しくする静的な検査（ADR-004 の追記、Phase 2）
+  { name: '静的な検査：printf の整数の順位（int・long）の違いを見逃す', file: 'src/engine/format-spec.js',
+    from: '      return { ok: (t) => isInteger(t) && promote(t).rank === rank, name };', to: '      return { ok: (t) => isInteger(t), name };', test: 'tests/check.test.js' },
+  { name: '静的な検査：scanf の & の書き忘れを見逃す', file: 'src/engine/format-spec.js',
+    from: "    return { ok: (t) => isPointer(t) && kinds.includes(t.to.kind), name: `${'di'.includes(conv) ? sname : uname} *` };",
+    to: "    return { ok: (t) => !isPointer(t) || kinds.includes(t.to.kind), name: `${'di'.includes(conv) ? sname : uname} *` };", test: 'tests/check.test.js' },
+  { name: '静的な検査：指す先の型が違うポインタを通す', file: 'src/engine/check.js',
+    from: '    if (isPointer(to) && isPointer(from) && (isVoid(to.to) || sameType(to, from))) return;', to: '    if (isPointer(to) && isPointer(from)) return;', test: 'tests/check.test.js' },
 
   // 画面への見せ方（ADR-005）
   { name: 'ポインタ：配列の要素でなく箱の全体を指す', file: 'src/engine/memory.js',
@@ -74,11 +84,12 @@ const dir = mkdtempSync(join(tmpdir(), 'cppv-mutation-'));
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8' });
 git('worktree', 'add', '--detach', dir, 'HEAD');
 process.on('exit', () => { try { git('worktree', 'remove', '--force', dir); } catch { rmSync(dir, { recursive: true, force: true }); } });
-for (const f of git('ls-files', '-mo', '--exclude-standard').split('\n').filter(Boolean)) {
-  if (!existsSync(join(ROOT, f))) continue;
+const overlay = overlayFiles(ROOT);
+for (const f of overlay.copy) {
   mkdirSync(dirname(join(dir, f)), { recursive: true });
   cpSync(join(ROOT, f), join(dir, f));
 }
+for (const f of overlay.remove) rmSync(join(dir, f), { force: true });
 symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'));
 if (existsSync(join(ROOT, 'tests/.cache'))) cpSync(join(ROOT, 'tests/.cache'), join(dir, 'tests/.cache'), { recursive: true });
 

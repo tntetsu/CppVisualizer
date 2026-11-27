@@ -1,5 +1,5 @@
 /**
- * adr-examples.test.js — ADR の「利用者に見える例」（docs/adr/ADR-001〜004）
+ * adr-examples.test.js — ADR の「利用者に見える例」（docs/adr/ADR-001〜005）
  *
  * 例は実装用語なしで ADR に書き、同じ例をここでテストにする（テスト名に ADR 番号）。
  */
@@ -103,6 +103,38 @@ test('ADR-004 例 3：free した領域を使うと説明して止まる', () =>
 test('ADR-004 例 4：コンパイルエラーは、英語表示では gcc と同じ文面', () => {
   const e = runError(prog('    int x = 1;\n    printf("%d\\n", y);'));
   assert.equal(e.gcc, "'y' undeclared (first use in this function)");
+});
+
+test('ADR-004 例 5：printf の書式に合わない値（%d に小数）は、実行の前に止めて直し方を示す', () => {
+  const e = runError(prog('    double d = 1.5;\n    printf("%d\\n", d);'));
+  assert.equal(e.name, 'CompileError');
+  assert.match(e.message, /^コンパイルエラー（6行目）: printf の %d には int の値を渡します（書式のあとの 1 つ目の値は double です）。小数を表示するには %f を使います$/);
+  assert.equal(e.gcc, "format '%d' expects argument of type 'int', but argument 2 has type 'double'");
+});
+
+test('ADR-004 例 6：scanf の & の書き忘れは、実行の前に止めて & を付けるよう示す', () => {
+  const e = runError(prog('    int n = 0;\n    scanf("%d", n);'));
+  assert.match(e.message, /^コンパイルエラー（6行目）: scanf の %d には、値を入れる int の変数のアドレスを渡します。&n のように、変数の名前の前に & を付けます$/);
+});
+
+test('ADR-004 例 7：指す先の型が違うポインタの代入は止める', () => {
+  const e = runError(prog("    char c = 'a';\n    int *p = &c;"));
+  assert.match(e.message, /^コンパイルエラー（6行目）: char \* の値を int \* に初期化はできません（指す先の型が違います）$/);
+  assert.equal(e.gcc, "initialization of 'int *' from incompatible pointer type 'char *'");
+});
+
+test('ADR-004 例 8：文字列を == で比べると止めて strcmp を勧める', () => {
+  const e = runError(prog('    char s[] = "ab";\n    if (s == "ab") {\n        printf("eq\\n");\n    }'));
+  assert.match(e.message, /^コンパイルエラー（6行目）: 文字列を == で比べると、中身ではなく置き場所（アドレス）を比べます。中身を比べるには strcmp を使います/);
+});
+
+test('ADR-004 例 9：意味の決まっている書き方は、gcc が警告しても止めない（if (x = 1)・使わない変数）', () => {
+  assert.equal(stdout(prog('    int x = 0;\n    int unused;\n    if (x = 1) {\n        printf("one\\n");\n    }')), 'one\n');
+});
+
+test('ADR-004 例 10：大きさが定数でない配列（int a[n]）は「まだ対応していません」と知らせる', () => {
+  const e = runError(prog('    int n = 3;\n    int a[n];'));
+  assert.match(e.message, /^構文エラー（6行目）: 可変長の配列（大きさが定数でない配列。int a\[n\] など） はまだ対応していません$/);
 });
 
 test('ADR-005 例 1：ポインタは指す先を C の式で書き（&x・&a[2]・&s.x）、メモリのビューは指す先へ矢印を引く', () => {

@@ -12,8 +12,9 @@
 import { CCompileError } from './errors.js';
 import {
   T, ptr, func, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
-  promote, usualArith, typeName,
+  promote, usualArith, typeName, gccTypeName, sameType,
 } from './types.js';
+import { formatIssue, defaultPromotion } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
 
 /** 配列 → 先頭の要素へのポインタ、関数 → 関数へのポインタ（値として使うときの型） */
@@ -67,6 +68,8 @@ class Checker {
     if (!main?.defined) {
       throw new CCompileError('main 関数がありません（プログラムは main から始まります）', { line: 1, column: 1 }, "undefined reference to `main'");
     }
+    // void main：gcc は -Wall で警告（-Wmain）。終了コードが決まらないので止める（ADR-004 の追記）
+    if (main.type.ret !== T.int) throw this.error('main 関数は int を返す関数にします（int main(void) と書き、終わりに return 0; を書きます）', main.node, "return type of 'main' is not 'int'");
   }
 
   functionDef(fn) {
@@ -259,13 +262,29 @@ class Checker {
     val(full);
   }
 
+  /** printf・scanf の書式が文字列リテラルなら、引数の型と照らし合わせる（format-spec.js） */
+  formatArgs(e) {
+    const fn = e.callee.builtin;
+    const fmt = e.arguments[0];
+    const rest = e.arguments.slice(1);
+    const orig = rest.map(a => decay(a.ctype));
+    const types = fn === 'printf' ? orig.map(defaultPromotion) : orig;
+    const issue = formatIssue(fn, fmt.value, types, rest, orig);
+    if (issue) throw this.error(issue.ja, fmt, issue.en);
+  }
+
   /** 値として使う式の型（配列・関数は decay した型） */
   rvalue(e) {
     return decay(this.expr(e));
   }
 
-  /** 型 from の値を、型 to に（代入・初期化・引数・戻り値で）変換できるか */
-  convertible(e, to, at, what) {
+  /**
+   * 型 from の値を、型 to に（代入・初期化・引数・戻り値で）変換できるか。
+   * 型の違うポインタ・ポインタと整数の間は、gcc 13 は警告だけで通すが、gcc 14 からはエラー（-Wincompatible-pointer-types・
+   * -Wint-conversion）。エンジンも止め、gcc の文面にする（ADR-004 の追記、Phase 2）
+   * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
+   */
+  convertible(e, to, at, what, arg) {
     const from = decay(e.ctype);
     if (isPointer(to) && isPointer(from) && isVoid(from.to)) {
       // void * → T *：malloc などの戻り値なら、確保する領域の型にする（memory.js）
@@ -275,13 +294,29 @@ class Checker {
       return;
     }
     if (isArith(to) && isArith(from)) return;
-    if (isPointer(to) && isPointer(from)) return;   // 型の違うポインタ：gcc は警告。Phase 2 で決める
+    if (isPointer(to) && isPointer(from) && (isVoid(to.to) || sameType(to, from))) return;
     if (isPointer(to) && isInteger(from) && isNullConstant(e)) return;
     if (to === T.bool && isPointer(from)) return;
     if (isStruct(to) && from === to) return;
+    const g = (t) => `'${gccTypeName(t)}'`;
     const verb = { init: '初期化', return: 'return', arg: '引数に渡すこと', assign: '代入' }[what];
+    const head = { init: `initialization of ${g(to)} from`, assign: `assignment to ${g(to)} from` }[what];
+    const intPtr = isPointer(to) && isInteger(from) ? 'pointer from integer' : isInteger(to) && isPointer(from) ? 'integer from pointer' : null;
+    if (isPointer(to) && isPointer(from)) {
+      throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません（指す先の型が違います）`, at,
+        what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' from incompatible pointer type`
+          : what === 'return' ? `returning ${g(from)} from a function with incompatible return type ${g(to)}`
+            : `${head} incompatible pointer type ${g(from)}`);
+    }
+    if (intPtr) {
+      const hint = isPointer(to) ? '（アドレスを入れるには & を付けます）' : '（指す先の値を使うには * を付けます）';
+      throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません${hint}`, at,
+        what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' makes ${intPtr} without a cast`
+          : what === 'return' ? `returning ${g(from)} from a function with return type ${g(to)} makes ${intPtr} without a cast`
+            : `${head} ${g(from)} makes ${intPtr} without a cast`);
+    }
     throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません`, at,
-      what === 'arg' ? `incompatible type for argument` : `incompatible types when ${what === 'return' ? 'returning' : what === 'init' ? 'initializing' : 'assigning to'} type '${typeName(to)}' from type '${typeName(from)}'`);
+      what === 'arg' ? `incompatible type for argument ${arg.index} of '${arg.fn}'` : `incompatible types when ${what === 'return' ? 'returning' : what === 'init' ? 'initializing' : 'assigning to'} type ${g(to)} from type ${g(from)}`);
   }
 
   lvalue(e, op) {
@@ -455,6 +490,10 @@ class Checker {
         if (isInteger(a) && isInteger(b)) return promote(a);
         throw bad();
       case '<': case '>': case '<=': case '>=': case '==': case '!=':
+        if ((op === '==' || op === '!=') && (e.left?.isString || e.right?.isString)) {
+          throw this.error('文字列を == で比べると、中身ではなく置き場所（アドレス）を比べます。中身を比べるには strcmp を使います（strcmp(s, "abc") == 0）', e,
+            'comparison with string literal results in unspecified behavior');
+        }
         if (isArith(a) && isArith(b)) { e.cmpType = usualArith(a, b); return T.int; }
         if (isPointer(a) && isPointer(b)) return T.int;
         if ((op === '==' || op === '!=') && (isPointer(a) && isInteger(b) && isNullConstant(e.right) || isPointer(b) && isInteger(a) && isNullConstant(e.left))) return T.int;
@@ -483,9 +522,10 @@ class Checker {
     }
     e.arguments.forEach((a, i) => {
       this.rvalue(a);
-      if (i < np) this.convertible(a, ft.params[i], a, 'arg');
+      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: e.callee.name });
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
+    if ((e.callee.builtin === 'printf' || e.callee.builtin === 'scanf') && e.arguments[0]?.isString) this.formatArgs(e);
     return ft.ret;
   }
 }
