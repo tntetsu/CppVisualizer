@@ -38,6 +38,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [007](HAR-007-protect-production.md) | 「運用中の main に触らない」が文章のルールだけだった | hook `protect-production.py` | 済み |
 | [008](HAR-008-ci-failure-invisible.md) | CI でテストが失敗しても、どのテストかが分からなかった | `scripts/coverage-check.mjs` が失敗したテストを表示する | 済み |
 | [009](HAR-009-local-only-file.md) | 手元にだけあるファイル（`web/interpreter.bundle.js`）に、テストが頼っていた | CI の手順、CI のタグと CLAUDE.md の一致のテスト、`npm run doctor`（段階 C） | CI は済み |
+| [010](HAR-010-commit-gate-timing.md) | 同じコマンドの中で書き換えてからコミットすると、コミットの hook が変更を見られなかった | `commit-gate.py` が、書き換えとコミットを 1 つのコマンドにすることを止める | 済み |
 
 ## エージェントが使う道具
 

@@ -180,6 +180,16 @@ test('コミットの前に、変えたものに応じて coverage:check・test:
   // ほかのリポジトリでのコミット・コミットでない git は見ない
   assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git commit -am x', ROOT, engine), null);
   assert.equal(bash(h, 'git status && git log', ROOT, engine), null);
+  // 同じコマンドの中で書き換えてからコミットすると、hook には変更が見えない（HAR-010）
+  const none = env([]);
+  assert.equal(bash(h, 'echo "" >> tests/a.test.js && git commit -qam probe', ROOT, none), 'deny');
+  assert.equal(bash(h, "sed -i 's/a/b/' src/x.js && git commit -am x", ROOT, none), 'deny');
+  assert.equal(bash(h, 'node scripts/gen.mjs; git commit -am x', ROOT, none), 'deny');
+  assert.equal(bash(h, 'git add -A && git status --short && git commit -m x', ROOT, none), null);
+  assert.equal(bash(h, 'cd /x && git add a b && git commit -F - <<\'EOF\'\nmsg\nEOF', ROOT, none), null);
+  assert.equal(bash(h, 'git commit -m x && echo done > /tmp/x', ROOT, none), null);   // コミットの後の書き換えはよい
+  // heredoc の中の git commit は、コマンドではない（HAR-010 追記）
+  assert.equal(bash(h, "cat > docs/h.md <<'EOF'\n`echo x >> a && git commit -qam probe`\nEOF\ngit status", ROOT, none), null);
 });
 
 test('画面の作業ブランチのタグの前に、兄弟の画面の比較の印を求める', (t) => {

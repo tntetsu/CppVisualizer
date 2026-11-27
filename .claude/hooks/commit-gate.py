@@ -37,6 +37,22 @@ def deny(reason):
         "permissionDecisionReason": reason + "（.claude/hooks/commit-gate.py。docs/harness/README.md）"}}, ensure_ascii=False))
 
 
+def strip_heredocs(command):
+    """heredoc（<<'EOF' … EOF）の中身を取り除く。中身は文書・データで、コマンドではない（HAR-010 追記）"""
+    lines = command.split("\n")
+    out, end = [], None
+    for line in lines:
+        if end is not None:
+            if line.strip() == end:
+                end = None
+            continue
+        out.append(line)
+        m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line)
+        if m:
+            end = m.group(1)
+    return "\n".join(out)
+
+
 def git_calls(command, cwd):
     """(git を実行するディレクトリ, サブコマンド, 残りの引数) の列。cd で移った先を追う"""
     eff = cwd
@@ -65,6 +81,35 @@ def git_calls(command, cwd):
         if i < len(args):
             out.append((os.path.realpath(gdir), args[i], args[i + 1:]))
     return out
+
+
+# コミットの前に、同じコマンドの中で実行してよいもの（ファイルを書き換えない・ステージするだけ）
+SAFE_BEFORE_COMMIT = {"cd", "git", "echo", "printf", "true", "pwd", "ls", "cat", "grep", "head", "tail", "wc", "sleep"}
+SAFE_GIT = {"add", "status", "diff", "log", "show", "rm", "mv", "restore", "reset", "rev-parse", "branch"}
+
+
+def writes_before_commit(command):
+    """git commit より前に、ファイルを書き換えうるコマンドがあるか（リダイレクト・sed -i・スクリプトの実行など）"""
+    for seg in re.split(r"&&|\|\||;|\|", command):
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            return True
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if not words:
+            continue
+        cmd = os.path.basename(words[0])
+        if cmd == "git":
+            sub = next((w for w in words[1:] if not w.startswith("-")), "")
+            if sub == "commit":
+                return False
+            if sub not in SAFE_GIT:
+                return True
+            continue
+        if cmd not in SAFE_BEFORE_COMMIT or re.search(r"(?<![0-9&<>])>>?", seg):
+            return True
+    return False
 
 
 def changed_files():
@@ -98,9 +143,16 @@ def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return
-    command = (data.get("tool_input") or {}).get("command", "")
+    raw = (data.get("tool_input") or {}).get("command", "")
+    command = strip_heredocs(raw)
     cwd = data.get("cwd") or os.getcwd()
-    for gdir, sub, args in git_calls(command, cwd):
+    calls = git_calls(command, cwd)
+    if any(sub == "commit" and inside(gdir, ROOT) for gdir, sub, _ in calls) and writes_before_commit(command):
+        # hook はコマンドを実行する前に動くので、同じコマンドの中で先に書き換えると、変更が見えない（HAR-010）
+        deny("ファイルを書き換えるコマンドと git commit を、1 つのコマンドにしないでください（hook は実行の前に変更を調べるので、"
+             "同じコマンドの中の書き換えは確かめられません）。書き換えを先に実行し、コミットは別のコマンドで行ってください")
+        return
+    for gdir, sub, args in calls:
         if sub == "commit" and inside(gdir, ROOT):
             files = changed_files()
             if any(f.startswith(COVERAGE_PATHS) for f in files):
