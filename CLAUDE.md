@@ -20,7 +20,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26）。Go**。C のエンジンを、共通コア・画面を変えずに載せられた。本物の gcc との比較（出力 32 本・エラーの文面 34 種・gdb での変数の状態の変化 31 本）がすべて一致。`@lezer/cpp` の式の木は C の優先順位と合わないので、式は自前で読み直す（ADR-001）。メモリはオブジェクト単位の箱と「箱＋ずれ」のポインタ（ADR-002）。報告書は [docs/phase0-report.md](docs/phase0-report.md)。次は **Phase 1（画面にポインタの矢印・スタックの配列などを足す）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
+**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。次は **Phase 2（C のエンジンの MVP）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
 
 ## 関連リポジトリ
 
@@ -45,7 +45,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる：JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs` で、変更前後のビルドの画面の HTML を比べる）、Python 版（PyVisualizer のテスト）、Java 版（JavaVisualizer の `npm test` と `npm run test:dom`）
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-26 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.26.2`。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-27 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.27`（CppVisualizer の Phase 1。C のメモリの見せ方、ADR-056）。CppVisualizer の CI（Phase 4 で作る）はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
 
 ### 確認を取ること

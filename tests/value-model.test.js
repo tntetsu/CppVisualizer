@@ -39,11 +39,13 @@ test('配列・構造体・ポインタ', () => {
   assert.deepEqual(vm.entries(v.s).map(([k, x]) => [k, x]), [['x', 4], ['y', 5]]);
   assert.equal(vm.label(v.s), 'struct P');
   assert.equal(vm.length(v.s), 2);
-  assert.equal(vm.kind(v.q), 'object');
-  assert.equal(vm.label(v.q), 'int *');
-  assert.equal(vm.entries(v.q)[0][0], '→[1]');
-  assert.equal(vm.entries(v.q)[0][1], v.a);   // 同じ配列（同じ複製）を指す
+  // ポインタは 1 つの値（指す先を C の式で書く）。メモリのビューは pointer で、指す先へ矢印を引く
+  assert.deepEqual([vm.kind(v.q), vm.literal(v.q)], ['string', '&a[1]']);
+  assert.equal(vm.pointer(v.q).target, v.a);   // 同じ配列（同じ複製）を指す
+  assert.equal(vm.pointer(v.q).key, 1);
   assert.deepEqual([vm.kind(v.r), vm.literal(v.r)], ['string', '&x']);
+  assert.deepEqual(vm.pointer(v.r), { variable: 'x', frame: 1 });
+  assert.equal(vm.pointer(v.i ?? 3), null);
   assert.deepEqual(vm.entries(v.t).map(([, x]) => vm.literal(x)), ["'h'", "'i'", "'\\0'"]);
   assert.equal(vm.literal(v.l), '10');
 });
@@ -51,7 +53,10 @@ test('配列・構造体・ポインタ', () => {
 test('malloc の領域・解放した領域の見出し', () => {
   const dbg = new CDebugger(prog('    int *p = malloc(sizeof(int) * 2);\n    free(p);\n    int z = 0;'));
   const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
-  assert.equal(vm.label(vm.entries(ev.frameEnvs.at(-1).p)[0][1]), 'malloc int [2] (freed)');
+  const box = vm.pointer(ev.frameEnvs.at(-1).p).target;
+  assert.equal(vm.label(box), 'malloc int [2] (freed)');
+  assert.equal(vm.stale(box), true);
+  assert.equal(vm.inFrame(box), false);
 });
 
 test('%p はアドレスを 16 進で書き、NULL は (nil)。実行のたびに同じ値', () => {
@@ -78,11 +83,9 @@ test('値の見せ方の細部：書けない文字・スカラーの要素・�
   assert.equal(vm.literal(v.c), "'\\x01'");
   assert.deepEqual(vm.entries(v.h), []);
   assert.equal(vm.length(v.h), 0);
-  assert.equal(vm.length(v.q), 1);
-  assert.equal(vm.shortLabel(v.q), 'int *');
+  assert.equal(vm.length(v.q), 0);
   assert.equal(vm.shortLabel(v.a), 'int [2]');
   assert.deepEqual(vm.brackets(v.s), ['struct P{', '}']);
-  assert.deepEqual(vm.brackets(v.q), ['(', ')']);
   assert.equal(vm.kind(Symbol.iterator), 'other');
   assert.equal(vm.literal(Symbol.iterator), 'Symbol(Symbol.iterator)');
   assert.equal(vm.label({}), 'Object');
@@ -105,4 +108,20 @@ test('言語プロファイルの形（画面に渡すもの）', async () => {
   const [str, com] = p.syntaxTokens;
   assert.deepEqual('printf("a//b"); // c'.match(str.re), ['"a//b"']);
   assert.deepEqual('printf("a//b"); // c'.replace(str.re, '').match(com.re), ['// c']);
+});
+
+test('メモリのビューの C の見せ方：フレームの中の箱・中に描く箱・ポインタの指す先（ADR-005）', () => {
+  const v = lastVars('    int m[2][3] = {{1, 2, 3}, {4, 5, 6}};\n    struct T t = {{7, 8}, 9};\n    int *pm = &m[1][2];\n    int *pt = &t.a[1];\n    struct T *ps = &t;\n    char *lit = "ok";\n    int *end = &m[1][3];',
+    'struct T { int a[2]; int b; };');
+  assert.equal(vm.inFrame(v.m), true);
+  assert.equal(vm.embedded(v.m[1]), true);
+  assert.equal(vm.stale(v.m), false);
+  assert.deepEqual([vm.literal(v.pm), vm.pointer(v.pm).target, vm.pointer(v.pm).key], ['&m[1][2]', v.m[1], 2]);
+  assert.deepEqual([vm.literal(v.pt), vm.pointer(v.pt).target, vm.pointer(v.pt).key], ['&t.a[1]', v.t.fields.a, 1]);
+  assert.deepEqual([vm.literal(v.ps), vm.pointer(v.ps).target, vm.pointer(v.ps).key], ['&t', v.t, null]);
+  assert.equal(vm.literal(v.lit), '→[0]');
+  assert.equal(vm.label(vm.pointer(v.lit).target), 'string literal char [3]');
+  assert.equal(vm.inFrame(vm.pointer(v.lit).target), false);
+  // 配列の 1 つ先（a + n）は、箱の全体を指す
+  assert.deepEqual([vm.literal(v.end), vm.pointer(v.end).target, vm.pointer(v.end).key], ['&m[2]', v.m, null]);
 });

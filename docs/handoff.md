@@ -1,6 +1,24 @@
 # 引継ぎ
 
-## 0. 最新（2026-11-26 夜。Phase 0 を終えたセッションから）
+## 0. 最新（2026-11-27。Phase 1 を終えたセッションから）
+
+**Phase 1（土台の調整）は済み**（[phase1-report.md](phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。次のセッションは **Phase 2（C のエンジンの MVP）** から。
+
+- 画面（`../JSVisualizer-multilang`、`feature/multilang`）：言語プロファイルの `valueModel` に省略できる `pointer`・`inFrame`・`embedded`・`stale` を足し、メモリ・オブジェクトのビューで使う。JS・Python・Java は持たないので画面は変わらない（比べた結果は報告書 3 節）
+- CppVisualizer：`memory.js` の `pointee()`、`lang/c.js` の新しい見せ方（ポインタは `&a[2]` と書き、矢印は `pointer` で）
+- テスト：`npm test` 237 件。`npm run coverage:check` は理由のない行 0
+
+### 次のセッションの最初にやること（Phase 2）
+
+1. [phase1-report.md](phase1-report.md) の 4 節（残った課題）と、[phase0-report.md](phase0-report.md) の 8 節（Phase 2 の作業項目）を読む
+2. 静的な検査の範囲を決める（gcc の警告のどれを止めるか。`tests/stricter/` の 10 種＋`i = i++` の形。ADR-004 に追記）
+3. 構文エラーの説明を、よくある誤りで gcc の文面に合わせて広げる（`for (…; i++ {`・`if x > 0)` など）
+4. `printf` の書式の大量比較（JavaVisualizer の `tests/format.test.js` に当たるもの）、`memset`・`memcpy`
+5. サンプルと比較のケースを増やす（JS 版の 21 本に対応させる。サンプルは 1 行 1 文で書く。gdb との比較のため）
+
+---
+
+## 0'. Phase 0 を終えたとき（2026-11-26 夜）
 
 **Phase 0（スパイク）は済み。Go**（[phase0-report.md](phase0-report.md)、ADR-001〜004）。次のセッションは **Phase 1** から。
 

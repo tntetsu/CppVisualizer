@@ -6,8 +6,8 @@
  */
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
-import { CChar, UNINIT, isPtr, isVarRef } from '../engine/memory.js';
-import { ptr, typeName } from '../engine/types.js';
+import { CChar, UNINIT, isPtr, pointee } from '../engine/memory.js';
+import { typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
 
@@ -29,11 +29,16 @@ function charLiteral(code) {
   return `'\\x${c.toString(16).padStart(2, '0')}'`;
 }
 
-/** ポインタが指す先の書き方（変数を指すとき：&x、配列の途中：→[2]） */
-function pointerTarget(p) {
-  const size = Math.max(p.to.size, 1);
-  if (isVarRef(p.base)) return p.offset === 0 ? `&${p.base.name}` : `&${p.base.name} + ${p.offset / size}`;
-  return p.offset === 0 ? '→' : `→[${p.offset / size}]`;
+/**
+ * ポインタの書き方（変数・式のビュー）：指す先を C の式で書く（&x・&a[2]・&s.x・&a[1][0]）。名前のない箱（malloc の領域・
+ * 文字列リテラル）は、箱の中の位置だけを書く（→・→[2]・→.next）。メモリ・オブジェクトのビューは矢印で見せる（pointer）
+ */
+function pointerText(p) {
+  const t = pointee(p);
+  if (t.variable !== undefined) return `&${t.variable}${t.path}`;
+  const name = p.base.__c.name;
+  if (name) return t.path ? `&${name}${t.path}` : (p.base.__c.ctype.kind === 'array' ? name : `&${name}`);
+  return `→${t.path}`;
 }
 
 /** C の値の見せ方（JSVisualizer の ValueModel） */
@@ -50,7 +55,7 @@ export const cValueModel = {
     }
     if (v instanceof CChar) return 'string';
     if (v.__type__ === 'JSFunction') return 'function';
-    if (isPtr(v)) return isVarRef(v.base) ? 'string' : 'object';
+    if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
     if (isArr(v)) return 'sequence';
     if (isStructVal(v)) return 'object';
     return 'other';
@@ -64,40 +69,49 @@ export const cValueModel = {
     if (typeof v === 'number') return Number.isInteger(v) || !Number.isFinite(v) ? String(v) : String(v);
     if (typeof v === 'boolean') return String(v);
     if (v instanceof CChar) return charLiteral(v.code);
-    if (isPtr(v)) return pointerTarget(v);
+    if (isPtr(v)) return pointerText(v);
     return String(v);
   },
   entries(v) {
     if (isArr(v)) return v.map((x, i) => [i, x]);
     if (isStructVal(v)) return Object.entries(v.fields);
-    if (isPtr(v)) return [[pointerTarget(v), v.base]];
     return [];
   },
   length(v) {
     if (isArr(v)) return v.length;
     if (isStructVal(v)) return Object.keys(v.fields).length;
-    if (isPtr(v)) return 1;
     return 0;
   },
   label(v) {
-    if (isPtr(v)) return typeName(ptr(v.to));
     const c = v.__c;
     if (!c) return 'Object';
     const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : '';
-    const where = c.region === 'heap' ? 'malloc ' : '';
+    const where = { heap: 'malloc ', rodata: 'string literal ' }[c.region] ?? '';
     return `${where}${typeName(c.ctype)}${freed}`;
   },
   shortLabel(v) {
-    if (isPtr(v)) return typeName(ptr(v.to));
     return v.__c ? typeName(v.__c.ctype) : 'Object';
   },
   brackets(v) {
-    if (isPtr(v)) return ['(', ')'];
     if (isArr(v)) return ['{', '}'];   // C の配列の初期化子の書き方
     if (isStructVal(v)) return [`${typeName(v.__c.ctype)}{`, '}'];
     return ['{', '}'];
   },
   padMapping: false,
+  // ── メモリ・オブジェクトのビューの C の見せ方（JSVisualizer の ValueModel の省略できる関数。Phase 1） ──
+  /** ポインタの指す先：{ target, key }（箱とその中のマス）か { variable, frame }（変数）。ポインタでなければ null */
+  pointer(v) {
+    if (!isPtr(v)) return null;
+    const t = pointee(v);
+    if (t.variable !== undefined) return { variable: t.variable, frame: t.frameId };
+    return { target: t.target, key: t.key };
+  },
+  /** 変数の配列・構造体（スタック・グローバル）は、フレームの中に描く（malloc の領域・文字列リテラルはヒープの側） */
+  inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),
+  /** 配列・構造体の中の配列・構造体（2 次元配列の行・構造体の中の配列）は、別の箱にせず中に描く（C では値として中にある） */
+  embedded: (v) => isArr(v) || isStructVal(v),
+  /** 解放した・スコープが終わった箱（薄く描く） */
+  stale: (v) => !!(v?.__c?.freed || v?.__c?.dead),
 };
 
 /**

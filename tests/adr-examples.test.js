@@ -61,7 +61,7 @@ test('ADR-002 例 4：sizeof は本物（64 ビットの Linux の gcc）と同�
 test('ADR-002 例 5：free したあとの領域は (freed) と表示される', () => {
   const dbg = new CDebugger(prog('    int *p = malloc(sizeof(int));\n    *p = 3;\n    free(p);\n    int z = 0;'));
   const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
-  const box = vm.entries(ev.frameEnvs.at(-1).p)[0][1];
+  const box = vm.pointer(ev.frameEnvs.at(-1).p).target;
   assert.match(vm.label(box), /\(freed\)$/);
 });
 
@@ -103,4 +103,35 @@ test('ADR-004 例 3：free した領域を使うと説明して止まる', () =>
 test('ADR-004 例 4：コンパイルエラーは、英語表示では gcc と同じ文面', () => {
   const e = runError(prog('    int x = 1;\n    printf("%d\\n", y);'));
   assert.equal(e.gcc, "'y' undeclared (first use in this function)");
+});
+
+test('ADR-005 例 1：ポインタは指す先を C の式で書き（&x・&a[2]・&s.x）、メモリのビューは指す先へ矢印を引く', () => {
+  const dbg = new CDebugger(prog('    int x = 1;\n    int a[4] = {0};\n    struct P s = {1, 2};\n    int *px = &x;\n    int *pa = &a[2];\n    int *ps = &s.y;\n    int z = 0;', 'struct P { int x; int y; };'));
+  const v = dbg.trace.filter(e => e.callStack.length === 1).at(-1).frameEnvs.at(-1);
+  assert.deepEqual([vm.literal(v.px), vm.literal(v.pa), vm.literal(v.ps)], ['&x', '&a[2]', '&s.y']);
+  assert.deepEqual(vm.pointer(v.px), { variable: 'x', frame: 1 });   // 変数の行へ
+  assert.deepEqual(vm.pointer(v.pa), { target: v.a, key: 2 });         // 配列 a の 2 番のマスへ
+  assert.deepEqual(vm.pointer(v.ps), { target: v.s, key: 'y' });       // 構造体 s の y のマスへ
+});
+
+test('ADR-005 例 2：関数の配列・構造体はフレームの中に、malloc の領域と文字列リテラルはヒープの側に描く', () => {
+  const dbg = new CDebugger(prog('    int a[2] = {1, 2};\n    int *h = malloc(sizeof(int) * 2);\n    char *s = "hi";\n    int z = 0;'));
+  const v = dbg.trace.filter(e => e.callStack.length === 1).at(-1).frameEnvs.at(-1);
+  assert.equal(vm.inFrame(v.a), true);
+  assert.equal(vm.inFrame(vm.pointer(v.h).target), false);
+  assert.equal(vm.label(vm.pointer(v.s).target), 'string literal char [3]');
+});
+
+test('ADR-005 例 3：2 次元配列の行・構造体の中の配列は、外の箱の中に描く', () => {
+  const dbg = new CDebugger(prog('    int m[2][2] = {{1, 2}, {3, 4}};\n    int z = 0;'));
+  const v = dbg.trace.filter(e => e.callStack.length === 1).at(-1).frameEnvs.at(-1);
+  assert.equal(vm.embedded(v.m[0]), true);
+});
+
+test('ADR-005 例 4：free した領域・終わった関数の配列は、薄く描く（(freed)・(dead)）', () => {
+  const dbg = new CDebugger(prog('    int *p = malloc(sizeof(int));\n    free(p);\n    int *q = f();\n    int z = 0;', 'int *f(void) {\n    int a[2] = {1, 2};\n    return a;\n}'));
+  const v = dbg.trace.filter(e => e.callStack.length === 1).at(-1).frameEnvs.at(-1);
+  assert.equal(vm.stale(vm.pointer(v.p).target), true);
+  assert.equal(vm.stale(vm.pointer(v.q).target), true);
+  assert.match(vm.label(vm.pointer(v.q).target), /\(dead\)$/);
 });

@@ -141,7 +141,8 @@ export function makePtr(base, offset, to) {
 export function varRef(scope, name, type, alloc) {
   let r = scope.refs.get(name);
   if (!r) {
-    r = { __type__: 'CVarRef', scope, name, ctype: type, addr: alloc.address('stack', type.size), id: alloc.nextId++ };
+    // frameId：変数のある関数の呼び出しの番号（グローバル変数は null）。画面が、矢印の先の変数の行を探すのに使う
+    r = { __type__: 'CVarRef', scope, name, ctype: type, addr: alloc.address('stack', type.size), id: alloc.nextId++, frameId: scope.frame?.callId ?? null };
     scope.refs.set(name, r);
   }
   return r;
@@ -283,4 +284,45 @@ export function readCString(p, loc) {
 /** バイトの列（UTF-8）→ JS の文字列 */
 export function decodeBytes(codes) {
   return new TextDecoder('utf-8').decode(new Uint8Array(codes));
+}
+
+/**
+ * ポインタが指す先（画面の矢印の先）。スナップショットの複製の上で使う（例外を投げない）。
+ * - 変数を指す：{ variable: name, frameId }
+ * - 配列の要素・構造体のフィールドを指す：{ target: その要素を持つ箱, key: 添字かフィールド名 }。要素が配列・構造体なら
+ *   { target: その要素の箱, key: null }
+ * - 箱の全体・範囲の外（a + 5 など）を指す：{ target: 一番外の箱, key: null }
+ * @returns {{ variable?: string, frameId?: number|null, target?: object, key?: string|number|null, path: string }|null}
+ */
+export function pointee(p) {
+  if (!isPtr(p)) return null;
+  const base = p.base;
+  if (isVarRef(base)) {
+    const size = Math.max(p.to.size, 1);
+    return { variable: base.name, frameId: base.frameId ?? null, path: p.offset === 0 ? '' : ` + ${p.offset / size}` };
+  }
+  let obj = base, type = base.__c.ctype, off = p.offset, path = '';
+  for (;;) {
+    if (off === 0 && sameType(type, p.to)) return { target: obj, key: null, path };
+    if (isArray(type)) {
+      const es = Math.max(type.of.size, 1);
+      const i = Math.floor(off / es);
+      if (i < 0 || i >= type.length) return { target: base, key: null, path: `${path}[${i}]`, outside: true };
+      if (isArray(type.of) || isStruct(type.of)) {
+        obj = obj[i]; type = type.of; off -= i * es; path += `[${i}]`;
+        continue;
+      }
+      return { target: obj, key: i, path: `${path}[${i}]` };
+    }
+    if (isStruct(type)) {
+      const f = type.fields.find(x => x.offset <= off && off < x.offset + x.type.size);
+      if (!f) return { target: base, key: null, path, outside: true };
+      if (isArray(f.type) || isStruct(f.type)) {
+        obj = obj.fields[f.name]; type = f.type; off -= f.offset; path += `.${f.name}`;
+        continue;
+      }
+      return { target: obj, key: f.name, path: `${path}.${f.name}` };
+    }
+    return { target: base, key: null, path };
+  }
 }

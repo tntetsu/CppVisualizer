@@ -61,6 +61,10 @@
     {
       "code": "outOfRange(block, off, want, loc, writing);",
       "why": "構造体のパディングを指すポインタ。型の付いたポインタの演算では作れない（char * で作ると、型の違うポインタとして先に止まる。守りの行）"
+    },
+    {
+      "code": "return { target: base, key: null, path };",
+      "why": "pointee の最後。箱（変数の配列・構造体、malloc の領域、文字列リテラル）の型はいつも配列か構造体で、上の 2 つの場合のどちらかで返る（守りの行）"
     }
   ],
   "src/engine/parse.js": [
