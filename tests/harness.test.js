@@ -141,9 +141,10 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
   const claude = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
   const core = ci.match(/INTERP_CORE_REF:\s*(\S+)/)[1];
   const vis = ci.match(/VISUALIZER_REF:\s*(\S+)/)[1];
-  const latest = claude.match(/時点の最新は、JSInterpreter の `([^`]+)`・`[^`]+`、JSVisualizer の `([^`]+)`/);
+  const master = ci.match(/INTERP_MASTER_REF:\s*(\S+)/)[1];
+  const latest = claude.match(/時点の最新は、JSInterpreter の `([^`]+)`・`([^`]+)`、JSVisualizer の `([^`]+)`/);
   assert.ok(latest, 'CLAUDE.md の「…時点の最新は」の行が見つからない');
-  assert.deepEqual([core, vis], [latest[1], latest[2]]);
+  assert.deepEqual([core, master, vis], [latest[1], latest[2], latest[3]]);
   // CI は npm run coverage:check を流す（テストとカバレッジの抜けの確認）
   assert.match(ci, /npm run coverage:check/);
 });

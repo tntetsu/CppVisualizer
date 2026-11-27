@@ -12,7 +12,8 @@ on:
 # 共通の土台（兄弟リポジトリ）は、ブランチの最新ではなくタグで固定して参照する（PyVisualizer の docs/multilang-plan.md 3.1 節）。
 # 土台を変えたら、兄弟リポジトリに新しいタグを付けて、ここと CLAUDE.md を書き換える（tests/harness.test.js が食い違いを調べる）
 env:
-  INTERP_CORE_REF: multilang-core-2026.11.25.2   # JSInterpreter の feature/interp-core（共通コア）
+  INTERP_CORE_REF: multilang-core-2026.11.25.2     # JSInterpreter の feature/interp-core（共通コア）
+  INTERP_MASTER_REF: multilang-master-2026.11.25.2 # JSInterpreter の master（画面の JS のプロファイルが読み込む JS のエンジンの bundle を作る）
   VISUALIZER_REF: multilang-2026.11.27           # JSVisualizer の feature/multilang（言語プロファイルの画面。ADR-056）
 
 permissions:
@@ -34,6 +35,7 @@ jobs:
       - name: Clone sibling repositories
         run: |
           git clone --depth 1 --branch "$INTERP_CORE_REF" https://github.com/tntetsu/JSInterpreter.git ../JSInterpreter-core
+          git clone --depth 1 --branch "$INTERP_MASTER_REF" https://github.com/tntetsu/JSInterpreter.git ../JSInterpreter
           git clone --depth 1 --branch "$VISUALIZER_REF" https://github.com/tntetsu/JSVisualizer.git ../JSVisualizer-multilang
 
       - name: Setup Node.js
@@ -49,9 +51,13 @@ jobs:
           gcc --version | head -1
           gdb --version | head -1
 
-      - name: Install JSVisualizer dependencies
+      # 画面の JS のプロファイル（src/lang/javascript.js）が web/interpreter.bundle.js を読み込むので作る。
+      # tests/debugger.test.js が画面の TraceBuilder を読み込むと、ここまで読み込まれる（HAR-009）
+      - name: Install JSVisualizer dependencies and build its JS engine bundle
         working-directory: ../JSVisualizer-multilang
-        run: npm ci
+        run: |
+          npm ci
+          npm run build:interp
 
       - name: Install dependencies
         run: npm ci
