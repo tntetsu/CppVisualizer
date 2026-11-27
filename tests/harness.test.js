@@ -167,10 +167,16 @@ test('コミットの前に、変えたものに応じて coverage:check・test:
 
   assert.equal(bash(h, 'git commit -m docs', ROOT, env(['docs/a.md', 'CLAUDE.md'])), null);   // 文書だけ
   assert.equal(bash(h, 'git add -A && git commit -m x', ROOT, engine), 'deny');                 // 印がない
+  // coverage の印だけを求める変更（package.json）で、印がなければ止める。ほかの確認（test:dom・mutation）で止まる例では、
+  // coverage の確認が働いているかを区別できない（mutation-check で 2 回見つけた）
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['package.json'])), 'deny');
   writeStamp('coverage', {}, 'old-hash');
   assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // 流したあとで変わった
   writeStamp('coverage');
-  assert.equal(bash(h, 'git commit -m x', ROOT, env(['tests/a.test.js'])), null);                // テストだけ：coverage だけでよい
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['tests/a.test.js'])), 'deny');              // テスト：わざと壊す確認も要る
+  writeStamp('mutation');
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['tests/a.test.js'])), null);
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['.claude/hooks/x.py'])), null);
   assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // エンジン：test:dom も要る
   writeStamp('test-dom', { changedSamples: 0 });
   assert.equal(bash(h, 'git commit -m x', ROOT, engine), null);

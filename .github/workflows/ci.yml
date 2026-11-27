@@ -62,6 +62,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # 画面のテスト（tests/ui-memory.test.js。ブラウザで開いて、矢印の元と先を確かめる）
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
       # npm test と同じテストを、カバレッジを測りながら流す
       - name: Run tests (with coverage check)
         run: npm run coverage:check

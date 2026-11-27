@@ -28,6 +28,7 @@ JSV = os.path.realpath(os.path.join(ROOT, "..", "JSVisualizer-multilang"))
 
 COVERAGE_PATHS = ("src/", "tests/", "samples/", "scripts/coverage-check.mjs", "package.json")
 TEST_DOM_PATHS = ("src/engine/", "src/lang/", "samples/")
+MUTATION_PATHS = ("tests/", ".claude/hooks/", "scripts/mutation-check.mjs")
 
 
 def deny(reason):
@@ -173,6 +174,13 @@ def main():
                 if n and "test:dom" not in command:
                     deny(f"test:dom で {n} 本のサンプルの表示が変わっています。意図した違いなら、コミットのメッセージに"
                          f"「test:dom：意図した違い（{n} 本。何が変わったか）」と書いてください")
+                    return
+            if any(f.startswith(MUTATION_PATHS) for f in files):
+                r = check("mutation")
+                if not r.get("ok"):
+                    why = "まだ流していない" if r.get("reason") == "missing" else "流したあとでソースが変わった"
+                    deny(f"テスト・hook を変えたコミットの前に、npm run mutation:check（約 5 分）で、わざと壊したコードを"
+                         f"テストが見つけることを確かめてください（{why}。テストを弱めていないかの確認。HAR-001・HAR-010）")
                     return
         if sub == "tag" and inside(gdir, JSV):
             listing = not args or any(a in ("-l", "--list", "-d", "--delete", "-v", "--verify") for a in args)

@@ -92,6 +92,10 @@ npm run test:dom                # 画面の回帰テスト（HEAD と作業中�
 node scripts/build.mjs --serve  # ビルドして確認 http://127.0.0.1:8125/c/（Python は 8123、Java は 8124）
 node scripts/run.mjs main.c [入力]       # エンジンだけで実行
 node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのスクリーンショットとブラウザのエラー（ポート 8128）
+node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o 出力.png   # 1 つの場面の撮影（ポート 8162）
+npm run doctor                  # 開発環境の点検（gcc・gdb・兄弟の worktree・Chromium）
+npm run mutation:check          # わざと壊して、テストが見つけるか（テスト・hook を変えたら。約 5 分）
+node scripts/check-siblings.mjs # 画面を変えたとき、JS・Python・Java の画面が変わらないか（約 1 時間）
 gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解。tests/tools/gcc-oracle.js と同じオプション）
 ```
 

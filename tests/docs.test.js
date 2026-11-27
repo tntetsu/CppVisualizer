@@ -1,0 +1,76 @@
+/**
+ * docs.test.js — 文書の約束を機械で調べる（docs/harness-plan.md 2-4）
+ *
+ * CLAUDE.md・ADR・計画書に文章で書いた約束のうち、機械で確かめられるもの：
+ * - 「利用者に見える例」のある ADR には、tests/adr-examples.test.js に同じ番号のテストがある（CLAUDE.md「テスト」）
+ * - 開発計画書のフェーズの表で「済み」の Phase には、報告書（docs/phaseN-report.md）がある
+ * - CLAUDE.md・docs/ の文書が指す、このリポジトリのファイル（リンク・`…` で書いたパス）が実在する
+ * - ハーネスの記録（docs/harness/HAR-*.md）が、索引（docs/harness/README.md）にすべて載っている
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+
+test('「利用者に見える例」のある ADR には、同じ番号の例のテストがある', () => {
+  const tests = read('tests/adr-examples.test.js');
+  const missing = [];
+  for (const f of readdirSync(join(ROOT, 'docs/adr')).filter(x => /^ADR-\d+/.test(x))) {
+    const n = f.match(/^(ADR-\d+)/)[1];
+    if (read(`docs/adr/${f}`).includes('## 利用者に見える例') && !tests.includes(`'${n} 例`)) missing.push(n);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('開発計画書で「済み」の Phase には、報告書がある', () => {
+  const plan = read('docs/development-plan.md');
+  const done = [...plan.matchAll(/^\| \*\*(\d+)\. [^|]*\|.*\| \*\*済み/gm)].map(m => m[1]);
+  assert.ok(done.length >= 2, `済みの Phase が見つからない（表の形が変わった？）：${done}`);
+  for (const n of done) assert.ok(existsSync(join(ROOT, `docs/phase${n}-report.md`)), `docs/phase${n}-report.md がない`);
+});
+
+/** 文書の中の、このリポジトリのファイルへの参照（マークダウンのリンクと、`…` で書いたパス） */
+function referencedPaths(file, { backticks = true } = {}) {
+  const text = read(file);
+  const out = [];
+  for (const m of text.matchAll(/\]\(([^)#\s]+)(#[^)]*)?\)/g)) {
+    const target = m[1];
+    if (/^[a-z]+:/.test(target)) continue;   // URL
+    const p = resolve(dirname(join(ROOT, file)), target);
+    if (p.startsWith(ROOT + '/')) out.push(p.slice(ROOT.length + 1));
+  }
+  for (const m of backticks ? text.matchAll(/`((?:\.claude|\.github|scripts|src|tests|docs|samples)\/[A-Za-z0-9_./-]+)`/g) : []) {
+    if (/[*<>]|NNN|phaseN|\.local\./.test(m[1])) continue;   // 型（tests/*.test.js・HAR-NNN・phaseN）・手元だけのファイル
+    // 直前に兄弟リポジトリの名前があるパスは、そのリポジトリのファイル（「PyVisualizer の `scripts/…`」）
+    const before = text.slice(Math.max(0, m.index - 60), m.index);
+    if (/(Py|Java|JS)Visualizer|JSInterpreter|BhvVisualizer|画面（|画面の|作業ブランチ/.test(before)) continue;
+    out.push(m[1].replace(/\/$/, ''));
+  }
+  return out;
+}
+
+test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイルが実在する', () => {
+  const files = ['CLAUDE.md', 'docs/harness-plan.md', 'docs/handoff.md',
+    ...readdirSync(join(ROOT, 'docs/harness')).map(f => `docs/harness/${f}`),
+    ...readdirSync(join(ROOT, 'docs/adr')).map(f => `docs/adr/${f}`),
+    ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d-report\.md$/.test(f)).map(f => `docs/${f}`)];
+  // 段階 C で作るまでの予定のもの（作ったら、ここから外す）
+  const planned = new Set(['tests/format.test.js']);
+  const missing = [];
+  for (const f of files) {
+    // 引継ぎの文書の古い節は、JavaVisualizer のファイルの対応表を、リポジトリ名なしで並べている（リンクだけ調べる）
+    for (const p of referencedPaths(f, { backticks: f !== 'docs/handoff.md' })) {
+      if (!existsSync(join(ROOT, p)) && !planned.has(p) ) missing.push(`${f} → ${p}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('ハーネスの記録（HAR）は、すべて索引に載っている', () => {
+  const index = read('docs/harness/README.md');
+  const missing = readdirSync(join(ROOT, 'docs/harness')).filter(f => /^HAR-\d+/.test(f) && !index.includes(`(${f})`));
+  assert.deepEqual(missing, []);
+});

@@ -1,0 +1,118 @@
+/**
+ * mutation-check.mjs — テストが誤りを見つけられるかを、わざと壊して確かめる（docs/harness-plan.md 2-2、HAR-001・HAR-010）
+ *
+ *   node scripts/mutation-check.mjs [名前の一部...]   # 引数があれば、名前にそれを含むものだけ
+ *
+ * 一時的な作業ツリー（HEAD に、今の作業中の変更を重ねたもの）で、ソースやハーネスを 1 か所ずつわざと壊し、
+ * 対応するテストが**失敗する**ことを確かめる。失敗しなかった（見逃した）ものがあれば終了コード 1。
+ * テストやハーネスを変えたら流す。壊し方を足すときは、下の MUTATIONS に足す（見逃したら、テストを直す）。
+ * 本物の処理系の結果（tests/.cache/）は一時的な作業ツリーにも写すので、gcc・gdb は流し直さない。
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { hashOf, writeStamp } from './harness-stamp.mjs';
+import { dirname, join, resolve } from 'node:path';
+
+const ROOT = resolve(new URL('..', import.meta.url).pathname);
+
+/** { name, file, from, to, test }：file の from（1 か所だけあること）を to に変えると、test が失敗するはず */
+const MUTATIONS = [
+  // 演算子の優先順位と結合の向き（HAR-001。Phase 0 の追記で手で流した 12 通り）
+  ...[
+    ['シフトと + を同じ強さに', "'<<': 11, '>>': 11,", "'<<': 12, '>>': 12,"],
+    ['比較をシフトより強く', "'<': 10, '>': 10, '<=': 10, '>=': 10,", "'<': 11, '>': 11, '<=': 11, '>=': 11,"],
+    ['& と ^ を入れ替え', "'^': 7, '&': 8,", "'^': 8, '&': 7,"],
+    ['| と ^ を入れ替え', "'|': 6, '^': 7,", "'|': 7, '^': 6,"],
+    ['== を < と同じ強さに', "'==': 9, '!=': 9, '<': 10", "'==': 10, '!=': 10, '<': 10"],
+    ['&& と || を同じ強さに', "'||': 4, '&&': 5,", "'||': 5, '&&': 5,"],
+    ['* を + と同じ強さに', "'*': 13, '/': 13, '%': 13,", "'*': 12, '/': 13, '%': 13,"],
+    ['二項演算子を右結合に', 'const right = this.parseExpr(p + 1);', 'const right = this.parseExpr(p);'],
+    ['条件演算子を左結合に', 'const alternate = this.parseExpr(3);', 'const alternate = this.parseExpr(4);'],
+  ].map(([name, from, to]) => ({ name: `優先順位：${name}`, file: 'src/engine/parse.js', from, to, test: 'tests/precedence.test.js' })),
+  { name: '優先順位：前置の演算子の中を * まで読む', file: 'src/engine/parse.js',
+    from: "if (['-', '+', '!', '~', '*', '&'].includes(tk.v)) {\n        this.next();\n        const argument = this.parseUnary();",
+    to: "if (['-', '+', '!', '~', '*', '&'].includes(tk.v)) {\n        this.next();\n        const argument = this.parseExpr(13);", test: 'tests/precedence.test.js' },
+  { name: '優先順位：sizeof の中を + まで読む', file: 'src/engine/parse.js',
+    from: "      const argument = this.parseUnary();\n      return this.node('SizeofExpression'", to: "      const argument = this.parseExpr(12);\n      return this.node('SizeofExpression'", test: 'tests/precedence.test.js' },
+
+  // 未定義動作の検出（ADR-004）
+  { name: '未定義動作：解放後の使用を見逃す', file: 'src/engine/memory.js', from: '  if (m.freed) {', to: '  if (false) {', test: 'tests/ub.test.js' },
+  { name: '未定義動作：int のあふれを見逃す', file: 'src/engine/interpreter.js',
+    from: "  if (r > 2147483647 || r < -2147483648) throw overflowError(x, op, y, t, loc);", to: '', test: 'tests/ub.test.js' },
+  { name: '未定義動作：順序の決まっていない書き換えを見逃す', file: 'src/engine/check.js',
+    from: '        if (parts.w.has(target.name)) throw conflict(target.name, e);', to: '', test: 'tests/sequence.test.js' },
+
+  // 画面への見せ方（ADR-005）
+  { name: 'ポインタ：配列の要素でなく箱の全体を指す', file: 'src/engine/memory.js',
+    from: '      return { target: obj, key: i, path: `${path}[${i}]` };', to: '      return { target: obj, key: null, path: `${path}[${i}]` };', test: 'tests/adr-examples.test.js' },
+
+  { name: '画面：関数の配列をフレームの中に描かない', file: 'src/lang/c.js',
+    from: "  inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),",
+    to: '  inFrame: () => false,', test: 'tests/ui-memory.test.js' },
+
+  // ハーネス（HAR-005・HAR-007・HAR-010）
+  { name: 'hook：運用中のリポジトリの Edit を止めない', file: '.claude/hooks/protect-production.py',
+    from: '        if name:\n            deny(REASON.format(name=name))\n        return', to: '        return', test: 'tests/harness.test.js' },
+  { name: 'hook：pkill -f を止めない', file: '.claude/hooks/command-guard.py', from: '           for w in commands_of(command)):', to: '           for w in []):', test: 'tests/harness.test.js' },
+  { name: 'hook：同じコマンドの中の書き換え＋コミットを止めない', file: '.claude/hooks/commit-gate.py',
+    from: 'def writes_before_commit(command):\n', to: 'def writes_before_commit(command):\n    return False\n', test: 'tests/harness.test.js' },
+  { name: 'hook：コミットの前に印を照らし合わせない', file: '.claude/hooks/commit-gate.py',
+    from: '                r = check("coverage")\n                if not r.get("ok"):', to: '                r = check("coverage")\n                if False:', test: 'tests/harness.test.js' },
+
+  // 文書の約束（2-4）
+  { name: '文書：例のテストのない ADR', file: 'docs/adr/ADR-099-probe.md', from: null, to: '# ADR-099\n\n## 利用者に見える例\n', test: 'tests/docs.test.js' },
+  { name: '文書：索引にない HAR', file: 'docs/harness/HAR-099-probe.md', from: null, to: '# HAR-099\n', test: 'tests/docs.test.js' },
+];
+
+const only = process.argv.slice(2);
+const hashAtStart = hashOf('mutation');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
+const targets = MUTATIONS.filter(m => !only.length || only.some(o => m.name.includes(o)));
+
+// 一時的な作業ツリー：HEAD に、今の作業中の変更（追跡中・未追跡）を重ねる
+const dir = mkdtempSync(join(tmpdir(), 'cppv-mutation-'));
+const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8' });
+git('worktree', 'add', '--detach', dir, 'HEAD');
+process.on('exit', () => { try { git('worktree', 'remove', '--force', dir); } catch { rmSync(dir, { recursive: true, force: true }); } });
+for (const f of git('ls-files', '-mo', '--exclude-standard').split('\n').filter(Boolean)) {
+  if (!existsSync(join(ROOT, f))) continue;
+  mkdirSync(dirname(join(dir, f)), { recursive: true });
+  cpSync(join(ROOT, f), join(dir, f));
+}
+symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'));
+if (existsSync(join(ROOT, 'tests/.cache'))) cpSync(join(ROOT, 'tests/.cache'), join(dir, 'tests/.cache'), { recursive: true });
+
+/** テストを流し、通ったか */
+const passes = (test) => spawnSync('node', ['--test', test], { cwd: dir, encoding: 'utf8', timeout: 600_000 }).status === 0;
+
+// 壊す前に、使うテストがすべて通ることを確かめる（もともと失敗していたら、見つけたことにならない）
+for (const t of new Set(targets.map(m => m.test))) {
+  if (!passes(t)) { console.log(`✗ 壊す前から ${t} が失敗している（先に直す）`); process.exit(1); }
+}
+
+let missed = 0;
+for (const m of targets) {
+  const p = join(dir, m.file);
+  const orig = m.from === null ? null : readFileSync(p, 'utf8');
+  if (orig !== null && orig.split(m.from).length !== 2) {
+    console.log(`? ${m.name}：壊す場所が見つからない（${m.file}。ソースが変わったら、ここを直す）`);
+    missed++;
+    continue;
+  }
+  writeFileSync(p, orig === null ? m.to : orig.replace(m.from, m.to));
+  const caught = !passes(m.test);
+  if (orig === null) rmSync(p); else writeFileSync(p, orig);
+  console.log(`${caught ? '✓' : '✗'} ${m.name}${caught ? '' : `：${m.test} が見逃した`}`);
+  if (!caught) missed++;
+}
+console.log(missed ? `\n${targets.length} 通りのうち ${missed} 通りを見逃した（テストを直す）` : `\n${targets.length} 通りすべてを、テストが見つけた`);
+// 全部を流して見逃しがなければ、印を書く（テスト・hook を変えたコミットの前に、hook が照らし合わせる）
+if (!missed && !only.length) {
+  if (hashOf('mutation') === hashAtStart) {
+    writeStamp('mutation', { mutations: targets.length }, hashAtStart);
+    console.log('印を書いた（.harness/mutation.json）');
+  } else {
+    console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+  }
+}
+process.exit(missed ? 1 : 0);
