@@ -14,13 +14,28 @@ import {
   T, ptr, func, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType,
 } from './types.js';
-import { formatIssue, defaultPromotion } from './format-spec.js';
+import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
 
 /** 配列 → 先頭の要素へのポインタ、関数 → 関数へのポインタ（値として使うときの型） */
 export const decay = (t) => (isArray(t) ? ptr(t.of) : isFunc(t) ? ptr(t) : t);
 
 const ALLOCATORS = new Set(['malloc', 'calloc', 'realloc']);
+
+/**
+ * まだ対応していない標準ライブラリの関数（使ったら「宣言されていません」でなく「まだ対応していません」と知らせる）。
+ * 関数へのポインタを受け取るもの（qsort・bsearch）、ファイル（fopen など）、そのほか入門の後半で使うもの
+ */
+const UNSUPPORTED_LIBRARY = new Set([
+  'qsort', 'bsearch', 'atexit', 'signal',
+  'fopen', 'fclose', 'fprintf', 'fscanf', 'fputs', 'fputc', 'fgetc', 'getc', 'putc', 'fread', 'fwrite', 'fseek', 'ftell', 'rewind', 'feof', 'ferror', 'fflush', 'perror', 'remove', 'rename',
+  'sscanf', 'vprintf', 'vsprintf', 'gets', 'ungetc',
+  'strtok', 'strtol', 'strtoul', 'strtod', 'strtoll', 'atol', 'atoll', 'strdup', 'strncat', 'strspn', 'strcspn', 'strpbrk', 'strerror', 'memcmp', 'memchr',
+  'div', 'ldiv', 'llabs', 'getenv', 'system', 'abort',
+  'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'log2', 'exp2', 'cbrt', 'hypot', 'trunc', 'lround', 'fmin', 'fmax',
+  'isxdigit', 'ispunct', 'isprint', 'iscntrl', 'isgraph',
+  'clock', 'difftime', 'localtime', 'strftime', 'assert',
+]);
 
 class Checker {
   constructor(ast) {
@@ -262,14 +277,13 @@ class Checker {
     val(full);
   }
 
-  /** printf・scanf の書式が文字列リテラルなら、引数の型と照らし合わせる（format-spec.js） */
-  formatArgs(e) {
-    const fn = e.callee.builtin;
-    const fmt = e.arguments[0];
-    const rest = e.arguments.slice(1);
+  /** printf・sprintf・scanf などの書式が文字列リテラルなら、引数の型と照らし合わせる（format-spec.js） */
+  formatArgs(e, ff) {
+    const fmt = e.arguments[ff.fmt];
+    const rest = e.arguments.slice(ff.fmt + 1);
     const orig = rest.map(a => decay(a.ctype));
-    const types = fn === 'printf' ? orig.map(defaultPromotion) : orig;
-    const issue = formatIssue(fn, fmt.value, types, rest, orig);
+    const types = ff.kind === 'printf' ? orig.map(defaultPromotion) : orig;
+    const issue = formatIssue(e.callee.builtin, fmt.value, types, rest, orig);
     if (issue) throw this.error(issue.ja, fmt, issue.en);
   }
 
@@ -345,6 +359,11 @@ class Checker {
         const info = this.lookup(e.name);
         if (!info) {
           if (BUILTIN_SIGS[e.name]) return this.builtinType(e);
+          if (UNSUPPORTED_LIBRARY.has(e.name)) {
+            const err = this.error(`標準ライブラリの関数 ${e.name} は、まだ対応していません`, e, `the standard library function '${e.name}' is not supported yet`);
+            err.unsupported = true;
+            throw err;
+          }
           throw this.error(`${e.name} が宣言されていません`, e, `'${e.name}' undeclared${this.fn ? ' (first use in this function)' : ' here (not in a function)'}`);
         }
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
@@ -525,7 +544,8 @@ class Checker {
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: e.callee.name });
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
-    if ((e.callee.builtin === 'printf' || e.callee.builtin === 'scanf') && e.arguments[0]?.isString) this.formatArgs(e);
+    const ff = FORMAT_FUNCS[e.callee.builtin];
+    if (ff && e.arguments[ff.fmt]?.isString) this.formatArgs(e, ff);
     return ft.ret;
   }
 }

@@ -42,6 +42,7 @@ const cases = [
   ['NULL に memset', prog('    int *p = NULL;\n    memset(p, 0, sizeof(int));'), 'null', 7],
   ['free したあとに memset', prog('    int *p = malloc(sizeof(int));\n    free(p);\n    memset(p, 0, sizeof(int));'), 'use-after-free', 8],
   ['memcpy で値のない配列を読んで写し、写した先を使う', prog('    int a[2];\n    int b[2];\n    memcpy(b, a, sizeof(a));\n    printf("%d\\n", b[0]);'), 'uninit', 9],
+  ['sprintf で配列に入りきらない', prog('    char s[4];\n    sprintf(s, "%d", 12345);'), 'out-of-bounds', 7],
   ['シフトの幅が大きすぎる', prog('    int s = 40;\n    int x = 1 << s;'), 'overflow', 7],
   ['負の数の左シフト', prog('    int x = -1;\n    x = x << 1;'), 'overflow', 7],
   ['int に入らない左シフト', prog('    int x = 1 << 31;'), 'overflow', 6],

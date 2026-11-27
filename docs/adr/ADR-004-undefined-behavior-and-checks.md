@@ -125,3 +125,22 @@ int a[n];            // 「可変長の配列（大きさが定数でない配�
 
 - `sizeof`・`strlen` の結果を `%d` で表示するプログラムは止まる（gcc も警告する。`%zu` を使う）。サンプルは、この決まりで書く
 - gcc は `strlen` の結果の型を `'size_t' {aka 'long unsigned int'}` と書くが、エンジンは `'long unsigned int'` と書く（`size_t` を別の型として持たない）。`sizeof` の結果は gcc も `'long unsigned int'` と書くので、比べるケースはそちらにした
+
+## 追記（2026-11-27、Phase 2）：まだ対応していない標準ライブラリの関数
+
+`#include <stdlib.h>` を書いて `qsort` を使うと、これまでは「qsort が宣言されていません」と知らせていた。正しく書いた学生に、書き方の誤りと思わせてしまう。
+
+### 利用者に見える例
+
+テストは `tests/adr-examples.test.js`（ADR-004 例 11）・`tests/unsupported/library_qsort.c`・`library_strtok.c`。
+
+```c
+#include <stdlib.h>
+qsort(a, 3, sizeof(int), cmp);   // 「コンパイルエラー（10行目）: 標準ライブラリの関数 qsort は、まだ対応していません」
+```
+
+### 決定
+
+- 入門の後半で使う標準ライブラリの関数（関数へのポインタを受け取る `qsort`・`bsearch`、ファイルの `fopen`・`fprintf` など、`strtok`・`strtol`・`sscanf`・`memcmp` など）は一覧にしておき、使ったら「まだ対応していません」と知らせる（`src/engine/check.js` の `UNSUPPORTED_LIBRARY`）
+- Phase 2 で足したもの：`fgets`（読むのはいつも入力欄。`stdin` は `fgets` に渡す印）・`sprintf`・`snprintf`（書式の照らし合わせも `printf` と同じ。入りきらない `sprintf` は範囲の外の書き込みとして止まる）・`atof`・`strchr`・`strrchr`・`strstr`・`isalnum`、`scanf` の幅（`%7s`）・`%*d`・`%x`・`%o`
+- 関数へのポインタ（`qsort` を含む）は、開発計画どおり MVP の外（Phase 5 の前に検討）

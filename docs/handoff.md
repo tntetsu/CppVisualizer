@@ -1,6 +1,23 @@
 # 引継ぎ
 
-## 0. 最新（2026-11-27。Phase 2 の 1 回目のセッションから）
+## 0. 最新（2026-11-27。Phase 2 を終えたセッションから）
+
+**Phase 2（C のエンジンの MVP）は済み**（[phase2-report.md](phase2-report.md)）。次のセッションは **Phase 3（C の言語プロファイル）** から。
+
+- このセッションの最後に足したもの：`fgets`・`sprintf`・`snprintf`・`atof`・`strchr`・`strrchr`・`strstr`・`isalnum`、`scanf` の幅・`%*d`・`%x`・`%o`（`tests/cases/22_input_library.c`）。まだ対応していないライブラリの関数は「まだ対応していません」（ADR-004 の追記）。配列へのポインタの宣言（`int (*p)[3]`）も「まだ対応していません」
+- 関数へのポインタ（`qsort`）は MVP の外のまま（Phase 5 の前に検討）
+- テスト：`npm test` 411 件。わざと壊す確認 32 通り
+
+### 次のセッションの最初にやること（Phase 3）
+
+1. [phase2-report.md](phase2-report.md) の 4 節（残った課題）と、[phase1-report.md](phase1-report.md) の 4 節を読む
+2. 値の見せ方の課題を決める（ADR）：`static` の変数の印、式評価のビューのポインタの書き方（`&arr[0][1]` の読み違え）、配列の 1 つ先を指すポインタ、止めない警告を「注意」として見せるか。画面（JSVisualizer の作業ブランチ）を変えるなら、JS・Python・Java が変わらないことを `node scripts/check-siblings.mjs` で確かめてからタグ
+3. 英語表示（実行時エラーの見出し）と、解放し忘れ（`leaks`）の知らせ方
+4. Phase 3 の報告書
+
+---
+
+## 0'''. Phase 2 の途中（2026-11-27）
 
 **Phase 2 を進めている**。このセッションでは、静的な検査の範囲を決め（ADR-004 の末尾の追記「静的な検査の範囲」）、構文エラーを gcc と同じ順・文面で知らせるようにし（ADR-001 の末尾の追記）、`printf` の書式の大量比較と `memset`・`memcpy` を足し（ADR-002 の追記）、サンプルを 25 本にした。
 

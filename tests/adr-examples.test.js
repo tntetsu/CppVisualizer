@@ -178,6 +178,12 @@ test('ADR-004 例 10：大きさが定数でない配列（int a[n]）は「ま�
   assert.match(e.message, /^構文エラー（6行目）: 可変長の配列（大きさが定数でない配列。int a\[n\] など） はまだ対応していません$/);
 });
 
+test('ADR-004 例 11：まだ対応していない標準ライブラリの関数は「宣言されていません」でなく「まだ対応していません」', () => {
+  const e = runError('#include <stdlib.h>\nint cmp(const void *a, const void *b) {\n    return 0;\n}\nint main(void) {\n    int a[2] = {2, 1};\n    qsort(a, 2, sizeof(int), cmp);\n    return 0;\n}\n');
+  assert.equal(e.message, 'コンパイルエラー（7行目）: 標準ライブラリの関数 qsort は、まだ対応していません');
+  assert.equal(e.unsupported, true);
+});
+
 test('ADR-005 例 1：ポインタは指す先を C の式で書き（&x・&a[2]・&s.x）、メモリのビューは指す先へ矢印を引く', () => {
   const dbg = new CDebugger(prog('    int x = 1;\n    int a[4] = {0};\n    struct P s = {1, 2};\n    int *px = &x;\n    int *pa = &a[2];\n    int *ps = &s.y;\n    int z = 0;', 'struct P { int x; int y; };'));
   const v = dbg.trace.filter(e => e.callStack.length === 1).at(-1).frameEnvs.at(-1);

@@ -38,7 +38,8 @@ function positionMapper(src) {
 
 /** 標準のヘッダーが定めるマクロ（値の字句） */
 const HEADER_MACROS = {
-  'stdio.h': { NULL: '((void *)0)', EOF: '(-1)' },
+  // stdin：ファイルは扱わないので、fgets に渡す印（読むのはいつも入力欄）
+  'stdio.h': { NULL: '((void *)0)', EOF: '(-1)', stdin: '((void *)0)' },
   'stdlib.h': { NULL: '((void *)0)', RAND_MAX: '2147483647', EXIT_SUCCESS: '0', EXIT_FAILURE: '1' },
   'string.h': { NULL: '((void *)0)' },
   'stddef.h': { NULL: '((void *)0)' },
@@ -323,6 +324,10 @@ class ExprParser {
     switch (tk.t) {
       case 'id':
         if (TYPE_WORDS.has(tk.v) || this.ctx.isTypeName(tk.v)) {
+          // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
+          if (this.at('(') && this.peek(1)?.v === '*') {
+            throw this.ctx.unsupported('かっこの付いた宣言（配列へのポインタ int (*p)[3]・関数へのポインタ）', tk.from, 'parenthesized declarators');
+          }
           throw this.ctx.syntaxError(`型の名前 ${tk.v} は、ここには書けません`, tk.from, `expected expression before '${tk.v}'`);
         }
         return this.node('Identifier', tk.from, tk.to, { name: tk.v });

@@ -21,6 +21,9 @@ export const BUILTIN_SIGS = {
   puts: sig('stdio.h', T.int, [cstr]),
   putchar: sig('stdio.h', T.int, [T.int]),
   getchar: sig('stdio.h', T.int, []),
+  fgets: sig('stdio.h', cstr, [cstr, T.int, vptr]),
+  sprintf: sig('stdio.h', T.int, [cstr, cstr], true),
+  snprintf: sig('stdio.h', T.int, [cstr, T.ulong, cstr], true),
   malloc: sig('stdlib.h', vptr, [T.ulong]),
   calloc: sig('stdlib.h', vptr, [T.ulong, T.ulong]),
   realloc: sig('stdlib.h', vptr, [vptr, T.ulong]),
@@ -31,12 +34,16 @@ export const BUILTIN_SIGS = {
   rand: sig('stdlib.h', T.int, []),
   srand: sig('stdlib.h', T.void, [T.uint]),
   atoi: sig('stdlib.h', T.int, [cstr]),
+  atof: sig('stdlib.h', T.double, [cstr]),
   strlen: sig('string.h', T.ulong, [cstr]),
   strcpy: sig('string.h', cstr, [cstr, cstr]),
   strncpy: sig('string.h', cstr, [cstr, cstr, T.ulong]),
   strcat: sig('string.h', cstr, [cstr, cstr]),
   strcmp: sig('string.h', T.int, [cstr, cstr]),
   strncmp: sig('string.h', T.int, [cstr, cstr, T.ulong]),
+  strchr: sig('string.h', cstr, [cstr, T.int]),
+  strrchr: sig('string.h', cstr, [cstr, T.int]),
+  strstr: sig('string.h', cstr, [cstr, cstr]),
   memset: sig('string.h', vptr, [vptr, T.int, T.ulong]),
   memcpy: sig('string.h', vptr, [vptr, vptr, T.ulong]),
   memmove: sig('string.h', vptr, [vptr, vptr, T.ulong]),
@@ -61,6 +68,7 @@ export const BUILTIN_SIGS = {
   isspace: sig('ctype.h', T.int, [T.int]),
   isupper: sig('ctype.h', T.int, [T.int]),
   islower: sig('ctype.h', T.int, [T.int]),
+  isalnum: sig('ctype.h', T.int, [T.int]),
   time: sig('time.h', T.long, [vptr]),
 };
 
@@ -236,6 +244,10 @@ function scanfImpl(fmtCodes, ptrs, types, ctx) {
     }
     let j = i + 1;
     const ch = () => String.fromCharCode(fmtCodes[j]);
+    const suppress = ch() === '*';   // %*d：読んで捨てる（数えない）
+    if (suppress) j++;
+    let width = 0;
+    while (/[0-9]/.test(ch())) width = width * 10 + Number(ch()), j++;
     let len = '';
     while (/[hlL]/.test(ch())) len += ch(), j++;
     const conv = ch();
@@ -243,28 +255,55 @@ function scanfImpl(fmtCodes, ptrs, types, ctx) {
     if (conv === '%') { inp.skipSpace(); if (inp.peek() === 37) { inp.get(); continue; } return assigned; }
     if (conv !== 'c') inp.skipSpace();
     if (inp.peek() === -1) return assigned === 0 ? -1 : assigned;
-    if (conv === 'd' || conv === 'i' || conv === 'u') {
-      let s = '';
-      if (inp.peek() === 43 || inp.peek() === 45) s += String.fromCharCode(inp.get());
-      while (inp.peek() >= 48 && inp.peek() <= 57) s += String.fromCharCode(inp.get());
-      if (!/[0-9]/.test(s)) return assigned;
-      storeTo(BigInt.asIntN(64, BigInt(s)), T.long);
-    } else if (conv === 'f' || conv === 'e' || conv === 'g' || conv === 'l') {
-      let s = '';
-      while (/[0-9.eE+-]/.test(String.fromCharCode(inp.peek())) && inp.peek() !== -1) s += String.fromCharCode(inp.get());
-      const v = Number(s);
-      if (s === '' || Number.isNaN(v)) return assigned;
-      storeTo(v, T.double);
+    // 幅（width）の文字数まで、pred に合う文字を読む
+    let left = width || Infinity;
+    const take = (pred) => {
+      if (left > 0 && inp.peek() !== -1 && pred(inp.peek())) { left--; return String.fromCharCode(inp.get()); }
+      return '';
+    };
+    const digitsOf = (base) => (b) => (base === 16 ? /[0-9a-fA-F]/ : base === 8 ? /[0-7]/ : /[0-9]/).test(String.fromCharCode(b));
+    if ('diuxo'.includes(conv)) {
+      const base = conv === 'x' ? 16 : conv === 'o' ? 8 : 10;
+      let sign = take(b => b === 43 || b === 45);
+      let digits = '';
+      for (let d; (d = take(digitsOf(base)));) digits += d;
+      if (!digits) return assigned;
+      const v = BigInt.asIntN(64, BigInt(base === 16 ? `0x${digits}` : base === 8 ? `0o${digits}` : digits) * (sign === '-' ? -1n : 1n));
+      if (!suppress) storeTo(v, T.long);
+    } else if ('feg'.includes(conv)) {
+      // glibc の strtod と同じく、読める所まで：[+-] 数字 [. 数字] [e [+-] 数字]
+      let t = take(b => b === 43 || b === 45);
+      const digit = digitsOf(10);
+      for (let d; (d = take(digit));) t += d;
+      const dot = take(b => b === 46);
+      if (dot) { t += dot; for (let d; (d = take(digit));) t += d; }
+      if (!/[0-9]/.test(t)) return assigned;
+      const e = take(b => b === 101 || b === 69);
+      if (e) {
+        let ex = take(b => b === 43 || b === 45);
+        let ed = '';
+        for (let d; (d = take(digit));) ed += d;
+        if (ed) t += `e${ex}${ed}`;   // e のあとに数字がなければ、e までで止める（読んだ e は戻せないので捨てる）
+      }
+      if (!suppress) storeTo(Number(t), T.double);
     } else if (conv === 'c') {
-      storeTo(inp.get(), T.int);
-    } else if (conv === 's') {
+      const n = width || 1;
       const codes = [];
-      while (inp.peek() !== -1 && !isSpaceCode(inp.peek())) codes.push(inp.get());
+      while (codes.length < n && inp.peek() !== -1) codes.push(inp.get());
+      if (codes.length < n) return assigned === 0 ? -1 : assigned;
+      if (suppress) continue;
+      if (n === 1) { storeTo(codes[0], T.int); continue; }
       const p = ptrs[ai++];
-      [...codes, 0].forEach((b, k) => ctx.store(makePtr(p.base, p.offset + k, T.char), T.char, new CChar((b << 24) >> 24)));
+      writeBytes(ctx, p, codes);
       assigned++;
     } else {
-      throw new CRuntimeError('other', `scanf の書式 %${conv} はまだ対応していません`, ctx.loc, `unsupported conversion '%${conv}'`);
+      // 残りは %s（ほかの指定は、呼ぶ前に formatIssue が「まだ対応していません」で止めている）
+      const codes = [];
+      while (codes.length < left && inp.peek() !== -1 && !isSpaceCode(inp.peek())) codes.push(inp.get());
+      if (suppress) continue;
+      const p = ptrs[ai++];
+      writeBytes(ctx, p, [...codes, 0]);
+      assigned++;
     }
   }
   return assigned;
@@ -345,6 +384,35 @@ export const BUILTINS = {
   getchar(args, ctx) {
     return ctx.rt.input.get();
   },
+  fgets(args, ctx) {
+    // ファイルは扱わない。読むのはいつも入力欄（stdin）。n - 1 文字か、改行（改行も入れる）まで
+    const [buf, n] = [args[0], Number(num(args[1]))];
+    const inp = ctx.rt.input;
+    if (n <= 0 || inp.peek() === -1) return null;
+    const codes = [];
+    while (codes.length < n - 1 && inp.peek() !== -1) {
+      const c = inp.get();
+      codes.push(c);
+      if (c === 10) break;
+    }
+    writeBytes(ctx, buf, [...codes, 0]);
+    return buf;
+  },
+  sprintf(args, ctx) {
+    const fmt = readCString(args[1], ctx.loc);
+    checkFormat('sprintf', fmt, ctx.argTypes.slice(2), ctx);
+    const bytes = formatPrintf(fmt, args.slice(2), ctx.argTypes.slice(2), ctx.loc);
+    writeBytes(ctx, args[0], [...bytes, 0]);   // 入りきらなければ、範囲の外の書き込みとして止まる
+    return bytes.length;
+  },
+  snprintf(args, ctx) {
+    const n = Number(args[1]);
+    const fmt = readCString(args[2], ctx.loc);
+    checkFormat('snprintf', fmt, ctx.argTypes.slice(3), ctx);
+    const bytes = formatPrintf(fmt, args.slice(3), ctx.argTypes.slice(3), ctx.loc);
+    if (n > 0) writeBytes(ctx, args[0], [...bytes.slice(0, n - 1), 0]);
+    return bytes.length;   // 書けたかどうかによらず、書式の結果の長さ（glibc と同じ）
+  },
   scanf(args, ctx) {
     const fmt = readCString(args[0], ctx.loc);
     checkFormat('scanf', fmt, ctx.node.scanfTypes, ctx);
@@ -395,6 +463,30 @@ export const BUILTINS = {
     const s = decodeBytes(readCString(args[0], ctx.loc));
     const m = s.match(/^\s*([+-]?\d+)/);
     return m ? Number(BigInt.asIntN(32, BigInt(m[1]))) : 0;
+  },
+  atof(args, ctx) {
+    const s = decodeBytes(readCString(args[0], ctx.loc));
+    const m = s.match(/^\s*([+-]?(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|inf(?:inity)?|nan))/i);
+    return m ? Number(m[1].replace(/^([+-]?)inf(inity)?$/i, '$1Infinity').replace(/^[+-]?nan$/i, 'NaN')) : 0;
+  },
+  strchr(args, ctx) {
+    const codes = readCString(args[0], ctx.loc);
+    const c = Number(BigInt.asUintN(8, toBig(args[1])));
+    const i = c === 0 ? codes.length : codes.findIndex(b => (b & 0xff) === c);
+    return i < 0 ? null : makePtr(args[0].base, args[0].offset + i, T.char);
+  },
+  strrchr(args, ctx) {
+    const codes = readCString(args[0], ctx.loc);
+    const c = Number(BigInt.asUintN(8, toBig(args[1])));
+    const i = c === 0 ? codes.length : codes.findLastIndex(b => (b & 0xff) === c);
+    return i < 0 ? null : makePtr(args[0].base, args[0].offset + i, T.char);
+  },
+  strstr(args, ctx) {
+    const hay = readCString(args[0], ctx.loc), needle = readCString(args[1], ctx.loc);
+    for (let i = 0; i + needle.length <= hay.length; i++) {
+      if (needle.every((b, k) => hay[i + k] === b)) return makePtr(args[0].base, args[0].offset + i, T.char);
+    }
+    return null;
   },
   strlen(args, ctx) { return BigInt(readCString(args[0], ctx.loc).length); },
   strcpy(args, ctx) { writeBytes(ctx, args[0], [...readCString(args[1], ctx.loc), 0]); return args[0]; },
@@ -447,6 +539,7 @@ export const BUILTINS = {
   isspace: (a) => (isSpaceCode(num(a[0])) ? 8192 : 0),
   isupper: (a) => { const c = num(a[0]); return c >= 65 && c <= 90 ? 256 : 0; },
   islower: (a) => { const c = num(a[0]); return c >= 97 && c <= 122 ? 512 : 0; },
+  isalnum: (a) => { const c = num(a[0]); return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ? 8 : 0; },
   time: () => 1_700_000_000n,   // 実行のたびに同じ値（本物と比べない）
 };
 

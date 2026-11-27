@@ -75,7 +75,7 @@ test('エラーの英語表示（gcc の文面）と、日本語のまま', () =
 
 test('まだ対応していない printf・scanf の書式は、説明して止まる', () => {
   assert.throws(() => runC(prog('    int n;\n    printf("%n", &n);')), /printf の書式 %n はまだ対応していません/);
-  assert.throws(() => runC(prog('    int n;\n    scanf("%x", &n);'), { stdin: '1' }), /scanf の書式 %x はまだ対応していません/);
+  assert.throws(() => runC(prog('    char s[8];\n    scanf("%[a-z]", s);'), { stdin: 'a' }), /scanf の書式 %\[ はまだ対応していません/);
 });
 
 test('値の見せ方の細部：書けない文字・スカラーの要素・ポインタ・構造体の見出し', () => {

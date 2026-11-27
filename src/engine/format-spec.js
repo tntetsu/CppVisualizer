@@ -119,28 +119,37 @@ function scanfHint(spec, name, t, argNode) {
   return '';
 }
 
+/** 書式を持つ関数：書式の種類（printf か scanf の書き方）と、書式が何番目の引数か（0 から） */
+export const FORMAT_FUNCS = {
+  printf: { kind: 'printf', fmt: 0 },
+  sprintf: { kind: 'printf', fmt: 1 },
+  snprintf: { kind: 'printf', fmt: 2 },
+  scanf: { kind: 'scanf', fmt: 0 },
+};
+
 /**
  * 書式と引数を照らし合わせ、最初の誤りを返す（なければ null）
- * @param {'printf'|'scanf'} fn
+ * @param {string} name 関数の名前（FORMAT_FUNCS のどれか）
  * @param {number[]} codes 書式の文字コード
  * @param {object[]} types 書式のあとの引数の型（printf は可変長の引数の昇格のあと）
  * @param {object[]} [argNodes] 引数の式（説明に変数の名前を使う）
  * @param {object[]} [origTypes] 昇格の前の型（説明に使う。char を渡した、など）
  * @returns {{ ja: string, en: string, unsupported?: boolean }|null}
  */
-export function formatIssue(fn, codes, types, argNodes = [], origTypes = types) {
+export function formatIssue(name, codes, types, argNodes = [], origTypes = types) {
+  const { kind: fn, fmt } = FORMAT_FUNCS[name];
   const specs = formatSpecs(codes, fn);
   for (let k = 0; k < specs.length; k++) {
     const spec = specs[k];
     const want = expected(spec, fn);
     if (!want) {
-      return { ja: `${fn} の書式 ${spec.text} はまだ対応していません`, en: `conversion '${spec.text}' is not supported yet`, unsupported: true };
+      return { ja: `${name} の書式 ${spec.text} はまだ対応していません`, en: `conversion '${spec.text}' is not supported yet`, unsupported: true };
     }
     const what = spec.star === 'width' ? `field width specifier '*'` : spec.star === 'precision' ? `field precision specifier '.*'` : `format '${spec.short}'`;
     const jaWhat = spec.star ? `${spec.text} の *（${spec.star === 'width' ? '幅' : '精度'}）` : spec.text;
     if (k >= types.length) {
       return {
-        ja: `${fn} の書式の ${jaWhat} に対応する値がありません（% の指定の数だけ、書式のあとに値を渡します）`,
+        ja: `${name} の書式の ${jaWhat} に対応する値がありません（% の指定の数だけ、書式のあとに値を渡します）`,
         en: `${what} expects a matching '${want.name}' argument`,
       };
     }
@@ -151,11 +160,11 @@ export function formatIssue(fn, codes, types, argNodes = [], origTypes = types) 
     const given = isPointer(t) || fn === 'printf' ? typeName(orig) : typeName(t);
     const pointee = want.name.replace(/ \*$/, '');
     const ja = fn === 'printf'
-      ? `printf の ${jaWhat} には ${JA_NAME[want.name] ?? want.name} の値を渡します（書式のあとの ${k + 1} つ目の値は ${given} です）。${hint}`
+      ? `${name} の ${jaWhat} には ${JA_NAME[want.name] ?? want.name} の値を渡します（書式のあとの ${k + 1} つ目の値は ${given} です）。${hint}`
       : !isPointer(t)
         ? `scanf の ${jaWhat} には、値を入れる ${pointee} の変数のアドレスを渡します。${hint}`
         : `scanf の ${jaWhat} には ${pointee} の変数のアドレス（${want.name}）を渡します（書式のあとの ${k + 1} つ目は ${given} です）。${hint}`;
-    return { ja: ja.replace(/。$/, ''), en: `${what} expects argument of type '${want.name}', but argument ${k + 2} has type '${gccTypeName(t)}'` };
+    return { ja: ja.replace(/。$/, ''), en: `${what} expects argument of type '${want.name}', but argument ${k + fmt + 2} has type '${gccTypeName(t)}'` };
   }
   return null;
 }
