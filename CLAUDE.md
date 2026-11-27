@@ -20,7 +20,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。次は **Phase 2（C のエンジンの MVP）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
+**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。あわせて**ハーネスエンジニアリング**（agentic-coding-notes の 07 章の H1〜H4）の段階 A〜C を済ませた（[docs/harness-plan.md](docs/harness-plan.md)・[docs/harness/](docs/harness/README.md)。hooks・CI・印・わざと壊す確認・画面の DOM のテスト）。次は **Phase 2（C のエンジンの MVP）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
 
 ## 関連リポジトリ
 

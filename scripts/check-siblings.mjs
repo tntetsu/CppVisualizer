@@ -14,7 +14,7 @@
  * 画面の作業ブランチにタグを付ける前に、hook（.claude/hooks/commit-gate.py）がこの印を照らし合わせる。
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, mkdtempSync, symlinkSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
@@ -60,6 +60,7 @@ function runChild(label, cmd, args, opts) {
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'siblings-'));
+process.on('exit', () => rmSync(tmp, { recursive: true, force: true }));
 const jobs = [];
 if (ONLY.has('js')) {
   const cap = join(PY, 'scripts/capture-js-dom.mjs');

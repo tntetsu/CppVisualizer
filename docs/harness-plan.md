@@ -1,4 +1,4 @@
-# ハーネスエンジニアリングの計画（2026-11-27 初版）
+# ハーネスエンジニアリングの計画（2026-11-27 初版。段階 A〜C は 2026-11-27 に済み）
 
 [agentic-coding-notes の 07 章](../../agentic-coding-notes/docs/agentic-coding/07-engineering-layers.md) のハーネスの層の要件 H1〜H4 を、CppVisualizer で満たすための計画。
 
@@ -93,7 +93,7 @@ hook はすべて `.claude/hooks/*.py` に置き、**止めた理由と、通る
 | 段階 | 内容 | 完了の判定 |
 |---|---|---|
 | **A** | H3 の土台：3-1（権限）・3-2（運用中の main を守る hook）・3-6（CI）・3-7、hook のテスト、4-1 の最初の記録 | CI が通る。hook のテストが通る。運用中の main への書き換えが止まることを、hook のテストで確かめる。**済み（2026-11-27）**：hook 2 つ・権限・CI・`tests/harness.test.js`・HAR-001〜007。作る途中で、hook が hook を直すコマンドを止め（HAR-005 追記）、直下のテストが残っていた `a.out` を見つけた（HAR-006） |
-| **B** | 印の仕組み：3-3・3-4・3-5 と、1-3 の `check-siblings.mjs` | 印のないコミット・タグが止まり、印を作れば通ることをテストで確かめる |
+| **B** | 印の仕組み：3-3・3-4・3-5 と、1-3 の `check-siblings.mjs` | 印のないコミット・タグが止まり、印を作れば通ることをテストで確かめる。**済み（2026-11-27）**：`harness-stamp.mjs`・`commit-gate.py`・`check-siblings.mjs`。本物の操作で確かめて、同じコマンドの中の書き換えを見逃す穴を見つけて直した（HAR-010）。`check-siblings.mjs` を最新のタグ（multilang-2026.11.27）と同じ中身で流し、JS 3,050 件・Python 1,917 件・Java 2,130 件がすべて同じで印が書かれた |
 | **C** | H1・H2 の道具：1-1・1-2・2-1・2-2・2-4 | 新しい道具が `docs/harness/README.md` から使え、2-2 で 2-1 が壊れたコードを見つけることを確かめる。**済み（2026-11-27）**：`npm run doctor`・`scripts/shot.mjs`・`tests/ui-memory.test.js`（画面の DOM）・`npm run mutation:check`（22 通り。最初に 1 通りの見逃しを見つけてテストを直した）・`tests/docs.test.js` |
 | **D** | 2-3（書式の大量比較）は、Phase 2 の作業項目と重なるので、Phase 2 で行う | |
 
@@ -108,3 +108,16 @@ A〜C は Phase 2 の前に行う（Phase 2 から、強制された状態で作
 | 3 | コミットの前の `test:dom`（約 5 分）を強制するか | エンジン・言語プロファイルを変えたコミットだけ強制。テストやドキュメントだけのコミットは対象外 |
 | 4 | CI で gdb の比較まで流すか | 流す（gdb は apt で入る。1 本 1〜2 秒、全体で 1 分ほど） |
 | 5 | 範囲を他のリポジトリに広げるか | まず CppVisualizer で作り、うまくいったものを JavaVisualizer・PyVisualizer に写す（07 章の 3.2 節の、BhvVisualizer・JSVisualizer の CI は別に計画する） |
+
+## 6. 結果（2026-11-27）
+
+段階 A〜C を済ませた。H1〜H4 の状態：
+
+| 要件 | 判定 | 根拠 |
+|---|---|---|
+| H1 | 満たす | 道具（`npm run doctor`・`scripts/shot.mjs`・`scripts/check-siblings.mjs`・`npm run mutation:check`）がリポジトリにあり、使い方は [harness/README.md](harness/README.md)。CI の失敗の中身もログで見える（HAR-008） |
+| H2 | 満たす | gcc・gdb・UBSan との比較に加え、C の画面の正しさ（矢印の元と先）もブラウザの DOM で機械が判定する（`tests/ui-memory.test.js`）。テストが誤りを見つけられるかも機械で確かめる（`mutation:check`、22 通り） |
+| H3 | 満たす（範囲は [harness/README.md](harness/README.md) の表） | hooks 3 つ（運用中の main・危ないコマンド・コミットとタグの前の印）、権限、CI。文章のまま残ったルールは README に明記 |
+| H4 | 満たす | 失敗を HAR-001〜011 に記録し、どれも仕組み（テスト・スクリプト・hook・CI）を直した。仕組みを入れる途中で起きた失敗（hook が hook を直すコマンドを止めた、コミットの hook の穴、テストの見逃し）も、同じ手順で記録した |
+
+段階 D（`printf` の書式の大量比較）は Phase 2 で行う。ほかのリポジトリ（JavaVisualizer・PyVisualizer）に写すかは、Phase 2 で使ってから決める（5 節の 5）。

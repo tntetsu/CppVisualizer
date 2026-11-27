@@ -8,6 +8,14 @@
 - CppVisualizer：`memory.js` の `pointee()`、`lang/c.js` の新しい見せ方（ポインタは `&a[2]` と書き、矢印は `pointer` で）
 - テスト：`npm test` 237 件。`npm run coverage:check` は理由のない行 0
 
+### ハーネス（2026-11-27 に入れた。まず [docs/harness/README.md](harness/README.md) を読む）
+
+- **hooks が効いている**：運用中の `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` は書き換えられない。push は利用者に確かめる。`pkill -f` は使えない
+- **コミットの前に印が要る**：`src/`・`tests/` を変えたら `npm run coverage:check`、エンジン・言語プロファイル・サンプルを変えたら `npm run test:dom`、テスト・hook を変えたら `npm run mutation:check`。書き換えとコミットは別のコマンドにする
+- 画面（作業ブランチ）にタグを付ける前に `node scripts/check-siblings.mjs`（約 1 時間）
+- 失敗したら、指示を足すだけで済ませず、ハーネスを直して `docs/harness/HAR-NNN-*.md` に記録する
+- 環境は `npm run doctor` で点検する
+
 ### 次のセッションの最初にやること（Phase 2）
 
 1. [phase1-report.md](phase1-report.md) の 4 節（残った課題）と、[phase0-report.md](phase0-report.md) の 8 節（Phase 2 の作業項目）を読む

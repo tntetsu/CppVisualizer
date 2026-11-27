@@ -57,6 +57,10 @@ C と C++ のプログラムの実行過程を可視化する。出発点は [Py
 | **4. C のアプリ** | サンプル（JS 版の 21 本に対応＋C 向け）、マニュアル（日本語・英語）、デプロイ（`…/CppVisualizer/c/`） | 全サンプル × 全タブでブラウザのエラー 0 件 | |
 | **5. C++** | 参照・クラス・`new`/`delete`・`string`・`vector`・`map`・`cout`/`cin`・多重定義・例外・RAII。C++ の言語プロファイル・サンプル・マニュアル・公開（`…/CppVisualizer/`） | 本物の `g++` との比較テストがすべて通る | |
 
+### ハーネス（2026-11-27）
+
+Phase 1 のあと、Phase 2 の前に、ハーネスエンジニアリングの段階 A〜C を行った（[harness-plan.md](harness-plan.md)、記録は [harness/](harness/README.md)）。Phase 2 からは、hooks（運用中の main を守る・コミットとタグの前に確認の印を照らし合わせる）と CI のもとで作業する。
+
 ## 5. C の MVP の範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`int main(void)`（と `int main(int argc, char *argv[])`）。`#include <stdio.h>`・`<stdlib.h>`・`<string.h>`・`<stdbool.h>`・`<math.h>`、簡単な `#define`
