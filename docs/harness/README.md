@@ -18,7 +18,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | エンジン・言語プロファイル・サンプルを変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
 | 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs) がすべて同じなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。比べている途中でソースが変わったら失敗にする（HAR-004） | `tests/harness.test.js` |
 | 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`check-siblings.mjs` は、始まりと終わりのハッシュが違えば印を書かない（HAR-004） | — |
-| テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、28 通りの壊し方のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる（HAR-001・HAR-010） | `tests/harness.test.js` |
+| テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、31 通りの壊し方のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる（HAR-001・HAR-010） | `tests/harness.test.js` |
 | 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト | [`tests/docs.test.js`](../../tests/docs.test.js) |
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |

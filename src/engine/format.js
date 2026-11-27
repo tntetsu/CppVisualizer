@@ -63,10 +63,12 @@ const expText = (k) => `e${k < 0 ? '-' : '+'}${String(Math.abs(k)).padStart(2, '
 export function generalDigits(x, p, alt = false) {
   const P = p === 0 ? 1 : p;
   const { exp } = expParts(x, P - 1);
+  // # のときは、末尾の 0 を残し、小数点もいつも書く（%#.0g の 90 は「90.」、1e-83 は「1.e-83」）
+  const point = (t) => (alt && !t.includes('.') ? `${t}.` : t);
   let s;
   if (P > exp && exp >= -4) s = fixedDigits(x, P - 1 - exp);
-  else { const e = expParts(x, P - 1); s = e.digits; if (!alt) s = stripZeros(s); return s + expText(e.exp); }
-  return alt ? s : stripZeros(s);
+  else { const e = expParts(x, P - 1); s = e.digits; if (!alt) s = stripZeros(s); return point(s) + expText(e.exp); }
+  return alt ? point(s) : stripZeros(s);
 }
 
 function stripZeros(s) {

@@ -53,6 +53,14 @@ const MUTATIONS = [
   { name: '静的な検査：指す先の型が違うポインタを通す', file: 'src/engine/check.js',
     from: '    if (isPointer(to) && isPointer(from) && (isVoid(to.to) || sameType(to, from))) return;', to: '    if (isPointer(to) && isPointer(from)) return;', test: 'tests/check.test.js' },
 
+  // printf の書式（tests/format.test.js。Phase 2）
+  { name: '書式：%#g の小数点を落とす', file: 'src/engine/format.js',
+    from: "  const point = (t) => (alt && !t.includes('.') ? `${t}.` : t);", to: '  const point = (t) => t;', test: 'tests/format.test.js' },
+  { name: '書式：小数の丸めを、偶数への丸めでなく 5 の切り上げにする', file: 'src/engine/format.js',
+    from: '  if (2n * r > den || (2n * r === den && (q & 1n))) q += 1n;', to: '  if (2n * r >= den) q += 1n;', test: 'tests/format.test.js' },
+  { name: '書式：%h の短い整数に切り詰めない', file: 'src/engine/builtins.js',
+    from: "    const bits = len === 'hh' ? 8 : len === 'h' ? 16 :", to: "    const bits = len === 'hh' ? 32 : len === 'h' ? 32 :", test: 'tests/format.test.js' },
+
   // 構文エラーを gcc と同じ順で知らせる（ADR-001 の追記、Phase 2）
   { name: '構文エラー：誤りを含む文を探して関数の定義まで上がる（以前の不具合）', file: 'src/engine/parse.js',
     from: "    if (['CompoundStatement', 'ForStatement',", to: "    if (['ForStatementX',", test: 'tests/parse.test.js' },

@@ -101,6 +101,20 @@ test('ADR-001 例 6：case の「:」の忘れは、gcc と同じく次の行の
   assert.equal(e.message, '構文エラー（8行目）: case の値のあとに「:」が必要です');
 });
 
+test('ADR-002 例 6：memset で配列を 0 で埋める・各バイトを 1 にする（本物と同じ値）', () => {
+  const src = '#include <stdio.h>\n#include <string.h>\nint main(void) {\n    int a[5];\n    memset(a, 0, sizeof(a));\n    printf("%d %d\\n", a[0], a[4]);\n    memset(a, 1, sizeof(a));\n    printf("%d\\n", a[2]);\n    return 0;\n}\n';
+  assert.equal(stdout(src), '0 0\n16843009\n');
+});
+
+test('ADR-002 例 7：memcpy の写す元と先が重なると止めて memmove を勧める', () => {
+  const e = runError('#include <string.h>\nint main(void) {\n    int a[4] = {1, 2, 3, 4};\n    memcpy(a + 1, a, 3 * sizeof(int));\n    return 0;\n}\n');
+  assert.match(e.message, /^実行時エラー（4行目）: memcpy の写す元と写す先が重なっています（重なるときの結果は決まりません。memmove を使います）/);
+});
+
+test('ADR-002 例 8：0.0 / 0.0 の NaN は -nan と表示する（x86 の gcc と同じ）', () => {
+  assert.equal(stdout(prog('    double z = 0.0;\n    printf("%f\\n", z / z);')), '-nan\n');
+});
+
 test('ADR-004 例 1：配列の範囲の外は、その行で説明して止まる（それまでの出力は残る）', () => {
   const e = runError(prog('    int a[3] = {1, 2, 3};\n    printf("start\\n");\n    a[3] = 4;'));
   assert.match(e.message, /^実行時エラー（7行目）: 配列 a の範囲の外（添字 3）を書き込もうとしました。添字は 0 から 2 までです/);

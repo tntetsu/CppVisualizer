@@ -36,6 +36,12 @@ const cases = [
   ['文字列リテラルの書き換え', prog('    char *s = "abc";\n    s[0] = \'x\';'), 'other', 7],
   ['\\0 のない文字列', prog('    char s[3] = {\'a\', \'b\', \'c\'};\n    printf("%s\\n", s);'), 'out-of-bounds', 7],
   ['無限の再帰', prog('    f(1);', 'int f(int n) { return f(n + 1); }'), 'stack-overflow', null],
+  ['memset で配列の範囲の外まで書く', prog('    int a[3];\n    memset(a, 0, 4 * sizeof(int));'), 'out-of-bounds', 7],
+  ['memcpy で読む側の範囲の外', prog('    int a[2] = {1, 2};\n    int b[4];\n    memcpy(b, a, sizeof(b));'), 'out-of-bounds', 8],
+  ['memcpy の写す元と先が重なる', prog('    int a[4] = {1, 2, 3, 4};\n    memcpy(a + 1, a, 3 * sizeof(int));'), 'other', 7],
+  ['NULL に memset', prog('    int *p = NULL;\n    memset(p, 0, sizeof(int));'), 'null', 7],
+  ['free したあとに memset', prog('    int *p = malloc(sizeof(int));\n    free(p);\n    memset(p, 0, sizeof(int));'), 'use-after-free', 8],
+  ['memcpy で値のない配列を読んで写し、写した先を使う', prog('    int a[2];\n    int b[2];\n    memcpy(b, a, sizeof(a));\n    printf("%d\\n", b[0]);'), 'uninit', 9],
   ['シフトの幅が大きすぎる', prog('    int s = 40;\n    int x = 1 << s;'), 'overflow', 7],
   ['負の数の左シフト', prog('    int x = -1;\n    x = x << 1;'), 'overflow', 7],
   ['int に入らない左シフト', prog('    int x = 1 << 31;'), 'overflow', 6],
@@ -97,3 +103,17 @@ test('自分の初期化子の中の自分（int x = x;）は、値がない', (
   const r = ub(prog('    int x = x + 1;'));
   assert.equal(r.kind, 'uninit');
 });
+
+// memset・memcpy の、まだ対応していない形（ADR-002 の Phase 2 の追記）
+for (const [name, body, re] of [
+  ['int の途中までの memset', '    int a[2];\n    memset(a, 0, 6);', /int の値の途中で切れています/],
+  ['ポインタに 0 以外のバイトの memset', '    int *ps[2];\n    memset(ps, 1, sizeof(ps));', /int \* の場所に 0 以外のバイト（1）/],
+  ['型の違う配列どうしの memcpy', '    int a[2] = {1, 2};\n    float f[2];\n    memcpy(f, a, sizeof(a));', /型の違う場所どうしを写すこと/],
+]) {
+  test(`まだ対応していない：${name}`, () => {
+    const r = ub(prog(body));
+    assert.equal(r.kind, 'other');
+    assert.match(r.message, re);
+    assert.match(r.message, /まだ対応していません/);
+  });
+}

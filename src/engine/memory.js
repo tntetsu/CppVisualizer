@@ -326,3 +326,68 @@ export function pointee(p) {
     return { target: base, key: null, path };
   }
 }
+
+// ── バイトの範囲（memset・memcpy） ───────────────────────────────────────────
+
+/** 型の中のスカラー（int・double・ポインタなど）を、先頭からのバイトの位置とともに並べる（構造体のすき間は入らない） */
+function scalarLeaves(type, base = 0, out = []) {
+  if (isArray(type)) for (let i = 0; i < type.length; i++) scalarLeaves(type.of, base + i * type.of.size, out);
+  else if (isStruct(type)) for (const f of type.fields) scalarLeaves(f.type, base + f.offset, out);
+  else out.push({ off: base, type });
+  return out;
+}
+
+/**
+ * ポインタ p から n バイトの範囲に入るスカラーの場所（memset・memcpy が使う）。
+ * 範囲が箱の外に出たら範囲の外の未定義動作、スカラーの途中で切れたら「まだ対応していません」。
+ * @param {string} fn 関数の名前（説明に使う）
+ * @returns {{ rel: number, type, ref: { get, set } }[]} rel は p からのバイトの位置
+ */
+export function scalarRange(p, n, loc, { writing, fn }) {
+  if (n === 0) return [];
+  // NULL・値のないポインタ・解放後などは locate と同じ説明にする
+  if (p === null || p === UNINIT) locate(p, T.uchar, loc, { writing });
+  const base = p.base;
+  checkAlive(base, loc, writing);
+  const type = isVarRef(base) ? base.ctype : base.__c.ctype;
+  const what = isVarRef(base) ? `変数 ${base.name}` : base.__c.region === 'heap' ? 'malloc で確保した領域' : base.__c.region === 'rodata' ? '文字列リテラル' : `${isStruct(type) ? '構造体' : '配列'} ${base.__c.name ?? ''}`.trim();
+  if (p.offset < 0 || p.offset + n > type.size) {
+    throw new CRuntimeError('out-of-bounds', `${fn} で、${what}（${type.size} バイト）の範囲の外まで${writing ? '書き込もう' : '読もう'}としました（${p.offset} バイト目から ${n} バイト）`, loc,
+      `${fn}-param-overflow: ${writing ? 'WRITE' : 'READ'} of size ${n} out of bounds of object of size ${type.size} (offset ${p.offset})`);
+  }
+  const out = [];
+  for (const leaf of scalarLeaves(type)) {
+    const end = leaf.off + leaf.type.size;
+    if (end <= p.offset || leaf.off >= p.offset + n) continue;
+    if (leaf.off < p.offset || end > p.offset + n) {
+      throw new CRuntimeError('other', `${fn} の範囲が、${typeName(leaf.type)} の値の途中で切れています（値の途中までの ${fn} は、まだ対応していません）`, loc,
+        `${fn} over part of an object of type '${typeName(leaf.type)}' is not supported`);
+    }
+    out.push({ rel: leaf.off - p.offset, type: leaf.type, ref: locate(makePtr(base, leaf.off, leaf.type), leaf.type, loc, { writing }) });
+  }
+  return out;
+}
+
+/** 2 つの範囲が同じ箱の中で重なるか（memcpy の未定義動作） */
+export function rangesOverlap(a, b, n) {
+  return n > 0 && a !== null && b !== null && a.base === b.base && a.offset < b.offset + n && b.offset < a.offset + n;
+}
+
+/** 1 バイト b を並べた、型 type の値（memset） */
+export function repeatedByte(b, type) {
+  if (isCharType(type)) return new CChar(type.signed ? (b << 24) >> 24 : b);
+  if (type === T.bool) return b === 0 ? false : b === 1 ? true : null;
+  if (isInteger(type)) {
+    let v = 0n;
+    for (let i = 0; i < type.size; i++) v = (v << 8n) | BigInt(b);
+    v = type.signed ? BigInt.asIntN(type.size * 8, v) : BigInt.asUintN(type.size * 8, v);
+    return type.size === 8 ? v : Number(v);
+  }
+  if (isFloating(type)) {
+    const dv = new DataView(new ArrayBuffer(type.size));
+    for (let i = 0; i < type.size; i++) dv.setUint8(i, b);
+    return type.size === 4 ? dv.getFloat32(0) : dv.getFloat64(0);
+  }
+  // 残りはポインタ（scalarLeaves が返すスカラーは、整数・小数・ポインタだけ）。0 のバイトだけを NULL にする
+  return b === 0 ? null : undefined;
+}

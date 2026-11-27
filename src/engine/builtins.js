@@ -5,8 +5,8 @@
  * (args, ctx) で呼ばれる。args は引数の値（memory.js の値の持ち方。引数の型に変換済み）、
  * ctx は { rt, loc, node, argTypes, load, store }。
  */
-import { T, ptr, isPointer, isFloating, isInteger, isWide, isCharType } from './types.js';
-import { CChar, UNINIT, makePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate } from './memory.js';
+import { T, ptr, isPointer, isFloating, isInteger, isWide, isCharType, typeName, sameType } from './types.js';
+import { CChar, UNINIT, makePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate, scalarRange, rangesOverlap, repeatedByte } from './memory.js';
 import { CRuntimeError, ExitSignal } from './errors.js';
 import { formatFloat, pad } from './format.js';
 import { formatIssue } from './format-spec.js';
@@ -37,6 +37,9 @@ export const BUILTIN_SIGS = {
   strcat: sig('string.h', cstr, [cstr, cstr]),
   strcmp: sig('string.h', T.int, [cstr, cstr]),
   strncmp: sig('string.h', T.int, [cstr, cstr, T.ulong]),
+  memset: sig('string.h', vptr, [vptr, T.int, T.ulong]),
+  memcpy: sig('string.h', vptr, [vptr, vptr, T.ulong]),
+  memmove: sig('string.h', vptr, [vptr, vptr, T.ulong]),
   sqrt: sig('math.h', T.double, [T.double]),
   pow: sig('math.h', T.double, [T.double, T.double]),
   fabs: sig('math.h', T.double, [T.double]),
@@ -181,7 +184,9 @@ export function formatPrintf(fmtCodes, args, types, loc) {
         const { v } = nextArg();
         const x = Number(num(v));
         const body = formatFloat(conv, x, prec ?? 6, f.alt);
-        pushStr(pad(body, x < 0 || Object.is(x, -0), f, '', Number.isFinite(x)));
+        // NaN は -nan と表示する：x86 では計算で生まれる NaN（0.0 / 0.0・sqrt(-1)・inf - inf）の符号は負で、glibc は -nan と書く。
+        // JS の数は NaN の符号を持てないので、符号のない NaN（-(0.0 / 0.0)・fabs・NAN の nan）も -nan になる（tests/format.test.js）
+        pushStr(pad(body, x < 0 || Object.is(x, -0) || Number.isNaN(x), f, '', Number.isFinite(x)));
         break;
       }
       case 'p': {
@@ -280,6 +285,26 @@ const cmpBytes = (a, b, n = Infinity) => {
   }
   return 0;
 };
+
+/** memcpy・memmove：写す元と先の範囲のスカラーが同じ並び（位置と型）なら、値を写す */
+function copyRange(args, ctx, fn) {
+  const [dst, src] = args;
+  const n = Number(args[2]);
+  if (fn === 'memcpy' && rangesOverlap(dst, src, n)) {
+    throw new CRuntimeError('other', 'memcpy の写す元と写す先が重なっています（重なるときの結果は決まりません。memmove を使います）', ctx.loc,
+      "memcpy-param-overlap: memory ranges overlap");
+  }
+  const from = scalarRange(src, n, ctx.loc, { writing: false, fn });
+  const to = scalarRange(dst, n, ctx.loc, { writing: true, fn });
+  const same = from.length === to.length && from.every((x, i) => x.rel === to[i].rel && (sameType(x.type, to[i].type) || isInteger(x.type) && isInteger(to[i].type) && x.type.size === to[i].type.size || isPointer(x.type) && isPointer(to[i].type)));
+  if (!same) {
+    throw new CRuntimeError('other', `${fn} で、型の違う場所どうしを写すことは、まだ対応していません（同じ型の配列・構造体どうしは写せます）`, ctx.loc,
+      `${fn} between objects of different types is not supported`);
+  }
+  const values = from.map(x => x.ref.get());   // 先に全部読む（memmove の重なり）
+  to.forEach((x, i) => x.ref.set(values[i]));
+  return dst;
+}
 
 // ── 実装 ───────────────────────────────────────────────────────────────────────
 
@@ -387,6 +412,20 @@ export const BUILTINS = {
   },
   strcmp(args, ctx) { return Math.sign(cmpBytes(readCString(args[0], ctx.loc), readCString(args[1], ctx.loc))); },
   strncmp(args, ctx) { return Math.sign(cmpBytes(readCString(args[0], ctx.loc), readCString(args[1], ctx.loc), Number(args[2]))); },
+  memset(args, ctx) {
+    const b = Number(BigInt.asUintN(8, toBig(args[1])));
+    for (const { type, ref } of scalarRange(args[0], Number(args[2]), ctx.loc, { writing: true, fn: 'memset' })) {
+      const v = repeatedByte(b, type);
+      if (v === undefined || v === null) {
+        throw new CRuntimeError('other', `memset で ${typeName(type)} の場所に 0 以外のバイト（${b}）を入れることは、まだ対応していません（0 で埋めるのは使えます）`, ctx.loc,
+          `memset of a non-zero byte into an object of type '${typeName(type)}' is not supported`);
+      }
+      ref.set(v);
+    }
+    return args[0];
+  },
+  memcpy(args, ctx) { return copyRange(args, ctx, 'memcpy'); },
+  memmove(args, ctx) { return copyRange(args, ctx, 'memmove'); },
   sqrt: (a) => Math.sqrt(a[0]),
   pow: (a) => Math.pow(a[0], a[1]),
   fabs: (a) => Math.abs(a[0]),
