@@ -258,7 +258,7 @@ function scopeOf(name, env) {
 
 /** 変数を宣言する（箱を作り、型を記録する）。fill：'uninit'（ローカル変数）か 'zero'（グローバル変数） */
 function declareVar(env, name, type, rt, fill) {
-  const region = env === rt.global ? 'static' : 'stack';
+  const region = env === rt.global || env.kind === 'static' ? 'static' : 'stack';
   if (isArray(type) || isStruct(type)) {
     const c = makeStorage(type, fill, rt.alloc.meta(type, region, name));
     env.define(name, c);
@@ -268,7 +268,7 @@ function declareVar(env, name, type, rt, fill) {
   }
   env.types.set(name, type);
   if (env.frame) env.frame.varTypes[name] = typeName(type);
-  else rt.globalTypes[name] = typeName(type);
+  else if (env.kind !== 'static') rt.globalTypes[name] = typeName(type);
 }
 
 /** 文字列リテラルの箱（同じリテラルは同じ箱。書き換えられない） */
@@ -391,14 +391,22 @@ function _eval(node, env, rt, depth, callDepth) {
     case 'Program': return runProgram(node, env, rt, d, callDepth);
 
     case 'BlockStatement': {
-      const benv = node.functionBody ? env : new CScope(env, 'block');
+      // static の変数を持つブロック：残るスコープ（runProgram で作った）を、いまのスコープとブロックの間につなぐ
+      // （入るたびに親をつなぎ直し、出るときに戻す。再帰で入れ子に入っても戻る）
+      const st = !node.functionBody ? node.staticScope : null;
+      const savedParent = st?.parent;
+      if (st) st.parent = env;
+      const benv = node.functionBody ? env : new CScope(st ?? env, 'block');
       try {
         for (const s of node.body) {
+          // 関数の中の static の変数は、プログラムの始まりに作ってある（runProgram）。宣言の行には命令がない（gcc も同じ）
+          if (s.localStatic) continue;
           const r = ev(s, benv);
           if (isSignal(r)) return r;
         }
       } finally {
         if (!node.functionBody) killScope(benv);
+        if (st) st.parent = savedParent;
       }
       return undefined;
     }
@@ -471,6 +479,7 @@ function _eval(node, env, rt, depth, callDepth) {
         rt.recorder.record({ type: 'CaseMatch', loc: c.head.loc, end: c.head.end }, senv, d, callDepth, () => v);
         for (let k = idx; k < node.cases.length; k++) {
           for (const s of node.cases[k].consequent) {
+            if (s.localStatic) continue;   // BlockStatement と同じ（runProgram で作ってある）
             const r = ev(s, senv);
             if (r instanceof BreakSignal) return undefined;
             if (isSignal(r)) return r;
@@ -738,8 +747,11 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
     throw new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）', loc, 'stack overflow');
   }
   const frame = { name: fn.id.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
-  const fenv = new CScope(rt.global, 'function');
+  // static の変数を持つ関数：そのスコープ（呼び出しをまたいで残る）を親にし、フレームとして登録する（変数のビューで関数の変数に見える）
+  const senv = fn.body.staticScope ?? null;
+  const fenv = new CScope(senv ?? rt.global, 'function');
   fenv.frame = frame;
+  for (const [k, t] of fn.staticTypes ?? []) frame.varTypes[k] = typeName(t);
   fenv.fn = fn;
   fn.params.forEach((p, i) => {
     declareVar(fenv, p.name, p.ctype, rt, 'uninit');
@@ -750,7 +762,7 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   frame.args = args.map(a => cloneValue(a));
   frame.callId = rt.callCount;
   const recorder = rt.recorder;
-  recorder.pushFrame(frame, fenv);
+  recorder.pushFrame(frame, senv ?? fenv);
   let result;
   try {
     result = evaluate(fn.body, fenv, rt, depth, callDepth + 1);
@@ -769,10 +781,46 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   return undefined;
 }
 
+/**
+ * static の変数を持つブロックと、その宣言（文の中を深くたどる）。宣言には localStatic の印を付ける。
+ * switch の case のすぐ下の static は、switch を囲むブロックのものとして扱う
+ */
+function staticBlocks(node, out = [], owner = null) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) staticBlocks(x, out, owner); return out; }
+  if (node.type === 'VariableDeclaration') {
+    if (node.static && owner) {
+      node.localStatic = true;
+      let entry = out.find(x => x.block === owner);
+      if (!entry) out.push(entry = { block: owner, decls: [] });
+      entry.decls.push(node);
+    }
+    return out;
+  }
+  const inner = node.type === 'BlockStatement' ? node : owner;
+  for (const k of ['body', 'consequent', 'alternate', 'cases', 'init']) if (node[k] && typeof node[k] === 'object') staticBlocks(node[k], out, inner);
+  return out;
+}
+
 function runProgram(node, env, rt, d, cd) {
   for (const item of node.body) if (item.type === 'FunctionDeclaration') rt.functions.set(item.id.name, item);
   // グローバル変数（main の前に、0 で埋めてから初期化）
   for (const item of node.body) if (item.type === 'VariableDeclaration') evaluate(item, rt.global, rt, d, cd);
+  // 関数の中の static の変数（グローバル変数と同じく、main の前に 0 で埋めてから初期化する。見えるのはその関数の中だけ）
+  for (const fn of rt.functions.values()) {
+    fn.staticTypes = [];
+    for (const { block, decls } of staticBlocks(fn.body)) {
+      const senv = new CScope(rt.global, 'static');
+      block.staticScope = senv;
+      for (const decl of decls) {
+        // 初期化はトレースに記録しない（本物も、プログラムの始まりに済んでいて、行として実行されない。初期化子は定数）
+        const recorder = rt.recorder;
+        rt.recorder = { record: (n, e, dd, cc, fn) => fn() };
+        try { evaluate(decl, senv, rt, d, cd); } finally { rt.recorder = recorder; }
+        for (const v of decl.declarations) fn.staticTypes.push([v.id.name, v.ctype]);
+      }
+    }
+  }
   const main = rt.functions.get('main');
   const args = [];
   if (main.params.length >= 1) args.push(1);

@@ -61,6 +61,10 @@ const MUTATIONS = [
   { name: '書式：%h の短い整数に切り詰めない', file: 'src/engine/builtins.js',
     from: "    const bits = len === 'hh' ? 8 : len === 'h' ? 16 :", to: "    const bits = len === 'hh' ? 32 : len === 'h' ? 32 :", test: 'tests/format.test.js' },
 
+  // 関数の中の static の変数（ADR-002 の Phase 2 の追記）
+  { name: 'static：呼び出しのたびに宣言を実行し直す', file: 'src/engine/interpreter.js',
+    from: '（gcc も同じ）\n          if (s.localStatic) continue;', to: '（gcc も同じ）', test: 'tests/oracle.test.js' },
+
   // 構文エラーを gcc と同じ順で知らせる（ADR-001 の追記、Phase 2）
   { name: '構文エラー：誤りを含む文を探して関数の定義まで上がる（以前の不具合）', file: 'src/engine/parse.js',
     from: "    if (['CompoundStatement', 'ForStatement',", to: "    if (['ForStatementX',", test: 'tests/parse.test.js' },

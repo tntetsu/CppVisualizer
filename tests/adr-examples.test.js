@@ -115,6 +115,16 @@ test('ADR-002 例 8：0.0 / 0.0 の NaN は -nan と表示する（x86 の gcc �
   assert.equal(stdout(prog('    double z = 0.0;\n    printf("%f\\n", z / z);')), '-nan\n');
 });
 
+test('ADR-002 例 9：関数の中の static の変数は、呼び出しをまたいで値が残り、宣言の行では止まらない', () => {
+  const src = '#include <stdio.h>\nint next_id(void) {\n    static int count = 0;\n    count++;\n    return count;\n}\nint main(void) {\n    int a = next_id();\n    int b = next_id();\n    printf("%d %d\\n", a, b);\n    return 0;\n}\n';
+  assert.equal(stdout(src), '1 2\n');
+  const stops = stopsWithVars(src).filter(s => s.fn === 'next_id');
+  assert.ok(!stops.some(s => s.line === 3), '宣言の行（3 行目）で止まった');
+  // 4 行目では、文の前と count++ のあとで止まる。2 回目の呼び出しは、前の呼び出しの値 1 から始まる
+  assert.deepEqual(stops.filter(s => s.line === 4).map(s => s.vars.count), ['0', '1', '1', '2']);
+  assert.ok(stopsWithVars(src)[0].fn === 'main', '最初の止まる所が main でない（static の初期化で止まった）');
+});
+
 test('ADR-004 例 1：配列の範囲の外は、その行で説明して止まる（それまでの出力は残る）', () => {
   const e = runError(prog('    int a[3] = {1, 2, 3};\n    printf("start\\n");\n    a[3] = 4;'));
   assert.match(e.message, /^実行時エラー（7行目）: 配列 a の範囲の外（添字 3）を書き込もうとしました。添字は 0 から 2 までです/);

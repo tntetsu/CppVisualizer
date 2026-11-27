@@ -105,6 +105,7 @@ gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解�
 - gcc のエラーの文面の書き方：記号は `';' token`、名前は `'x'`、数・文字列は `numeric constant`・`string constant`。「`;`・`)`・`]` がない」は前の字句の直後（前の行）で、それ以外（`while`・`case` の `:`・宣言の終わり）は次の字句の位置で知らせる。`; did you mean …?` は比べない
 - 構文エラーは、lezer が誤りを見つけたら、まず文の形を gcc と同じ順で読む（`src/engine/structure.js`。ADR-001 の Phase 2 の追記）。正しいプログラムを誤りとしないことは `tests/structure.test.js`
 - **gcc は関数の引数を右から評価する**。エンジンは左から（未規定。ADR-003）。比較のテストに、順序に頼るプログラムを入れない
+- 関数の中の `static` の変数は、ブロックごとの「残るスコープ」に置き、`main` の前に初期化する（宣言の行では止まらない。gdb と同じ）。gdb との比較にも入れた（ADR-002 の追記）
 - gdb で変数の状態を比べるとき：`-ftrivial-auto-var-init=pattern` と `MALLOC_PERTURB_=1` で未初期化を 0xFE にして `?` と読む。見える変数は「宣言の行を通ったもの」。libc の中に入ったら `finish`。テストケースは 1 行 1 文で書く（`tests/tools/trace_states.py` の先頭）
 - `printf` の書式は `tests/format.test.js` が乱数で作った約 3,000 個の指定を glibc と比べる。NaN は x86 では計算の結果が負の NaN なので、エンジンはいつも `-nan` と書く（`-(0.0/0.0)`・`fabs`・`NAN` は本物が `nan` で違う。ADR-002 の追記）
 - gcc が警告だけで通すが、エンジンが止めるもの（gcc 14 でエラーになったもの・書式の型の違いなど結果が決まらないもの）は `tests/stricter/` に置き、gcc の警告（`-Wall -pedantic`）と行・文面を比べる。意味の決まっている警告（`if (x = 1)`・使わない変数）は止めない。gcc は通すがまだ対応していない構文は `tests/unsupported/`（ADR-004 の Phase 2 の追記）

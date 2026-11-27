@@ -110,10 +110,10 @@ def visible_vars(frame, line, visited):
         for sym in block:
             if not (sym.is_variable or sym.is_argument) or sym.name in result:
                 continue
-            if not sym.is_argument and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line)):
+            # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
+            is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
+            if not sym.is_argument and not is_static and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line)):
                 continue
-            if sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC:
-                continue   # static の変数は比べない
             result[sym.name] = srepr(sym.value(frame))
         if block.function is not None:
             break

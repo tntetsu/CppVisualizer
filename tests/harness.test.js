@@ -267,3 +267,13 @@ test('画面の取り込みは、あとから描かれる実行トレースの�
     await browser.close();
   }
 });
+
+// ── 場面の撮影（HAR-014） ──
+
+test('場面の撮影は、誤った使い方（--help・ないサンプル・ないタブ）では何も書かずに止まる', () => {
+  for (const a of [['--help'], ['nosuch_sample'], ['01_fibonacci', '--tab', 'variables']]) {
+    const r = spawnSync('node', [join(ROOT, 'scripts/shot.mjs'), ...a], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(r.status, 2, `${a.join(' ')}: ${r.stdout}${r.stderr}`);
+  }
+  assert.equal(spawnSync('git', ['status', '--porcelain', '--', 'shot.png'], { cwd: ROOT, encoding: 'utf8' }).stdout, '');
+});
