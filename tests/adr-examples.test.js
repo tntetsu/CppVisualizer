@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CDebugger, runC } from '../src/engine/c-debugger.js';
-import { cValueModel as vm } from '../src/lang/c.js';
+import { cValueModel as vm, createCProfile } from '../src/lang/c.js';
 
 const prog = (body, pre = '') => `#include <stdio.h>\n#include <stdlib.h>\n${pre}\nint main(void) {\n${body}\n    return 0;\n}\n`;
 const stdout = (src) => Buffer.from(runC(src).stdout).toString();
@@ -213,4 +213,53 @@ test('ADR-005 例 4：free した領域・終わった関数の配列は、薄�
   assert.equal(vm.stale(vm.pointer(v.p).target), true);
   assert.equal(vm.stale(vm.pointer(v.q).target), true);
   assert.match(vm.label(vm.pointer(v.q).target), /\(dead\)$/);
+});
+
+// ── ADR-006（Phase 3：C の値の見せ方の仕上げ） ──
+
+/** 式の中のノード（行 line・列 col から始まる nodeType）の、抜けたときの値の書き方の列 */
+function exitLiterals(src, line, nodeType, col) {
+  const dbg = new CDebugger(src);
+  return dbg.trace.filter(e => e.phase === 'exit' && e.nodeType === nodeType && e.loc.line === line && (col === undefined || e.loc.column === col)).map(e => vm.literal(e.value));
+}
+const BUBBLE = '#include <stdio.h>\nvoid set(int arr[], int j) {\n    arr[j + 1] = 9;\n}\nint main(void) {\n    int arr[3] = {1, 2, 3};\n    set(arr, 0);\n    printf("%d\\n", arr[1]);\n    return 0;\n}\n';
+
+test('ADR-006 例 1：式の中で、後置の演算子の左のポインタはかっこを付けて書く（(&arr[0])[1]）', () => {
+  assert.deepEqual(exitLiterals(BUBBLE, 3, 'Identifier', 5), ['(&arr[0])']);
+  // 変数のビュー（式の外）ではかっこを付けない
+  const dbg = new CDebugger(BUBBLE);
+  const inSet = dbg.trace.find(e => e.callStack.at(-1)?.name === 'set' && e.frameEnvs.at(-1)?.arr);
+  assert.equal(vm.literal(inSet.frameEnvs.at(-1).arr), '&arr[0]');
+});
+
+test('ADR-006 例 2：配列を関数に渡す式では、先頭の要素へのポインタが渡ると見せる（&arr[0]）', () => {
+  assert.deepEqual(exitLiterals(BUBBLE, 7, 'Identifier', 9), ['&arr[0]']);
+  // 添字の左では配列のまま（画面は {1, 9, 3} と書く）
+  const dbg = new CDebugger(BUBBLE);
+  const ev = dbg.trace.filter(e => e.phase === 'exit' && e.nodeType === 'Identifier' && e.loc.line === 8 && e.loc.column === 20);
+  assert.deepEqual(ev.map(e => vm.kind(e.value)), ['sequence']);
+});
+
+test('ADR-006 例 3：2 次元配列のちょうど 1 つ先は &m[1][3] と書く', () => {
+  const v = stopsWithVars(prog('    int m[2][3] = {{1, 2, 3}, {4, 5, 6}};\n    int a[3] = {7, 8, 9};\n    int *end = &m[1][3];\n    int *e2 = a + 3;')).at(-1).vars;
+  assert.equal(v.end, '&m[1][3]');
+  assert.equal(v.e2, '&a[3]');
+});
+
+test('ADR-006 例 4：static の変数は、型の欄に static を付ける', () => {
+  const src = '#include <stdio.h>\nint next_id(void) {\n    static int count = 0;\n    count++;\n    return count;\n}\nint main(void) {\n    printf("%d\\n", next_id());\n    return 0;\n}\n';
+  const dbg = new CDebugger(src);
+  const ev = dbg.trace.find(e => e.callStack.at(-1)?.name === 'next_id');
+  assert.equal(createCProfile({}).varType('count', ev.callStack.at(-1), ev.callStack), 'static int');
+});
+
+test('ADR-006 例 5：free しないで終わると、コンソールの最後に注意の行を足す（画面の言語で。本物の出力とは別）', () => {
+  const src = '#include <stdio.h>\n#include <stdlib.h>\nint main(void) {\n    int *p = malloc(3 * sizeof(int));\n    p[0] = 1;\n    printf("%d\\n", p[0]);\n    return 0;\n}\n';
+  const ja = new CDebugger(src, { leakNoticeLang: 'ja' });
+  const last = ja.consoleLogs.at(-1);
+  assert.equal(last.level, 'warn');
+  assert.equal(last.text, '⚠ free していない領域が 1 つあります（合わせて 12 バイト）：4 行目の malloc で確保した int [3]。使い終わった領域は free で解放します');
+  assert.equal(new CDebugger(src, { leakNoticeLang: 'en' }).consoleLogs.at(-1).text, 'warning: memory leak: 12 bytes in 1 block was not freed (int [3] allocated at line 4)');
+  assert.equal(stdout(src), '1\n');   // 本物の出力には入らない
+  assert.equal(new CDebugger(src).consoleLogs.filter(l => l.level === 'warn').length, 0);   // 言語を渡さなければ知らせない（テスト・比較）
 });

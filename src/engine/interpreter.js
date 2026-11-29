@@ -32,8 +32,29 @@ function cCloneHook(val, clone, seen) {
 }
 export const cloneValue = createCloner(cCloneHook);
 
+/**
+ * C の記録：共通コアの Recorder に、式の値を画面に見せるための印を足す（ADR-006）。
+ * - 配列が先頭の要素へのポインタに変わる所（関数の引数・代入・演算。静的な検査が node.showDecayed を付ける）は、
+ *   値を配列でなく、先頭の要素へのポインタとして記録する（&arr[0]）
+ * - 後置の演算子（[ ]・->・後置の ++/--）の左のポインタ（node.postfixOperand）は、paren の印を付ける。
+ *   言語プロファイルが (&arr[0]) と書き、式評価のビューの (&arr[0])[1] が C として正しく読める
+ */
+class CRecorder extends Recorder {
+  record(node, env, depth, callDepth, fn) {
+    if (!node.showDecayed && !node.postfixOperand) return super.record(node, env, depth, callDepth, fn);
+    const enterIdx = this.trace.length;
+    const r = super.record(node, env, depth, callDepth, fn);
+    const exit = this.trace[this.trace[enterIdx].matchIdx];
+    let v = exit?.value;
+    if (node.showDecayed && Array.isArray(v) && v.__c) v = makePtr(v, 0, node.ctype.of);
+    if (node.postfixOperand && isPtr(v)) v = { ...v, paren: true };
+    if (exit) exit.value = v;
+    return r;
+  }
+}
+
 export function createRecorder(maxSteps = 0) {
-  return new Recorder(maxSteps, { clone: cloneValue });
+  return new CRecorder(maxSteps, { clone: cloneValue });
 }
 
 /** C のスコープ。types：変数の型、refs：&x の箱、blocks：このスコープの配列・構造体の箱、frame：関数のフレーム */
@@ -751,7 +772,8 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   const senv = fn.body.staticScope ?? null;
   const fenv = new CScope(senv ?? rt.global, 'function');
   fenv.frame = frame;
-  for (const [k, t] of fn.staticTypes ?? []) frame.varTypes[k] = typeName(t);
+  // static の変数は、型の欄に static を付けて見せる（呼び出しをまたいで残る変数と分かるように。ADR-006）
+  for (const [k, t] of fn.staticTypes ?? []) frame.varTypes[k] = `static ${typeName(t)}`;
   fenv.fn = fn;
   fn.params.forEach((p, i) => {
     declareVar(fenv, p.name, p.ctype, rt, 'uninit');

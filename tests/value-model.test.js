@@ -122,6 +122,16 @@ test('メモリのビューの C の見せ方：フレームの中の箱・中�
   assert.equal(vm.literal(v.lit), '→[0]');
   assert.equal(vm.label(vm.pointer(v.lit).target), 'string literal char [3]');
   assert.equal(vm.inFrame(vm.pointer(v.lit).target), false);
-  // 配列の 1 つ先（a + n）は、箱の全体を指す
-  assert.deepEqual([vm.literal(v.end), vm.pointer(v.end).target, vm.pointer(v.end).key], ['&m[2]', v.m, null]);
+  // 配列の 1 つ先（a + n）は、箱の全体を指す。2 次元配列のちょうど 1 つ先は、最後の行の中で 1 つ先と書く（ADR-006）
+  assert.deepEqual([vm.literal(v.end), vm.pointer(v.end).target, vm.pointer(v.end).key], ['&m[1][3]', v.m, null]);
+});
+
+test('画面から使うデバッガー（言語プロファイルの Debugger）は、画面の言語で解放し忘れを知らせる（ADR-006）', async () => {
+  const { createCProfile } = await import('../src/lang/c.js');
+  const { getLang } = await import('js-visualizer/src/i18n.js');
+  const Debugger = createCProfile({}).Debugger;
+  const dbg = new Debugger('#include <stdlib.h>\nint main(void) {\n    int *p = malloc(sizeof(int));\n    *p = 1;\n    return 0;\n}\n');
+  const warn = dbg.consoleLogs.filter(l => l.level === 'warn');
+  assert.equal(warn.length, 1);
+  assert.match(warn[0].text, getLang() === 'en' ? /^warning: memory leak: 4 bytes in 1 block was not freed/ : /^⚠ free していない領域が 1 つあります/);
 });

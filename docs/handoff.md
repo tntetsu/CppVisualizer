@@ -1,6 +1,25 @@
 # 引継ぎ
 
-## 0. 最新（2026-11-27。Phase 2 を終えたセッションから）
+## 0. 最新（2026-11-30。Phase 3 を終えたセッションから）
+
+**Phase 3（C の言語プロファイル）は済み**（[phase3-report.md](phase3-report.md)、ADR-006）。次のセッションは **Phase 4（C のアプリ）** から。
+
+- 式評価のビュー：配列を渡す所は `&arr[0]`、後置の演算子の左のポインタは `(&arr[0])[2]`。`&m[1][3]`。`static int`。解放し忘れはコンソールの最後の注意の行（画面の言語で）
+- 画面（JSVisualizer の作業ブランチ）・共通コアは変えていない（タグは `multilang-2026.11.27` のまま）
+- 撮影の道具に `--lang en`
+- テスト：`npm test` 417 件。わざと壊す確認 34 通り
+- 2026-11-30 に main を push した（Phase 2・3 のコミット）
+
+### 次のセッションの最初にやること（Phase 4）
+
+1. JavaVisualizer の Phase 4（マニュアル・デプロイ）の報告書と、`.github/workflows/deploy.yml` を読む（handoff 3 節の表）
+2. マニュアル（日本語・英語）。サンプルの一覧は `samples/c/samples.json`
+3. デプロイの仕組み（`…/CppVisualizer/c/`。push ではテストとビルドだけ、公開は手動）。**公開・リポジトリの公開設定の変更は、利用者に確認してから**
+4. Phase 3 の残り（[phase3-report.md](phase3-report.md) 4 節）は、授業で使ってみてから
+
+---
+
+## 0''''. Phase 2 を終えたとき（2026-11-27）
 
 **Phase 2（C のエンジンの MVP）は済み**（[phase2-report.md](phase2-report.md)）。次のセッションは **Phase 3（C の言語プロファイル）** から。
 

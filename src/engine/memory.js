@@ -307,6 +307,12 @@ export function pointee(p) {
     if (isArray(type)) {
       const es = Math.max(type.of.size, 1);
       const i = Math.floor(off / es);
+      // 配列のちょうど 1 つ先（ループの終わりの p < &m[1][3]）で、指す型が要素より小さいときは、最後の要素の中で 1 つ先と書く
+      // （&m[2] と書くと、行を指すポインタに見える。ADR-006）
+      if (i === type.length && off === i * es && type.length > 0 && !sameType(type.of, p.to) && isArray(type.of)) {
+        obj = obj[type.length - 1]; type = type.of; off -= (i - 1) * es; path += `[${i - 1}]`;
+        continue;
+      }
       if (i < 0 || i >= type.length) return { target: base, key: null, path: `${path}[${i}]`, outside: true };
       if (isArray(type.of) || isStruct(type.of)) {
         obj = obj[i]; type = type.of; off -= i * es; path += `[${i}]`;

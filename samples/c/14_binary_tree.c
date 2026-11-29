@@ -37,6 +37,15 @@ bool search(Node *tree, int value) {
     return search(tree->right, value);
 }
 
+void free_tree(Node *tree) {
+    if (tree == NULL) {
+        return;
+    }
+    free_tree(tree->left);
+    free_tree(tree->right);
+    free(tree);
+}
+
 int main(void) {
     Node *tree = NULL;
     int values[] = {5, 3, 8, 1, 4};
@@ -44,5 +53,6 @@ int main(void) {
         tree = insert(tree, values[i]);
     }
     printf("%d\n", search(tree, 4));
+    free_tree(tree);
     return 0;
 }

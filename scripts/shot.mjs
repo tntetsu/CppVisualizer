@@ -1,7 +1,7 @@
 /**
  * shot.mjs — C 版の 1 つの場面のスクリーンショット（docs/harness-plan.md 1-2）
  *
- *   node scripts/shot.mjs <サンプル | ファイル.c> [--human N] [--expr N] [--end] [--human-back N] [--tab memory] [-o 出力.png]
+ *   node scripts/shot.mjs <サンプル | ファイル.c> [--human N] [--expr N] [--end] [--human-back N] [--tab memory] [--lang en] [-o 出力.png]
  *
  * 例：node scripts/shot.mjs 30_pointers_swap --human 6 --tab memory -o /tmp/claude-xxx/swap.png
  *     node scripts/shot.mjs tests/cases/02_pointers.c --end --human-back 1 --tab memory
@@ -15,7 +15,7 @@ import { openSite } from './lib/c-page.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const TABS = ['state', 'trace', 'exectrace', 'subst', 'exprtrace', 'colorbox', 'heatmap', 'calltree', 'lifetime', 'controlflow', 'memory', 'objgraph'];
-const USAGE = '使い方：node scripts/shot.mjs <サンプル | ファイル.c> [--human N] [--expr N] [--end] [--human-back N] [--tab 名前] [-o 出力.png]';
+const USAGE = '使い方：node scripts/shot.mjs <サンプル | ファイル.c> [--human N] [--expr N] [--end] [--human-back N] [--tab 名前] [--lang ja|en] [-o 出力.png]';
 
 const args = process.argv.slice(2);
 const opt = (name, def = null) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
@@ -39,7 +39,7 @@ const site = await openSite({ port: 8162 });
 const page = await site.open({
   ...(existsSync(target) ? { code: readFileSync(target, 'utf8') } : { sample: target }),
   human: Number(opt('--human', 0)), expr: Number(opt('--expr', 0)), end: args.includes('--end'),
-  humanBack: Number(opt('--human-back', 0)), tab: opt('--tab'),
+  humanBack: Number(opt('--human-back', 0)), tab: opt('--tab'), lang: opt('--lang'),
 });
 await page.screenshot({ path: out });
 const step = await page.locator('#step-counter').textContent().catch(() => '');

@@ -10,6 +10,7 @@ import { parse } from './parse.js';
 import { check } from './check.js';
 import { evaluate, createRecorder, createRuntime } from './interpreter.js';
 import { CRuntimeError, CCompileError, CSyntaxError, ExitSignal } from './errors.js';
+import { typeName } from './types.js';
 
 /**
  * C のノード型の役割（共通コアの NodeCategories）
@@ -28,17 +29,48 @@ export const C_NODE_CATEGORIES = Object.freeze({
 
 /** malloc で確保して free していない領域（プログラムの終わりに知らせる） */
 function leaksOf(rt) {
-  return rt.alloc.heapBlocks.filter(b => !b.__c.freed).map(b => ({ bytes: b.__c.bytes, id: b.__c.id }));
+  return rt.alloc.heapBlocks.filter(b => !b.__c.freed)
+    .map(b => ({ bytes: b.__c.bytes, id: b.__c.id, line: b.__c.allocLine ?? null, type: typeName(b.__c.ctype) }));
+}
+
+/**
+ * 解放し忘れの知らせ（コンソールの warn の行。本物の出力 stdout とは別。ADR-006）。
+ * 本物の C は何も言わないが、AddressSanitizer の LeakSanitizer は終わりに知らせる。その文面に寄せる
+ * @param {'ja'|'en'} lang
+ */
+export function leakNotice(leaks, lang) {
+  const total = leaks.reduce((a, l) => a + l.bytes, 0);
+  // 同じ行・同じ型の領域はまとめる（13 行目の malloc の Node × 5）
+  const groups = [];
+  for (const l of leaks) {
+    const g = groups.find(x => x.line === l.line && x.type === l.type);
+    if (g) { g.count++; g.bytes += l.bytes; } else groups.push({ line: l.line, type: l.type, count: 1, bytes: l.bytes });
+  }
+  const shown = groups.slice(0, 3);
+  const more = groups.length > shown.length;
+  if (lang === 'en') {
+    const items = shown.map(g => `${g.count > 1 ? `${g.count} x ` : ''}${g.type} allocated at line ${g.line}`).join('; ');
+    return `warning: memory leak: ${total} bytes in ${leaks.length} block${leaks.length > 1 ? 's were' : ' was'} not freed (${items}${more ? '; …' : ''})`;
+  }
+  const items = shown.map(g => `${g.line} 行目の malloc で確保した ${g.type}${g.count > 1 ? ` × ${g.count}` : ''}`).join('、');
+  return `⚠ free していない領域が ${leaks.length} つあります（合わせて ${total} バイト）：${items}${more ? ' など' : ''}。使い終わった領域は free で解放します`;
+}
+
+/** プログラムが終わったとき、解放し忘れをコンソールの最後の行として足す */
+function noteLeaks(recorder, leaks, lang) {
+  if (!lang || !leaks.length || !recorder.trace.length) return;
+  recorder.consoleLogs.push({ atIndex: recorder.trace.length - 1, level: 'warn', text: leakNotice(leaks, lang) });
 }
 
 /**
  * C のソースを実行してトレースを作る。
  * @param {string} source
- * @param {{ maxSteps?: number, stdin?: string, lang?: 'c'|'cpp' }} [options]
+ * @param {{ maxSteps?: number, stdin?: string, lang?: 'c'|'cpp', leakNoticeLang?: 'ja'|'en'|null }} [options]
+ *   leakNoticeLang：解放し忘れをコンソールに知らせる言語（画面から。null なら知らせない）
  * @returns {{ ast, trace, consoleLogs, exitCode, stdout: number[], leaks }}
  * @throws {CSyntaxError|CCompileError|ExecutionError}
  */
-export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c' } = {}) {
+export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', leakNoticeLang = null } = {}) {
   const ast = parse(source, { lang });
   check(ast);
   const recorder = createRecorder(maxSteps);
@@ -48,7 +80,9 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c' } = {}
   } catch (e) {
     if (e instanceof ExitSignal) {
       rt.exitCode = e.code & 0xff;
-      return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks: leaksOf(rt) };
+      const leaks = leaksOf(rt);
+      noteLeaks(recorder, leaks, leakNoticeLang);
+      return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks };
     }
     let err = e;
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
@@ -60,7 +94,9 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c' } = {}
     ex.stdout = rt.stdout;
     throw ex;
   }
-  return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks: leaksOf(rt) };
+  const leaks = leaksOf(rt);
+  noteLeaks(recorder, leaks, leakNoticeLang);
+  return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks };
 }
 
 export class CDebugger extends TraceDebugger {
@@ -68,7 +104,7 @@ export class CDebugger extends TraceDebugger {
 
   constructor(source, options = {}) {
     const maxSteps = options.maxSteps ?? 100_000;
-    const { ast, trace, consoleLogs, exitCode, leaks } = runC(source, { maxSteps, stdin: options.stdin ?? '' });
+    const { ast, trace, consoleLogs, exitCode, leaks } = runC(source, { maxSteps, stdin: options.stdin ?? '', leakNoticeLang: options.leakNoticeLang ?? null });
     super({ source, trace, ast, consoleLogs, maxSteps });
     this.exitCode = exitCode;
     this.leaks = leaks;

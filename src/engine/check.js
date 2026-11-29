@@ -300,6 +300,7 @@ class Checker {
    */
   convertible(e, to, at, what, arg) {
     const from = decay(e.ctype);
+    if (isArray(e.ctype) && !e.isString) e.showDecayed = true;   // 先頭の要素へのポインタとして見せる（ADR-006）
     if (isPointer(to) && isPointer(from) && isVoid(from.to)) {
       // void * → T *：malloc などの戻り値なら、確保する領域の型にする（memory.js）
       let c = e;
@@ -372,6 +373,7 @@ class Checker {
         return info.type;
       }
       case 'MemberExpression': {
+        e.object.postfixOperand = true;   // 値を見せるときにかっこを付ける（ADR-006。interpreter.js の CRecorder）
         if (e.computed) {
           let a = this.rvalue(e.object), i = this.rvalue(e.property);
           if (isInteger(a) && isPointer(i)) { [a, i] = [i, a]; e.swapped = true; }
@@ -423,6 +425,7 @@ class Checker {
         return promote(t);
       }
       case 'UpdateExpression': {
+        if (!e.prefix) e.argument.postfixOperand = true;
         const t = this.lvalue(e.argument, e.operator);
         if (!isArith(t) && !isPointer(t)) throw this.error(`${e.operator} は数かポインタの変数に付けます`, e, `wrong type argument to ${e.operator === '++' ? 'increment' : 'decrement'}`);
         return t;
@@ -541,6 +544,7 @@ class Checker {
     }
     e.arguments.forEach((a, i) => {
       this.rvalue(a);
+      if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: e.callee.name });
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));

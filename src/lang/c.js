@@ -10,6 +10,7 @@ import { CChar, UNINIT, isPtr, pointee } from '../engine/memory.js';
 import { typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
+import { getLang } from 'js-visualizer/src/i18n.js';
 
 /** エラーの表示欄の文字列を表示言語に合わせる（JavaVisualizer の ADR-006 と同じ仕組み） */
 export function localizeCError(message, lang) {
@@ -41,6 +42,13 @@ function pointerText(p) {
   return `→${t.path}`;
 }
 
+/** 画面から使うデバッガー：解放し忘れを、画面の言語でコンソールに知らせる（ADR-006） */
+class CVisualizerDebugger extends CDebugger {
+  constructor(source, options = {}) {
+    super(source, { ...options, leakNoticeLang: getLang() });
+  }
+}
+
 /** C の値の見せ方（JSVisualizer の ValueModel） */
 export const cValueModel = {
   kind(v) {
@@ -69,7 +77,11 @@ export const cValueModel = {
     if (typeof v === 'number') return Number.isInteger(v) || !Number.isFinite(v) ? String(v) : String(v);
     if (typeof v === 'boolean') return String(v);
     if (v instanceof CChar) return charLiteral(v.code);
-    if (isPtr(v)) return pointerText(v);
+    if (isPtr(v)) {
+      // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
+      const text = pointerText(v);
+      return v.paren && /^[&→]/.test(text) ? `(${text})` : text;
+    }
     return String(v);
   },
   entries(v) {
@@ -122,7 +134,7 @@ export const cValueModel = {
 export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
   id: 'c',
   name: 'C',
-  Debugger: CDebugger,
+  Debugger: CVisualizerDebugger,
   ExecutionError,
   editorExtension: () => cpp(),
   supportsInput: true,

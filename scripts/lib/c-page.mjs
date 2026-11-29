@@ -6,7 +6,8 @@
  *   const page = await site.open({ code: 'int main(void) { … }', end: true, humanBack: 1, tab: 'memory' });
  *   await site.close();
  *
- * 場面：human（「人」の単位で進める回数）、expr（式の単位）、end（最後まで）、humanBack（そこから「人」の単位で戻る回数）
+ * 場面：human（「人」の単位で進める回数）、expr（式の単位）、end（最後まで）、humanBack（そこから「人」の単位で戻る回数）、
+ * lang（表示の言語 'ja' | 'en'）
  */
 import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
@@ -24,7 +25,7 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
   const browser = await chromium.launch();
   let n = 0;
 
-  async function open({ sample, code, human = 0, expr = 0, end = false, humanBack = 0, tab = null, stdin = '', viewport = { width: 1500, height: 950 } }) {
+  async function open({ sample, code, human = 0, expr = 0, end = false, humanBack = 0, tab = null, stdin = '', lang = null, viewport = { width: 1500, height: 950 } }) {
     let json = `samples/${sample}.json`;
     if (code !== undefined) {
       // 書いたプログラムは、配信している web/c/samples/ に一時的な JSON として置く（web/ は git に入らない）
@@ -36,6 +37,8 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
     page.errors = [];
     page.on('pageerror', e => page.errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') page.errors.push(m.text()); });
+    // 表示の言語（'ja' | 'en'）：画面が読む localStorage の設定（JSVisualizer の i18n.js）を先に入れておく
+    if (lang) await page.addInitScript((l) => localStorage.setItem('jsv-lang', l), lang);
     await page.goto(`http://127.0.0.1:${srv.port}/c/?code=${json}`, { waitUntil: 'networkidle' });
     if (stdin) await page.fill('textarea', stdin);
     await page.click('#btn-run');

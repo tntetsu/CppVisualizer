@@ -65,6 +65,12 @@ const MUTATIONS = [
   { name: 'static：呼び出しのたびに宣言を実行し直す', file: 'src/engine/interpreter.js',
     from: '（gcc も同じ）\n          if (s.localStatic) continue;', to: '（gcc も同じ）', test: 'tests/oracle.test.js' },
 
+  // C の値の見せ方の仕上げ（ADR-006）
+  { name: '見せ方：後置の演算子の左のポインタにかっこを付けない', file: 'src/engine/interpreter.js',
+    from: '    if (node.postfixOperand && isPtr(v)) v = { ...v, paren: true };', to: '', test: 'tests/adr-examples.test.js' },
+  { name: '見せ方：関数に渡す配列を先頭のポインタとして見せない', file: 'src/engine/interpreter.js',
+    from: '    if (node.showDecayed && Array.isArray(v) && v.__c) v = makePtr(v, 0, node.ctype.of);', to: '', test: 'tests/adr-examples.test.js' },
+
   // 構文エラーを gcc と同じ順で知らせる（ADR-001 の追記、Phase 2）
   { name: '構文エラー：誤りを含む文を探して関数の定義まで上がる（以前の不具合）', file: 'src/engine/parse.js',
     from: "    if (['CompoundStatement', 'ForStatement',", to: "    if (['ForStatementX',", test: 'tests/parse.test.js' },

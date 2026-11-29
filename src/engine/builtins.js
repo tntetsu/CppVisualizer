@@ -358,6 +358,7 @@ function allocate(ctx, size, fill) {
   const type = elem.kind === 'struct' && count === 1 ? elem : { kind: 'array', of: elem, length: count, size: count * elem.size, align: elem.align };
   const meta = rt.alloc.meta(type, 'heap', null);
   meta.bytes = n;
+  meta.allocLine = ctx.loc?.line ?? null;   // 解放し忘れの知らせに使う
   const block = makeStorage(type, fill, meta);
   rt.alloc.heapBlocks.push(block);
   return makePtr(block, 0, elem);
