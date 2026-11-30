@@ -45,7 +45,7 @@ function pointerText(p) {
 /** 画面から使うデバッガー：解放し忘れを、画面の言語でコンソールに知らせる（ADR-006） */
 class CVisualizerDebugger extends CDebugger {
   constructor(source, options = {}) {
-    super(source, { ...options, leakNoticeLang: getLang() });
+    super(source, { ...options, noticeLang: getLang() });
   }
 }
 
@@ -97,7 +97,7 @@ export const cValueModel = {
   label(v) {
     const c = v.__c;
     if (!c) return 'Object';
-    const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : '';
+    const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : c.leaked ? ' (not freed)' : '';
     const where = { heap: 'malloc ', rodata: 'string literal ' }[c.region] ?? '';
     return `${where}${typeName(c.ctype)}${freed}`;
   },
@@ -124,6 +124,9 @@ export const cValueModel = {
   embedded: (v) => isArr(v) || isStructVal(v),
   /** 解放した・スコープが終わった箱（薄く描く） */
   stale: (v) => !!(v?.__c?.freed || v?.__c?.dead),
+  // プログラムの終わりに、どこからも指されていないが描く箱（解放し忘れた malloc の領域）と、その見た目（ADR-006 の追記）
+  unreachable: (event) => event?.leaked ?? [],
+  leaked: (v) => !!v?.__c?.leaked,
 };
 
 /**

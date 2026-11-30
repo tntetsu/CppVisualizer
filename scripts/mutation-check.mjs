@@ -71,6 +71,14 @@ const MUTATIONS = [
   { name: '見せ方：関数に渡す配列を先頭のポインタとして見せない', file: 'src/engine/interpreter.js',
     from: '    if (node.showDecayed && Array.isArray(v) && v.__c) v = makePtr(v, 0, node.ctype.of);', to: '', test: 'tests/adr-examples.test.js' },
 
+  // 注意（ADR-007）
+  { name: '注意：使わない変数を見逃す', file: 'src/engine/notices.js',
+    from: "        this.add(notice(at, 'unused-variable', `unused variable '${name}'`, `変数 ${name} は使われていません`));", to: '', test: 'tests/notices.test.js' },
+  { name: '注意：++ を「使った」と数えない', file: 'src/engine/notices.js',
+    from: "        if (node.operator === '=') { this.store(node.left); this.walk(node.right); return; }", to: "        { this.store(node.left); this.walk(node.right); return; }", test: 'tests/notices.test.js' },
+  { name: '注意：字下げだけの本体を見逃す', file: 'src/engine/notices.js',
+    from: '          || (B.line > G.line && N.line > B.line && N.column === B.column)', to: '', test: 'tests/notices.test.js' },
+
   // 構文エラーを gcc と同じ順で知らせる（ADR-001 の追記、Phase 2）
   { name: '構文エラー：誤りを含む文を探して関数の定義まで上がる（以前の不具合）', file: 'src/engine/parse.js',
     from: "    if (['CompoundStatement', 'ForStatement',", to: "    if (['ForStatementX',", test: 'tests/parse.test.js' },

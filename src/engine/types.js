@@ -14,6 +14,14 @@ export class CType {
     this.kind = kind;
     Object.assign(this, props);
   }
+
+  /**
+   * JSON にするときは型の名前（struct Node の中の struct Node * のように、型は循環しうる）。
+   * 画面は変数の値を JSON にして変わったかを比べるので、ポインタの値が JSON にできないと、いつも「変わった」になる
+   */
+  toJSON() {
+    return typeName(this);
+  }
 }
 
 const INT_INFO = {

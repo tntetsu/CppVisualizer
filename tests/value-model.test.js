@@ -135,3 +135,15 @@ test('画面から使うデバッガー（言語プロファイルの Debugger�
   assert.equal(warn.length, 1);
   assert.match(warn[0].text, getLang() === 'en' ? /^warning: memory leak: 4 bytes in 1 block was not freed/ : /^⚠ free していない領域が 1 つあります/);
 });
+
+test('トレースの変数の値は JSON にできる（画面は値を JSON にして変わったかを比べる。構文木に循環を作らない）', async () => {
+  const { readdirSync, readFileSync, existsSync } = await import('node:fs');
+  const dir = new URL('../samples/c/', import.meta.url).pathname;
+  for (const f of readdirSync(dir).filter(x => x.endsWith('.c'))) {
+    const stdinFile = `${dir}${f.replace(/\.c$/, '.stdin')}`;
+    const dbg = new CDebugger(readFileSync(`${dir}${f}`, 'utf8'), { stdin: existsSync(stdinFile) ? readFileSync(stdinFile, 'utf8') : '' });
+    for (const e of dbg.trace.filter((_, i) => i % 25 === 0)) {
+      for (const env of e.frameEnvs) for (const [k, v] of Object.entries(env)) assert.doesNotThrow(() => JSON.stringify(v), `${f} の ${k}`);
+    }
+  }
+});

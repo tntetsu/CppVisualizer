@@ -71,3 +71,27 @@ test('ADR-005（画面）：連結リストのノードの next から、次の�
   assert.equal(await next.getAttribute('data-ref-heap'), bBox);
   assert.deepEqual(page.errors, []);
 });
+
+test('ADR-006 例 6（画面）：終わった時点で、解放し忘れた malloc の領域をヒープの側に色を付けて描く。解放した領域は描かない', async () => {
+  const code = '#include <stdlib.h>\ntypedef struct Node { int v; struct Node *next; } Node;\nint main(void) {\n    Node *head = NULL;\n    for (int i = 1; i <= 3; i++) {\n        Node *n = malloc(sizeof(Node));\n        n->v = i;\n        n->next = head;\n        head = n;\n    }\n    int *arr = malloc(4 * sizeof(int));\n    free(arr);\n    return 0;\n}\n';
+  const page = await site.open({ code, end: true, tab: 'memory' });
+  const leaked = page.locator('.mv-heap-content .mv-heap-obj--leaked');
+  assert.equal(await leaked.count(), 3);
+  assert.equal(await page.locator('.mv-heap-content .mv-heap-obj').count(), 3);   // free した arr は描かない
+  for (const t of await leaked.locator('.mv-heap-title').allTextContents()) assert.match(t, /malloc Node \(not freed\)$/);
+  assert.ok(await page.locator('svg.mv-arrows path.mv-arrow').count() >= 2, 'next の矢印が描かれていない');
+  assert.equal(await page.locator('.console-line--warn').count(), 1);
+  // 終わる前（return の文）では、まだ描かない
+  const before = await site.open({ code, end: true, humanBack: 1, tab: 'memory' });
+  assert.equal(await before.locator('.mv-heap-obj--leaked').count(), 0);
+  assert.deepEqual([...page.errors, ...before.errors], []);
+});
+
+test('ADR-007 例 1（画面）：注意は、コンソールの最初の行として、最初から見える', async () => {
+  const page = await site.open({ code: '#include <stdio.h>\nint main(void) {\n    int x = 0;\n    if (x = 1) {\n        printf("one\\n");\n    }\n    return 0;\n}\n', lang: 'ja' });
+  const warn = page.locator('.console-line--warn');
+  assert.equal(await warn.count(), 2);
+  assert.match(await warn.nth(0).textContent(), /^⚠ 注意（3行目）: 変数 x に値を入れていますが/);
+  assert.match(await warn.nth(1).textContent(), /^⚠ 注意（4行目）: if の条件で = を使っています/);
+  assert.deepEqual(page.errors, []);
+});

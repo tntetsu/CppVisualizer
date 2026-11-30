@@ -255,11 +255,46 @@ test('ADR-006 例 4：static の変数は、型の欄に static を付ける', (
 
 test('ADR-006 例 5：free しないで終わると、コンソールの最後に注意の行を足す（画面の言語で。本物の出力とは別）', () => {
   const src = '#include <stdio.h>\n#include <stdlib.h>\nint main(void) {\n    int *p = malloc(3 * sizeof(int));\n    p[0] = 1;\n    printf("%d\\n", p[0]);\n    return 0;\n}\n';
-  const ja = new CDebugger(src, { leakNoticeLang: 'ja' });
+  const ja = new CDebugger(src, { noticeLang: 'ja' });
   const last = ja.consoleLogs.at(-1);
   assert.equal(last.level, 'warn');
   assert.equal(last.text, '⚠ free していない領域が 1 つあります（合わせて 12 バイト）：4 行目の malloc で確保した int [3]。使い終わった領域は free で解放します');
-  assert.equal(new CDebugger(src, { leakNoticeLang: 'en' }).consoleLogs.at(-1).text, 'warning: memory leak: 12 bytes in 1 block was not freed (int [3] allocated at line 4)');
+  assert.equal(new CDebugger(src, { noticeLang: 'en' }).consoleLogs.at(-1).text, 'warning: memory leak: 12 bytes in 1 block was not freed (int [3] allocated at line 4)');
   assert.equal(stdout(src), '1\n');   // 本物の出力には入らない
   assert.equal(new CDebugger(src).consoleLogs.filter(l => l.level === 'warn').length, 0);   // 言語を渡さなければ知らせない（テスト・比較）
+});
+
+test('ADR-006 例 6：終わった時点の最後のイベントに、解放し忘れた箱（not freed）を持たせる。箱の中のポインタは複製どうしを指す', () => {
+  const src = '#include <stdlib.h>\ntypedef struct Node { int v; struct Node *next; } Node;\nint main(void) {\n    Node *head = NULL;\n    for (int i = 1; i <= 3; i++) {\n        Node *n = malloc(sizeof(Node));\n        n->v = i;\n        n->next = head;\n        head = n;\n    }\n    int *arr = malloc(4 * sizeof(int));\n    free(arr);\n    return 0;\n}\n';
+  const dbg = new CDebugger(src);
+  const leaked = vm.unreachable(dbg.trace.at(-1));
+  assert.equal(leaked.length, 3);
+  assert.deepEqual(leaked.map(b => vm.label(b)), Array(3).fill('malloc Node (not freed)'));
+  assert.ok(leaked.every(b => vm.leaked(b)));
+  assert.equal(vm.pointer(leaked[2].fields.next).target, leaked[1]);   // 3 つ目の next は 2 つ目の箱
+  assert.deepEqual(vm.unreachable(dbg.trace.at(-2)), []);                // 終わる前のイベントは持たない
+});
+
+// ── ADR-007（注意） ──
+
+const noticeLines = (src, lang = 'ja') => new CDebugger(src, { noticeLang: lang }).consoleLogs.filter(l => l.level === 'warn').map(l => l.text);
+
+test('ADR-007 例 1：if の条件の = は、止めずに注意としてコンソールの最初に見せる（本物と同じく実行する）', () => {
+  const src = prog('    int x = 0;\n    if (x = 1) {\n        printf("one\\n");\n    }\n    printf("%d\\n", x);');
+  assert.deepEqual(noticeLines(src), ['⚠ 注意（6行目）: if の条件で = を使っています。比べるなら == です（代入した値で調べるつもりなら、((x = …)) のようにかっこを 2 重にします）']);
+  assert.deepEqual(noticeLines(src, 'en'), ['warning (line 6): suggest parentheses around assignment used as truth value']);
+  assert.equal(stdout(src), 'one\n1\n');
+});
+
+test('ADR-007 例 2：if (…); と、字下げだけで本体にしたつもりの文', () => {
+  const src = prog('    int x = 0;\n    if (x > 1);\n        printf("c\\n");\n    if (x > 1)\n        printf("a\\n");\n        printf("b\\n");');
+  assert.deepEqual(noticeLines(src), [
+    '⚠ 注意（6行目）: if (…) のすぐあとの「;」が本体です。次の文は、条件に関係なく実行されます',
+    '⚠ 注意（8行目）: if の本体は次の 1 文だけです。字下げされた次の文は、条件に関係なく実行されます（2 文以上を本体にするなら { } で囲みます）',
+  ]);
+  assert.equal(stdout(src), 'c\nb\n');
+});
+
+test('ADR-007 例 3：使わない変数', () => {
+  assert.deepEqual(noticeLines(prog('    int unused = 1;')), ['⚠ 注意（5行目）: 変数 unused は使われていません']);
 });

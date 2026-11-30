@@ -90,7 +90,7 @@ class Checker {
   functionDef(fn) {
     this.fn = fn;
     this.scopes.push(new Map());
-    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype }, p);
+    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam }, p);
     this.block(fn.body, true);
     this.scopes.pop();
     this.fn = null;
@@ -103,7 +103,11 @@ class Checker {
         throw this.error(`struct ${d.ctype.tag} の中身（フィールド）が定義されていません`, d, `storage size of '${d.id.name}' isn't known`);
       }
       // 初期化子の中では、宣言した変数がもう見える（int x = x; は C では正しいが値は不定）
-      this.declare(d.id.name, { kind: 'var', type: d.ctype }, d);
+      // node・local・isStatic：注意（使わない変数など。notices.js）に使う
+      // 構文木から循環しないよう、宣言のノードでなく名前と位置を持つ（画面は値を JSON にして比べる。変数を指すポインタは
+      // スコープ → 関数 → 構文木をたどる）
+      d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
+      this.declare(d.id.name, d.binding, d);
       if (d.init) this.initializer(d.init, d.ctype, d);
     }
   }
@@ -369,6 +373,7 @@ class Checker {
         }
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
         if (info.kind === 'func') { e.funcName = e.name; return info.type; }
+        e.binding = info;   // どの宣言の名前か（notices.js が使う）
         e.lvalue = true;
         return info.type;
       }

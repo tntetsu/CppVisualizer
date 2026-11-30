@@ -27,7 +27,7 @@
 | リポジトリ | 役割 | CppVisualizer との関係 |
 |---|---|---|
 | [../JavaVisualizer](../JavaVisualizer) | Java 版（いちばん新しい先行例） | **第一の手本**。構成・テスト・スクリプト・CI・文書の作りは、JavaVisualizer のものを写して C/C++ 用に直す（下の「JavaVisualizer の手本」） |
-| [../PyVisualizer](../PyVisualizer) | Python 版（最初の先行例） | 多言語化の全体の計画（`docs/multilang-plan.md`）と、JS 版の画面の比較（`scripts/capture-js-dom.mjs`）がある |
+| [../PyVisualizer](../PyVisualizer) | Python 版（最初の先行例） | 多言語化の全体の計画（`docs/multilang-plan.md`）がある。画面を変えたとき、Python 版の画面と比べる（`scripts/check-siblings.mjs`） |
 | [../JSInterpreter](../JSInterpreter) | JS のインタプリタ | 共通コア `js-interpreter/core` を使う（作業ブランチ `feature/interp-core`、worktree `../JSInterpreter-core`） |
 | [../JSVisualizer](../JSVisualizer) | JS 版のサイト（画面とビュー） | 画面を言語プロファイルで共有する（作業ブランチ `feature/multilang`、worktree `../JSVisualizer-multilang`） |
 | [../BhvVisualizer](../BhvVisualizer) | 学習ログの収集・分析（Firebase） | 授業で本番稼働中。学期中は触らない |
@@ -43,9 +43,9 @@ Visualizer のファミリーと、その記事・論文・ノートのリポジ
 JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30〜2027 年 1 月）で本番稼働中。BhvVisualizer は JSVisualizer の公開版を `<iframe>` で埋め込んでいるため、JSVisualizer の main への push はその日のうちに学生の画面を変える。
 
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**（**hook が強制する**：`.claude/hooks/protect-production.py` が `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` の書き換えを止める。HAR-007）。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
-- 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる（`node scripts/check-siblings.mjs` が 3 つをまとめて比べる。タグを付ける前に hook が印を照らし合わせる）：JS 版の画面（PyVisualizer の `scripts/capture-js-dom.mjs` で、変更前後のビルドの画面の HTML を比べる）、Python 版（PyVisualizer のテスト）、Java 版（JavaVisualizer の `npm test` と `npm run test:dom`）
+- 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる（`node scripts/check-siblings.mjs` が変更前後のビルドの画面の HTML を比べる。ふだんは JS 版と、変更したファイルがその言語だけの機能を使う言語だけ。タグを付ける前は `--all` で 3 つすべてと比べ、hook が印を照らし合わせる。HAR-015）：JS 版の画面、Python 版の画面、Java 版の画面
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-27 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.27`（CppVisualizer の Phase 1。C のメモリの見せ方、ADR-056）。CppVisualizer の CI（Phase 4 で作る）はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-30 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.30`（CppVisualizer の Phase 1 の C のメモリの見せ方と、Phase 3 の解放し忘れた箱。ADR-056 とその追記）。CppVisualizer の CI（Phase 4 で作る）はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
 
 ### ハーネス（[docs/harness/](docs/harness/README.md)、計画は [docs/harness-plan.md](docs/harness-plan.md)）
@@ -95,7 +95,7 @@ node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのス
 node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o 出力.png   # 1 つの場面の撮影（ポート 8162）
 npm run doctor                  # 開発環境の点検（gcc・gdb・兄弟の worktree・Chromium）
 npm run mutation:check          # わざと壊して、テストが見つけるか（テスト・hook を変えたら。約 5 分）
-node scripts/check-siblings.mjs # 画面を変えたとき、JS・Python・Java の画面が変わらないか（約 1 時間）
+node scripts/check-siblings.mjs # 画面を変えたとき、JS 版（と関係する言語）の画面が変わらないか。--all で 3 つすべて（タグの前）
 gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解。tests/tools/gcc-oracle.js と同じオプション）
 ```
 

@@ -277,3 +277,41 @@ test('場面の撮影は、誤った使い方（--help・ないサンプル・�
   }
   assert.equal(spawnSync('git', ['status', '--porcelain', '--', 'shot.png'], { cwd: ROOT, encoding: 'utf8' }).stdout, '');
 });
+
+// ── 画面の比較を速くする（HAR-015） ──
+
+test('表示が落ち着くまで待つ取り込みは、2 段の requestAnimationFrame で遅れて描かれる表示を取りこぼさない', async () => {
+  const { chromium } = await import('playwright');
+  const { settledSnapshotScript } = await import('../scripts/lib/dom-capture.mjs');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="view-container">before</div><div id="step-counter">1</div>');
+    // メモリのビューの矢印・タイムラインのように、2 フレームあとに描く
+    await page.evaluate(() => requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('#view-container').textContent = 'after'; })));
+    const s = await page.evaluate(settledSnapshotScript());
+    assert.equal(s.view, 'after');
+    assert.equal(s.unsettled, undefined);
+    // ずっと変わり続ける表示は、上限で打ち切って印を付ける
+    await page.evaluate(() => { let n = 0; const tick = () => { document.querySelector('#view-container').textContent = String(n++); requestAnimationFrame(tick); }; tick(); });
+    assert.equal((await page.evaluate(settledSnapshotScript(300))).unsettled, true);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('比べる言語の選び方：JS 版はいつも、ほかの言語はその言語だけの機能を変更したファイルの（注釈でない）コードが使うときだけ', async () => {
+  const { selectSiblings, distinctiveFeatures } = await import('../scripts/lib/sibling-select.mjs');
+  const index = '/**\n * @property {Function} Debugger x\n * @property {boolean} [padMapping] x\n * @property {(v) => boolean} [onHeap] x\n */\nexport const x = 1;\n';
+  const js = 'export const p = {\n  Debugger: D,\n};\n';
+  const features = {
+    py: distinctiveFeatures(index, 'export const p = {\n  Debugger: D,\n  padMapping: false,\n  en: 1,\n};\n', js),
+    java: distinctiveFeatures(index, 'export const p = {\n  Debugger: D,\n  onHeap: (v) => true,\n};\n', js),
+  };
+  assert.deepEqual([...features.py], ['padMapping']);   // 文書にない en は数えない。JS 版にもある Debugger も数えない
+  const pick = (changed) => [...selectSiblings(changed, features).langs].sort();
+  assert.deepEqual(pick([{ path: 'src/views/a.js', text: 'const f = () => vm().onHeap?.(v);' }]), ['java', 'js']);
+  assert.deepEqual(pick([{ path: 'src/views/a.js', text: '// onHeap はここでは使わない\nconst y = 1;' }]), ['js']);
+  assert.deepEqual(pick([{ path: 'src/lang/index.js', text: index }]), ['js']);
+  assert.deepEqual(pick([{ path: 'web/index.html', text: '<div></div>' }]), ['java', 'js', 'py']);
+});

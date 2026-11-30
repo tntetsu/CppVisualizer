@@ -74,3 +74,25 @@ export function firstGccError(stderr) {
   const m = stderr.match(/main\.c:(\d+):(\d+): error: (.*)/);
   return m ? { line: Number(m[1]), message: m[3] } : null;
 }
+
+/**
+ * gcc の警告を、実際にコンパイルして集める（-Wreturn-type などは -fsyntax-only では出ない）。
+ * { line, message, flag }（flag は [-Wparentheses] の parentheses）の列。結果は tests/.cache/ に残す
+ */
+export function gccCompileWarnings(source, flags = ['-Wall']) {
+  const key = createHash('sha256').update(['cwarn-v1', ...GCC_FLAGS, ...flags].join(' ')).update('\0').update(source).digest('hex').slice(0, 24);
+  mkdirSync(CACHE, { recursive: true });
+  const cacheFile = join(CACHE, `gcccw-${key}.json`);
+  if (existsSync(cacheFile)) return JSON.parse(readFileSync(cacheFile, 'utf8'));
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-'));
+  try {
+    writeFileSync(join(dir, 'main.c'), source);
+    const cc = spawnSync('gcc', ['-std=c17', '-O0', ...flags, '-c', '-o', join(dir, 'main.o'), join(dir, 'main.c')], { encoding: 'utf8' });
+    const out = [...cc.stderr.matchAll(/main\.c:(\d+):\d+: warning: (.*?) \[-W([\w-]+)=?\]$/gm)]
+      .map(m => ({ line: Number(m[1]), message: m[2].replace(/[‘’]/g, "'"), flag: m[3] }));
+    writeFileSync(cacheFile, JSON.stringify(out));
+    return out;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

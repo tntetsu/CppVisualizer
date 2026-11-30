@@ -8,9 +8,10 @@
 import { TraceDebugger, ExecutionError, finalizePartialTrace } from 'js-interpreter/core';
 import { parse } from './parse.js';
 import { check } from './check.js';
-import { evaluate, createRecorder, createRuntime } from './interpreter.js';
+import { evaluate, createRecorder, createRuntime, cloneValue } from './interpreter.js';
 import { CRuntimeError, CCompileError, CSyntaxError, ExitSignal } from './errors.js';
 import { typeName } from './types.js';
+import { collectNotices, noticeText } from './notices.js';
 
 /**
  * C のノード型の役割（共通コアの NodeCategories）
@@ -56,6 +57,19 @@ export function leakNotice(leaks, lang) {
   return `⚠ free していない領域が ${leaks.length} つあります（合わせて ${total} バイト）：${items}${more ? ' など' : ''}。使い終わった領域は free で解放します`;
 }
 
+/**
+ * プログラムが終わったとき、解放し忘れた箱を最後のイベントに持たせる（メモリのビューが描く。ADR-006 の追記）。
+ * 複製は 1 つの対応表で作るので、箱の中のポインタ（連結リストの next）は、複製した箱どうしを指す
+ */
+function attachLeaked(recorder, rt) {
+  const last = recorder.trace.at(-1);
+  const blocks = rt.alloc.heapBlocks.filter(b => !b.__c.freed);
+  if (!last || !blocks.length) return;
+  const seen = new WeakMap();
+  last.leaked = blocks.map(b => cloneValue(b, seen));
+  for (const c of last.leaked) c.__c = { ...c.__c, leaked: true };
+}
+
 /** プログラムが終わったとき、解放し忘れをコンソールの最後の行として足す */
 function noteLeaks(recorder, leaks, lang) {
   if (!lang || !leaks.length || !recorder.trace.length) return;
@@ -65,15 +79,18 @@ function noteLeaks(recorder, leaks, lang) {
 /**
  * C のソースを実行してトレースを作る。
  * @param {string} source
- * @param {{ maxSteps?: number, stdin?: string, lang?: 'c'|'cpp', leakNoticeLang?: 'ja'|'en'|null }} [options]
- *   leakNoticeLang：解放し忘れをコンソールに知らせる言語（画面から。null なら知らせない）
+ * @param {{ maxSteps?: number, stdin?: string, lang?: 'c'|'cpp', noticeLang?: 'ja'|'en'|null }} [options]
+ *   noticeLang：注意（ADR-007）と解放し忘れ（ADR-006）をコンソールに知らせる言語（画面から。null なら知らせない）
  * @returns {{ ast, trace, consoleLogs, exitCode, stdout: number[], leaks }}
  * @throws {CSyntaxError|CCompileError|ExecutionError}
  */
-export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', leakNoticeLang = null } = {}) {
+export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', noticeLang = null } = {}) {
   const ast = parse(source, { lang });
   check(ast);
+  const notices = collectNotices(ast);
   const recorder = createRecorder(maxSteps);
+  // 注意（gcc が警告するが止めない書き方。ADR-007）は、コンソールの最初の行として、最初のステップから見せる
+  if (noticeLang) for (const n of notices) recorder.consoleLogs.push({ atIndex: 0, level: 'warn', text: noticeText(n, noticeLang) });
   const rt = createRuntime(recorder, ast, { stdin });
   try {
     evaluate(ast, rt.global, rt, 0, 0);
@@ -81,7 +98,8 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', leakN
     if (e instanceof ExitSignal) {
       rt.exitCode = e.code & 0xff;
       const leaks = leaksOf(rt);
-      noteLeaks(recorder, leaks, leakNoticeLang);
+      noteLeaks(recorder, leaks, noticeLang);
+      attachLeaked(recorder, rt);
       return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks };
     }
     let err = e;
@@ -95,7 +113,8 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', leakN
     throw ex;
   }
   const leaks = leaksOf(rt);
-  noteLeaks(recorder, leaks, leakNoticeLang);
+  noteLeaks(recorder, leaks, noticeLang);
+  attachLeaked(recorder, rt);
   return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks };
 }
 
@@ -104,7 +123,7 @@ export class CDebugger extends TraceDebugger {
 
   constructor(source, options = {}) {
     const maxSteps = options.maxSteps ?? 100_000;
-    const { ast, trace, consoleLogs, exitCode, leaks } = runC(source, { maxSteps, stdin: options.stdin ?? '', leakNoticeLang: options.leakNoticeLang ?? null });
+    const { ast, trace, consoleLogs, exitCode, leaks } = runC(source, { maxSteps, stdin: options.stdin ?? '', noticeLang: options.noticeLang ?? null });
     super({ source, trace, ast, consoleLogs, maxSteps });
     this.exitCode = exitCode;
     this.leaks = leaks;

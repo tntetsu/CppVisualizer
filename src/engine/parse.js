@@ -916,8 +916,9 @@ class Converter {
       }
       let { name, type } = this.declarator(pk[di], base);
       // 配列の引数はポインタ（int a[] → int *a、int m[][3] → int (*m)[3]）
-      if (isArray(type)) type = ptr(type.of);
-      params.push({ name, type, loc: ctx.pm.loc(pk[di].from) });
+      const arrayParam = isArray(type);   // int a[] と書いた（sizeof(a) の注意に使う）
+      if (arrayParam) type = ptr(type.of);
+      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam });
     }
     return { params, variadic };
   }
@@ -942,7 +943,7 @@ class Converter {
     body.functionBody = true;
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
-      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc })),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam })),
       ctype: d.type,
       returnType: d.type.ret,
       variadic: d.variadic,

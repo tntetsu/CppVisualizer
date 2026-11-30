@@ -49,3 +49,12 @@ npm run mutation:check      # 34 通り
 node scripts/shot.mjs 05_bubble_sort --human 20 --tab exprtrace -o 出力.png    # (&arr[0])[2]
 node scripts/shot.mjs 12_static_local --human 11 --tab memory --lang en -o 出力.png
 ```
+
+## 追記（2026-11-30）：注意と、解放し忘れた領域の描き方
+
+報告書の 4 節に残した 2 つを、利用者の依頼で続けて行った。
+
+- **注意**（[ADR-007](adr/ADR-007-notices.md)）：gcc が `-Wall` で警告するが意味は決まっている書き方（`if (x = 1)`・`if (…);`・字下げだけの本体・使わない変数・値を返さずに終わる関数など 12 種）を、実行は止めずに、コンソールの最初の行として見せる。行と英語の文面は gcc の警告と同じ（`tests/notices.test.js` が `tests/notices/` の 13 本・サンプル・比較のケースで比べる）
+- **解放し忘れた領域**（ADR-006 の追記）：終わった時点のメモリのビューで、どこからも指されていない `malloc` の領域を、オレンジの枠と `(not freed)` で描く。画面（JSVisualizer の作業ブランチ）に、言語プロファイルの省略できる関数 `unreachable`・`leaked` を足した。JS・Python・Java の画面が変わらないことを `scripts/check-siblings.mjs` で確かめ、タグを付けた
+- **見つけて直した不具合**：画面は変数の値を JSON にして「変わった」かを比べるが、自分自身を指す構造体の型（`struct Node *next`）が循環していて JSON にできず、連結リスト・二分木のポインタがいつも「変わった」と印を付けられていた（Phase 0 から）。型を JSON にするときは型の名前にした。全サンプルの値が JSON にできることをテストにした（`tests/value-model.test.js`）
+- `npm test` 499 件。わざと壊す確認 37 通り
