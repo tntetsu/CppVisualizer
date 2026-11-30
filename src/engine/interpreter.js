@@ -432,7 +432,15 @@ function store(p, type, v, loc) {
 function addrOf(node, env, rt, d, cd) {
   const ev = (n) => rv(n, env, rt, d, cd);
   // 参照を返す関数の呼び出し（first(v) = 5・v[i] = 5・(a += b)。Phase 8）：返した参照の場所
-  if (node.refReturn) return (node.opCall ? callOperator(node, env, rt, d, cd) : call(node, env, rt, d, cd)).ptr;
+  // 式評価のビューには、呼び出しの結果として、返した場所のいまの値を見せる（ADR-013 例 4）
+  if (node.refReturn) {
+    let p = null;
+    rt.recorder.record(node, env, d, cd, () => {
+      p = (node.opCall ? callOperator(node, env, rt, d, cd) : call(node, env, rt, d, cd)).ptr;
+      return locate(p, node.ctype, node.loc).get();
+    });
+    return p;
+  }
   switch (node.type) {
     case 'Identifier': {
       if (node.thisField) {   // メンバー関数の中のフィールド（this->count）

@@ -673,6 +673,21 @@ test('ADR-012 例 5：式評価で cout << endl の endl は endl と書く（�
   assert.equal(vm.literal(ev.value), 'endl');
 });
 
+test('ADR-013 例 4：式評価で、代入の左辺の参照を返す呼び出し（first(v) += 5・p[0] = 7）にも、呼び出しの結果の値の行が出る', () => {
+  const pre = '#include <vector>\nint &first(vector<int> &v) {\n    return v[0];\n}\nclass Vec {\n    int x;\npublic:\n    Vec(int a) : x(a) {}\n    int &operator[](int i) {\n        return x;\n    }\n};';
+  const src = cppProg('    vector<int> v = {1, 2};\n    first(v) = 10;\n    first(v) += 5;\n    int &r = first(v);\n    Vec p(3);\n    p[0] = 7;', pre);
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const main = dbg.trace.filter(e => e.callStack.length === 1 && e.phase === 'exit');
+  const callRow = (code, type = 'CallExpression') => {
+    const line = src.split('\n').findIndex(l => l.trim() === code) + 1;
+    return main.find(e => e.loc.line === line && e.nodeType === type);
+  };
+  assert.equal(vm.literal(callRow('first(v) = 10;').value), '1');
+  assert.equal(vm.literal(callRow('first(v) += 5;').value), '10');
+  assert.equal(vm.literal(callRow('int &r = first(v);').value), '15');
+  assert.equal(vm.literal(callRow('p[0] = 7;', 'MemberExpression').value), '3');   // 値として読む p[0] と同じ形の行
+});
+
 // ── ADR-011 の追記：紛らわしい構文エラーを直す（メンバーの初期値・空の { }・初期化つきのキャプチャ） ──
 
 test('ADR-011 例 8：メンバーの初期値（int count = 10;）は、コンストラクタの初期化子の並びになければ使われる', () => {

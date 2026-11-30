@@ -23,6 +23,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
 | 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残った課題」「影響」で他のリポジトリに触れる行は台帳の番号を書く（HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
+| 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更（引継ぎに触れないコミット・作業中のファイル）より古ければ、終わらせずに引継ぎを書かせる（HAR-020） | `tests/harness.test.js` |
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節と画像がそろっている。サンプルの数が合っている | テスト（Phase 4） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の処理系と同じに動く | テスト（gcc・gdb・UBSan と比べる） | `tests/oracle.test.js` ほか |
 
@@ -55,6 +56,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [017](HAR-017-esbuild-server-left-running.md) | 画面の回帰テストが終わったあとも esbuild の配信のサーバーが残り、ポートとパイプを握って `npm run test:dom \| tail` が終わらなかった | `capture-dom.mjs`・`site-dom-compare.mjs`・`js-dom-compare.mjs` が抜ける前にサーバーを止める、`tests/harness.test.js` | 済み |
 | [018](HAR-018-unsequenced-calls-in-cases.md) | 本物と比べるケースに、引数の中で 2 つの関数を呼ぶ式（評価の順が未規定）を 2 度書き、gdb との比較が失敗した | `tests/eval-order.test.js`（比べるプログラムの構文木を調べる） | 済み |
 | [019](HAR-019-manual-language-drift.md) | マニュアルの日本語版だけ、「まだ使えないもの」の直し漏れが残ったまま公開した | `tests/manual.test.js`（使える範囲の表の各行のコードが日本語版と英語版で同じ） | 済み |
+| [020](HAR-020-handoff-at-session-end.md) | 引継ぎは、利用者が頼んだときや Phase の終わりにしか書いておらず、頼まずにセッションを終えると続きができなかった | Stop の hook `handoff-gate.py`・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 

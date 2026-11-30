@@ -321,7 +321,7 @@ test('比べる言語の選び方：JS 版はいつも、ほかの言語はそ�
 
 // ── 他のリポジトリに関わる課題の台帳（HAR-016） ──
 
-import { mkdtempSync as mkdtemp2, rmSync as rm2, writeFileSync as write2 } from 'node:fs';
+import { mkdtempSync as mkdtemp2, rmSync as rm2, writeFileSync as write2, utimesSync as utimes2, mkdirSync as mkdir2 } from 'node:fs';
 import { tmpdir as tmp2 } from 'node:os';
 
 test('セッションの始まりに、台帳から、このリポジトリに関係する「まだ」の項目だけを見せる', (t) => {
@@ -343,6 +343,63 @@ test('セッションの始まりに、台帳から、このリポジトリに�
   const none = run(join(dir, 'nothing'));
   assert.equal(none.status, 0);
   assert.equal(none.stdout, '');
+});
+
+// HAR-020：セッションの終わりに引継ぎを書かずに終わると、次のセッションで続きができない
+test('HAR-020：応答を終える所で、引継ぎが最後の変更（引継ぎに触れないコミット・作業中のファイル）より古ければ止める', (t) => {
+  const dir = mkdtemp2(join(tmp2(), 'cppv-handoff-'));
+  t.after(() => rm2(dir, { recursive: true, force: true }));
+  const g = (...args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const at = (rel, sec) => utimes2(join(dir, rel), sec, sec);
+  const stop = (input = {}) => {
+    const r = spawnSync('python3', [join(HOOKS, 'handoff-gate.py')], { input: JSON.stringify({ cwd: dir, ...input }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  mkdir2(join(dir, 'docs'));
+  mkdir2(join(dir, 'src'));
+  write2(join(dir, 'docs/handoff.md'), '# 引継ぎ\n');
+  write2(join(dir, 'src/a.js'), '1\n');
+  g('init', '-q'); g('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '.');
+  g('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init');
+  // 引継ぎに触れたコミットが最新・作業ツリーがきれい：止めない
+  assert.equal(stop(), null);
+  // 作業中のファイルが引継ぎより新しい：止める
+  at('docs/handoff.md', now - 100);
+  write2(join(dir, 'src/a.js'), '2\n'); at('src/a.js', now - 50);
+  const b = stop();
+  assert.equal(b.decision, 'block');
+  assert.match(b.reason, /src\/a\.js/);
+  assert.match(b.reason, /docs\/handoff\.md/);
+  // 止めたあとの 2 度目は止めない（回り続けない）
+  assert.equal(stop({ stop_hook_active: true }), null);
+  // 未追跡のファイルも見る。.harness/ の印は見ない
+  at('docs/handoff.md', now - 10);
+  assert.equal(stop(), null);
+  mkdir2(join(dir, '.harness'));
+  write2(join(dir, '.harness/x.json'), '{}');
+  assert.equal(stop(), null);
+  write2(join(dir, 'src/b.js'), '3\n');
+  assert.match(stop().reason, /src\/b\.js/);
+  // 引継ぎに触れないコミットが、引継ぎより新しい：止める
+  g('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', 'src');
+  g('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'feat: x');
+  at('docs/handoff.md', now - 1000);
+  assert.match(stop().reason, /コミット（.*feat: x）/);
+  // 引継ぎを書き直せば通る
+  at('docs/handoff.md', now + 10);
+  assert.equal(stop(), null);
+  // git のリポジトリでなければ何もしない
+  const plain = mkdtemp2(join(tmp2(), 'cppv-plain-'));
+  t.after(() => rm2(plain, { recursive: true, force: true }));
+  const r = spawnSync('python3', [join(HOOKS, 'handoff-gate.py')], { input: '{}', encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: plain } });
+  assert.equal(r.stdout, '');
+});
+
+test('設定が handoff-gate を応答を終える所（Stop）に登録している', () => {
+  const s = JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
+  assert.ok(s.hooks.Stop.flatMap(e => e.hooks.map(h => h.command)).some(c => c.includes('handoff-gate.py')));
 });
 
 // HAR-017：配信のサーバーを止めずに抜けると、esbuild のプロセスが残ってポートとパイプを握る

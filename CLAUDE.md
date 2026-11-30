@@ -52,6 +52,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 
 - ルールは、できるだけ文章でなく仕組み（hooks・権限・テスト・CI）で強制する。どのルールをどの仕組みが強制しているかは [docs/harness/README.md](docs/harness/README.md) の表
 - **他のリポジトリに回す課題**（直す先が別のリポジトリ、または他の言語の画面に及ぶので、その場で決めないもの）は、報告書に書くだけで終わらせず、台帳 [../agentic-coding-notes/cross-repo/](../agentic-coding-notes/cross-repo/README.md) に 1 件 1 ファイルで載せ、報告書・ADR からは番号（`XR-NNN`）で指す。セッションの始まりに hook が関係する「まだ」の項目を見せる。直したら台帳の項目を `done` にする（**テストが強制する**：`tests/docs.test.js`。HAR-016）
+- **引継ぎは、頼まれなくても応答を終える前に今の状態にする**（利用者がいつセッションを終えても、次のセッションで続きができるように）。[docs/handoff.md](docs/handoff.md) の「0. 最新」の「今の状態」に、済んだこと・コミットしていない変更・push や公開の有無・確認待ちのこと・次にやることを書く（**hook が強制する**：Stop の hook `.claude/hooks/handoff-gate.py` が、引継ぎが最後の変更より古ければ応答を終わらせない。HAR-020）
 - **失敗が起きたら、指示を足すだけで済ませない**。その回のうちにハーネス（テスト・スクリプト・hooks・CI）の側を直し、`docs/harness/HAR-NNN-*.md` に記録する（起きた失敗・変えた仕組み・確かめ方）
 - hook に止められたら、返された理由に従う（回り道をして同じことをしない）。hook の判定が誤っているときは、hook を直し、`tests/harness.test.js` に例を足す
 - CI（`.github/workflows/ci.yml`）は push・プルリクエストで `npm run coverage:check` を流す（手動で実行したときだけ、GitHub Pages に公開する。公開は利用者に確認してから）。兄弟リポジトリのタグを上げたら、CI の `env` も上げる（`tests/harness.test.js` が CLAUDE.md との食い違いを調べる）
