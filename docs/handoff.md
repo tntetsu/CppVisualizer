@@ -1,6 +1,26 @@
 # 引継ぎ
 
-## 0. 最新（2026-11-30。Phase 3 を終えたセッションから）
+## 0. 最新（2026-11-30。Phase 4 を終えたセッションから）
+
+**Phase 4（C のアプリ）は済み**（[phase4-report.md](phase4-report.md)）。次は **公開の判断** と **Phase 5（C++）**。
+
+- マニュアル：`manual/c/manual.html`・`manual.en.html`、画像 21 枚 × 2 言語（`manual/c/ja`・`en`）。撮り直しは `node scripts/capture-manual-screenshots.mjs`（ポート 8163）。ビルドが `web/c/` にコピーし、画面の「?」が開く
+- 形のテスト `tests/manual.test.js`（画像・リンク切れ、日英の節と画像の並び、サンプルの数）
+- README（日本語・英語）
+- 公開の仕組み：`ci.yml` に、手動で実行したとき（workflow_dispatch）だけ `web/` を GitHub Pages に公開するジョブを足した。サイトの直下は、C++ 版ができるまで `c/` へ移る案内のページ（`scripts/build.mjs`）
+- 全 25 本 × 全タブでブラウザのエラー 0 件。テスト：`npm test` 509 件
+- 画面・共通コアは変えていない（タグは `multilang-2026.11.30` のまま）
+
+### 次のセッションの最初にやること
+
+1. **公開するかを利用者に確かめる**（リポジトリは非公開。GitHub Pages には公開が要る）。公開するなら：リポジトリを公開 → Settings の Pages で公開元を GitHub Actions に → `gh workflow run ci.yml`（hook が確認を求める）→ https://tntetsu.github.io/CppVisualizer/c/ を開いて確かめる。PyVisualizer の `docs/multilang-plan.md` 4.3 節からこのリポジトリの計画書へのリンクを足す（PyVisualizer の main を変えるので、確認してから）
+2. Phase 5（C++）の前に：関数へのポインタ（`qsort`）を入れるかの検討（開発計画書 5 節）
+3. Phase 5：開発計画書 1 節の C++ の範囲。サイトは `web/`（直下）。`scripts/build.mjs` の `SITES` に C++ を足すと、直下の案内のページは作られなくなる（`web/app.bundle.js` があるとき）。マニュアルは `manual/cpp/` に
+4. 残った課題（phase4-report 6 節）：HEAP の箱の番号が確保した順でない（画面の変更）、`(→[0])[i]` の読みやすさ
+
+---
+
+## 0'''''. Phase 3 を終えたとき（2026-11-30）
 
 **Phase 3（C の言語プロファイル）は済み**（[phase3-report.md](phase3-report.md)、ADR-006）。次のセッションは **Phase 4（C のアプリ）** から。
 

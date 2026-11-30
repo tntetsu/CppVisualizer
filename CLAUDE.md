@@ -20,7 +20,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。あわせて**ハーネスエンジニアリング**（agentic-coding-notes の 07 章の H1〜H4）の段階 A〜C を済ませた（[docs/harness-plan.md](docs/harness-plan.md)・[docs/harness/](docs/harness/README.md)。hooks・CI・印・わざと壊す確認・画面の DOM のテスト）。**Phase 2（C のエンジンの MVP）済み（2026-11-27）**：MVP の範囲の C が、本物の gcc・gdb との比較（出力・変数の状態・エラーの文面・書式）ですべて一致（[phase2-report.md](docs/phase2-report.md)。静的な検査の範囲：ADR-004 の追記、構文エラー：ADR-001 の追記、`memset`・`static`：ADR-002 の追記）。**Phase 3（C の言語プロファイル）済み（2026-11-30）**：式の中のポインタのかっこ・配列の受け渡し・1 つ先のポインタ・`static` の印・解放し忘れの知らせ（[phase3-report.md](docs/phase3-report.md)、ADR-006。画面・共通コアは変えていない）。次は **Phase 4（C のアプリ）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
+**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。あわせて**ハーネスエンジニアリング**（agentic-coding-notes の 07 章の H1〜H4）の段階 A〜C を済ませた（[docs/harness-plan.md](docs/harness-plan.md)・[docs/harness/](docs/harness/README.md)。hooks・CI・印・わざと壊す確認・画面の DOM のテスト）。**Phase 2（C のエンジンの MVP）済み（2026-11-27）**：MVP の範囲の C が、本物の gcc・gdb との比較（出力・変数の状態・エラーの文面・書式）ですべて一致（[phase2-report.md](docs/phase2-report.md)。静的な検査の範囲：ADR-004 の追記、構文エラー：ADR-001 の追記、`memset`・`static`：ADR-002 の追記）。**Phase 3（C の言語プロファイル）済み（2026-11-30）**：式の中のポインタのかっこ・配列の受け渡し・1 つ先のポインタ・`static` の印・解放し忘れの知らせ（[phase3-report.md](docs/phase3-report.md)、ADR-006。画面・共通コアは変えていない）。**Phase 4（C のアプリ）済み（2026-11-30）**：マニュアル（日本語・英語、`manual/c/`）・README・公開の仕組み（CI を手動で実行したときだけ GitHub Pages へ。リポジトリはまだ非公開）。全サンプル × 全タブでブラウザのエラー 0 件（[phase4-report.md](docs/phase4-report.md)）。次は、公開の判断と **Phase 5（C++）**。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
 
 ## 関連リポジトリ
 
@@ -53,7 +53,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - ルールは、できるだけ文章でなく仕組み（hooks・権限・テスト・CI）で強制する。どのルールをどの仕組みが強制しているかは [docs/harness/README.md](docs/harness/README.md) の表
 - **失敗が起きたら、指示を足すだけで済ませない**。その回のうちにハーネス（テスト・スクリプト・hooks・CI）の側を直し、`docs/harness/HAR-NNN-*.md` に記録する（起きた失敗・変えた仕組み・確かめ方）
 - hook に止められたら、返された理由に従う（回り道をして同じことをしない）。hook の判定が誤っているときは、hook を直し、`tests/harness.test.js` に例を足す
-- CI（`.github/workflows/ci.yml`）は push・プルリクエストで `npm run coverage:check` を流す。兄弟リポジトリのタグを上げたら、CI の `env` も上げる（`tests/harness.test.js` が CLAUDE.md との食い違いを調べる）
+- CI（`.github/workflows/ci.yml`）は push・プルリクエストで `npm run coverage:check` を流す（手動で実行したときだけ、GitHub Pages に公開する。公開は利用者に確認してから）。兄弟リポジトリのタグを上げたら、CI の `env` も上げる（`tests/harness.test.js` が CLAUDE.md との食い違いを調べる）
 
 ### 確認を取ること
 
@@ -93,6 +93,7 @@ node scripts/build.mjs --serve  # ビルドして確認 http://127.0.0.1:8125/c/
 node scripts/run.mjs main.c [入力]       # エンジンだけで実行
 node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのスクリーンショットとブラウザのエラー（ポート 8128）
 node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o 出力.png   # 1 つの場面の撮影（ポート 8162）
+node scripts/capture-manual-screenshots.mjs   # マニュアル（manual/c/）の画像を撮り直す（画面を変えたら。ポート 8163）
 npm run doctor                  # 開発環境の点検（gcc・gdb・兄弟の worktree・Chromium）
 npm run mutation:check          # わざと壊して、テストが見つけるか（テスト・hook を変えたら。約 5 分）
 node scripts/check-siblings.mjs # 画面を変えたとき、JS 版（と関係する言語）の画面が変わらないか。--all で 3 つすべて（タグの前）

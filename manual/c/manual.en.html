@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CVisualizer User Manual</title>
+  <!--
+    User manual for CVisualizer, the C version of CppVisualizer (English). The Japanese version is manual.html.
+    Adapted for C from the JavaVisualizer manual (as of 2026-11-30); maintained in CppVisualizer from now on.
+    Screenshots are in manual/c/en (Japanese: manual/c/ja). Re-take them with `node scripts/capture-manual-screenshots.mjs`
+    after changing the screen. The build (scripts/build.mjs) copies them into web/c/.
+  -->
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #59636e;
+      --accent: #0969da;
+      --notice-bg: #eef5ff;
+      --notice-border: #0969da;
+      --code-bg: #f3f4f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.8;
+    }
+    header.page-header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0.75rem 1rem;
+    }
+    header.page-header .inner, main { max-width: 880px; margin: 0 auto; }
+    header.page-header .inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    header.page-header h1 { margin: 0; font-size: 1.25rem; }
+    header.page-header .lang { font-size: 0.9rem; white-space: nowrap; }
+    main { padding: 1rem 1rem 4rem; }
+    h2 {
+      margin-top: 3rem;
+      padding-bottom: 0.3rem;
+      border-bottom: 2px solid var(--border);
+      font-size: 1.35rem;
+    }
+    h3 { margin-top: 2rem; font-size: 1.1rem; }
+    a { color: var(--accent); }
+    code, kbd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+    }
+    code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; }
+    kbd {
+      display: inline-block;
+      min-width: 1.6em;
+      padding: 0 0.4em;
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 4px;
+      background: var(--surface);
+      text-align: center;
+      line-height: 1.5;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      background: var(--surface);
+      font-size: 0.95rem;
+    }
+    th, td { border: 1px solid var(--border); padding: 0.45rem 0.6rem; text-align: left; vertical-align: top; }
+    td { overflow-wrap: anywhere; } /* 表内の長いURLで表が画面幅を超えないようにする */
+    th { background: var(--code-bg); white-space: nowrap; }
+    table.nowrap-first td:first-child { white-space: nowrap; }
+    figure { margin: 1.25rem 0; }
+    figure img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+    }
+    figcaption { margin-top: 0.35rem; color: var(--muted); font-size: 0.9rem; }
+    .notice {
+      margin: 1.5rem 0;
+      padding: 0.75rem 1.25rem;
+      border: 1px solid var(--notice-border);
+      border-left-width: 6px;
+      border-radius: 6px;
+      background: var(--notice-bg);
+    }
+    .tip {
+      margin: 1rem 0;
+      padding: 0.6rem 1rem;
+      border-left: 4px solid var(--accent);
+      background: var(--surface);
+    }
+    nav.toc {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem 1.25rem;
+    }
+    nav.toc ol { margin: 0.25rem 0; padding-left: 1.5rem; }
+    .view-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1rem; }
+    .view-grid figure { margin: 0; }
+    .hl { padding: 0 0.3em; border-radius: 3px; }
+    .hl-line { background: #dbe9fb; border-left: 3px solid #1e66f5; }
+    .hl-expr { background: #f5d9a8; }
+    .hl-call { border-bottom: 2px dashed #b36bd6; }
+    @media (max-width: 480px) {
+      .view-grid { grid-template-columns: 1fr; }
+      th { white-space: normal; }
+      table.nowrap-first td:first-child { white-space: normal; }
+    }
+  </style>
+</head>
+<body>
+  <header class="page-header">
+    <div class="inner">
+      <h1>CVisualizer User Manual</h1>
+      <a class="lang" href="manual.html" hreflang="ja" lang="ja">日本語</a>
+    </div>
+  </header>
+
+  <main>
+    <p>CVisualizer is a web app for learning how a C program runs <strong>step by step</strong>, by watching it through a variety of visualizations. It uses the same screen and views as <a href="https://tntetsu.github.io/JSVisualizer/">JSVisualizer</a> (JavaScript), <a href="https://tntetsu.github.io/PyVisualizer/">PyVisualizer</a> (Python) and <a href="https://tntetsu.github.io/JavaVisualizer/">JavaVisualizer</a> (Java). In particular, it shows <strong>pointers and memory</strong> (variable addresses, arrays and pointers, regions allocated with <code>malloc</code>) as diagrams with arrows.</p>
+    <ul>
+      <li>Just open it in an up-to-date desktop browser (Chrome, Edge, Firefox, Safari, etc.). No installation or sign-in is needed, and you do not need to install a C compiler (such as <code>gcc</code>).</li>
+      <li>Programs run on a C interpreter built into CVisualizer. It is separate from real compilers; see <a href="#code">“2. Preparing code”</a> for the supported part of C. Its results have been checked against real <code>gcc</code> on many programs.</li>
+      <li>Mistakes whose result is not defined in real C (<strong>undefined behavior</strong>: going outside an array, using memory after <code>free</code>, reading a variable that has no value yet, etc.) are detected on the spot; the program stops and the mistake is explained (see <a href="#mode">When an error occurs</a>).</li>
+      <li>All code runs inside your browser. Your code and your actions are never sent to a server.</li>
+    </ul>
+
+    <nav class="toc" aria-label="Contents">
+      <strong>Contents</strong>
+      <ol>
+        <li><a href="#screen">Screen layout</a></li>
+        <li><a href="#code">Preparing code</a></li>
+        <li><a href="#mode">Edit mode and Run mode</a></li>
+        <li><a href="#step">Stepping</a></li>
+        <li><a href="#highlight">Code highlighting</a></li>
+        <li><a href="#views">Visualization views</a></li>
+        <li><a href="#other">Other features</a></li>
+        <li><a href="#trouble">Troubleshooting</a></li>
+      </ol>
+    </nav>
+
+    <!-- ─────────────────────────────── -->
+    <section id="screen">
+      <h2>1. Screen layout</h2>
+      <figure>
+        <img src="manual/en/screen-run.png" alt="The screen in Run mode: stepping buttons and a slider at the top, highlighted code on the left, view tabs and the console on the right" width="1280" height="800" loading="lazy" />
+        <figcaption>The screen in Run mode</figcaption>
+      </figure>
+      <table>
+        <thead><tr><th>Area</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td>Top</td><td>The Edit and Run buttons, the sample selector (in Edit mode), and the stepping buttons and slider (in Run mode). At the right end: user manual (<strong>?</strong>), display language (<strong>EN</strong> / <strong>日</strong>), and settings (<strong>⚙</strong>)</td></tr>
+          <tr><td>Left (Source)</td><td>The code. You can edit it in Edit mode; in Run mode it highlights where execution currently is</td></tr>
+          <tr><td>Right</td><td>The visualization views. Switch between them with the tabs at the top; a one-line description of the current view appears below the tabs</td></tr>
+          <tr><td>Bottom left (Input)</td><td>A box where you write, in advance, the values that <code>scanf</code> and the like read (see <a href="#input">Using scanf</a>)</td></tr>
+          <tr><td>Bottom right (Console)</td><td>Output from <code>printf()</code> and the like. It stays visible whichever view is selected. Orange lines are messages from CVisualizer (<a href="#notice">warnings</a> and <a href="#leak">memory leaks</a>)</td></tr>
+        </tbody>
+      </table>
+      <p>Drag the border between the left and right panes to resize them. Drag the top edge of the console to change its height.</p>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="code">
+      <h2>2. Preparing code</h2>
+      <p>When the app opens, it contains a sample program (the Fibonacci sequence).</p>
+
+      <h3>Choosing a sample</h3>
+      <p>In Edit mode, choose one of 25 sample programs from the <strong>sample selector</strong> (drop-down) at the top of the screen.</p>
+      <figure>
+        <img src="manual/en/screen-edit.png" alt="The screen in Edit mode: the Edit and Run buttons and the sample selector at the top, and bubble sort code on the left" width="1280" height="800" loading="lazy" />
+        <figcaption>Edit mode (with the “Bubble Sort” sample selected)</figcaption>
+      </figure>
+      <table>
+        <thead><tr><th>Group</th><th>Samples</th></tr></thead>
+        <tbody>
+          <tr><td>Search</td><td>Linear search, binary search</td></tr>
+          <tr><td>Sort (basic)</td><td>Bubble sort, selection sort</td></tr>
+          <tr><td>Sort (advanced)</td><td>Quick sort, merge sort</td></tr>
+          <tr><td>Sort (structs)</td><td>Sorting by a numeric key, sorting by a string key</td></tr>
+          <tr><td>Math / Algorithms</td><td>Euclid’s GCD (loop / recursive), factorial, Fibonacci (recursive / dynamic programming)</td></tr>
+          <tr><td>Data Structures</td><td>Binary tree, linked list (both built with <code>malloc</code> and pointers to structs)</td></tr>
+          <tr><td>C</td><td>Pointers (<code>swap</code>, arrays and pointers), strings (<code>char</code> arrays and <code>'\0'</code>), an array allocated with <code>malloc</code>, structs, <code>static</code> and global variables, input (<code>scanf</code>)</td></tr>
+          <tr><td>Study Tasks</td><td>Exercises (finding a bug, counting calls, tracing intermediate states, etc.)</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Writing your own code</h3>
+      <p>In Edit mode you can freely edit the code on the left, or paste code written elsewhere. When you are done, press “▶ Run”.</p>
+      <ul>
+        <li>Write the whole program in one file. It runs from <code>int main(void)</code> (or <code>int main(int argc, char *argv[])</code>).</li>
+        <li>Use <code>printf()</code>, <code>puts()</code> and <code>putchar()</code> to see results; output appears in the console. Write the values that <code>scanf</code> reads in the “Input” box beforehand (see <a href="#input">Using scanf</a>). Files cannot be read or written.</li>
+        <li>Edited code is not saved. Reloading the page restores the original, so keep a copy of any code you want to keep.</li>
+      </ul>
+      <p>The supported part of C is as follows (C17; programs behave as with real <code>gcc -std=c17</code>).</p>
+      <table>
+        <thead><tr><th></th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td>Preprocessor</td><td><code>#include &lt;…&gt;</code> (the standard library headers below, plus <code>&lt;stdbool.h&gt;</code>, <code>&lt;limits.h&gt;</code> and <code>&lt;stddef.h&gt;</code>), <code>#define</code> (constants and macros with parameters)</td></tr>
+          <tr><td>Types</td><td><code>int</code>, <code>long</code>, <code>short</code>, <code>char</code>, <code>unsigned</code>, <code>double</code>, <code>float</code>, <code>bool</code>, arrays (1-D and 2-D), pointers (including pointers to pointers), structs (<code>struct</code>, <code>typedef</code>), <code>enum</code>, <code>const</code>. Sizes are the same as real <code>gcc</code> on 64-bit Linux (<code>int</code> is 4 bytes; <code>long</code> and pointers are 8 bytes)</td></tr>
+          <tr><td>Statements</td><td>Declarations and assignments (including <code>+=</code>, <code>++</code>, etc.), <code>if</code>/<code>else</code>, <code>while</code>, <code>do</code>/<code>while</code>, <code>for</code>, <code>switch</code>, <code>break</code>/<code>continue</code>, <code>return</code></td></tr>
+          <tr><td>Expressions</td><td>Arithmetic (integer division and <code>unsigned</code> wrap-around behave as in real C), comparisons, <code>&amp;&amp;</code>/<code>||</code>/<code>!</code>, bitwise operators and shifts, the conditional operator <code>? :</code>, casts, <code>sizeof</code>, <code>&amp;</code>, <code>*</code>, <code>-&gt;</code>, pointer addition and subtraction, using an array name as a pointer to its first element</td></tr>
+          <tr><td>Functions</td><td>Pass by value and by pointer, functions taking arrays, functions taking and returning structs, recursion, function declarations (prototypes), <code>static</code> variables in functions, global variables</td></tr>
+          <tr><td>Standard library</td><td><code>&lt;stdio.h&gt;</code>: <code>printf</code>, <code>puts</code>, <code>putchar</code>, <code>scanf</code>, <code>getchar</code>, <code>fgets</code> (from <code>stdin</code>), <code>sprintf</code>, <code>snprintf</code><br><code>&lt;stdlib.h&gt;</code>: <code>malloc</code>, <code>calloc</code>, <code>realloc</code>, <code>free</code>, <code>exit</code>, <code>abs</code>, <code>labs</code>, <code>rand</code>, <code>srand</code>, <code>atoi</code>, <code>atof</code><br><code>&lt;string.h&gt;</code>: <code>strlen</code>, <code>strcpy</code>, <code>strncpy</code>, <code>strcat</code>, <code>strcmp</code>, <code>strncmp</code>, <code>strchr</code>, <code>strrchr</code>, <code>strstr</code>, <code>memset</code>, <code>memcpy</code>, <code>memmove</code><br><code>&lt;math.h&gt;</code>: <code>sqrt</code>, <code>pow</code>, <code>fabs</code>, <code>floor</code>, <code>ceil</code>, <code>round</code>, <code>fmod</code>, <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>atan2</code>, <code>exp</code>, <code>log</code>, <code>log10</code><br><code>&lt;ctype.h&gt;</code>: <code>isdigit</code>, <code>isalpha</code>, <code>isalnum</code>, <code>isspace</code>, <code>isupper</code>, <code>islower</code>, <code>toupper</code>, <code>tolower</code><br><code>&lt;time.h&gt;</code>: <code>time</code></td></tr>
+          <tr><td>Not supported yet</td><td>Pointers to functions (<code>qsort</code>, etc.), pointers to arrays (<code>int (*p)[3]</code>), variable-length arrays (<code>int a[n]</code>), <code>union</code>, bit-fields, <code>goto</code>, <code>long double</code>, <code>#ifdef</code> and <code>#define</code> inside functions, <code>#include "…"</code> (your own headers), standard library functions not in the table above (<code>strtok</code>, etc.), file input/output. Using them gives an error saying that it is not supported yet</td></tr>
+        </tbody>
+      </table>
+      <p>Some things are shown differently from real C:</p>
+      <ul>
+        <li>Error messages in English are the same as real <code>gcc</code> (for runtime mistakes, the messages of <code>gcc</code>’s AddressSanitizer and UndefinedBehaviorSanitizer). In Japanese they are explanations for beginners</li>
+        <li>The address numbers printed by <code>printf("%p", p)</code> differ from real C (they are the same on every run). The views show where a pointer points with arrows and C expressions such as <code>&amp;x</code>, not with address numbers</li>
+        <li><code>rand()</code> produces the same sequence as real <code>gcc</code> on Linux. <code>time(NULL)</code> always returns the same value, so <code>srand(time(NULL))</code> also gives the same numbers on every run</li>
+        <li>When two or more functions are called in the arguments of one call (<code>printf("%d %d", f(), g())</code>), CVisualizer calls them from left to right (real <code>gcc</code> may call them from right to left; the order is unspecified in C)</li>
+        <li>C++ keywords such as <code>new</code> and <code>class</code> can be used as variable names, but the editor colors them as C++ keywords</li>
+      </ul>
+      <p>Function calls nested more than 2,000 deep cause an error saying that the calls are too deep (in real C, the limit depends on the stack size).</p>
+
+      <h3 id="input">Using scanf</h3>
+      <p>CVisualizer runs the whole program first and then lets you step through it, so you cannot type input while the program is running. Write the values that <code>scanf</code>, <code>getchar</code> and <code>fgets</code> read in the <strong>“Input” box</strong> below the source before pressing “▶ Run”.</p>
+      <ul>
+        <li>Pass the address of the variable to store into, as in <code>scanf("%d", &amp;x)</code>. For <code>%s</code>, which reads a string, pass the name of a <code>char</code> array as it is (<code>scanf("%s", name)</code>)</li>
+        <li><code>%d</code>, <code>%lf</code> and <code>%s</code> read the next value separated by spaces or new lines. <code>scanf</code> returns the number of values it read (<code>EOF</code> (-1) at the end of the input), as in real C</li>
+        <li>If the Input box is empty, <code>scanf</code> reads nothing and the program continues (the variable gets no value)</li>
+      </ul>
+
+      <h3>Opening a shared link</h3>
+      <p>If you open CVisualizer from a link that opens specific code (for example, one handed out in class), it starts with that code loaded. The sample selector then lists only the linked code instead of the built-in samples (and cannot be changed if there is only one).</p>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="mode">
+      <h2>3. Edit mode and Run mode</h2>
+      <table>
+        <thead><tr><th>Button</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><strong>✏ Edit</strong></td><td>Switches to Edit mode, where you can freely edit the code. This is also the mode in which you can switch code with the sample selector</td></tr>
+          <tr><td><strong>▶ Run</strong></td><td>Runs the code and switches to Run mode. The program runs to the end at once and every step is recorded. You can then use the stepping buttons to <strong>move forward and backward to any point</strong> and see what the program looked like there</td></tr>
+        </tbody>
+      </table>
+      <p>After editing the code, press “Run” again to run the edited code.</p>
+
+      <h3>When an error occurs</h3>
+      <p>If the code has a mistake, an error message appears below the code. As in real C, some mistakes are found before the program runs (syntax and compile errors) and others while it runs (runtime errors).</p>
+      <table>
+        <thead><tr><th>Label</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Syntax Error</strong></td><td>The code cannot run because of how it is written (a missing <code>;</code>, a missing bracket, etc.). The message shows the line of the mistake and is the same as real <code>gcc</code> (<code>expected ';' before '}' token</code>, etc.)</td></tr>
+          <tr><td><strong>Compile Error</strong></td><td>The code is written correctly, but a variable or function is not declared, types do not match (an integer assigned to a pointer), the <code>printf</code> format does not match the argument type (<code>printf("%d", 1.5)</code>), etc. <strong>Mistakes are found before running, even in code that would not run.</strong> Some of these are only warnings in real <code>gcc</code>; CVisualizer stops on those whose result would not be defined when run</td></tr>
+          <tr><td><strong>Runtime Error</strong></td><td>A mistake that prevents the program from continuing happened while it was running (an integer divided by zero, etc.). <strong>Mistakes whose result is not defined in real C (undefined behavior)</strong> also stop here: going outside an array, using memory after <code>free</code>, calling <code>free</code> twice on the same memory, reading a variable that has no value yet, using what <code>NULL</code> points to, using a variable of a finished function through a pointer, <code>int</code> overflow, and so on. You can still step through everything up to just before the error</td></tr>
+        </tbody>
+      </table>
+      <figure>
+        <img src="manual/en/error.png" alt="Because the for condition is i &lt;= 3, line 7 reads a[3]; a Runtime Error badge and the message “index 3 out of bounds for type 'int [3]'” appear below the code" loading="lazy" style="max-width: min(380px, 100%)" />
+        <figcaption>A runtime error (going outside an array)</figcaption>
+      </figure>
+      <p class="tip">Run with real C, this program may print a meaningless number without any error (because it reads memory outside the array). CVisualizer finds such mistakes on the spot and tells you.</p>
+      <p>If execution exceeds <strong>50,000 steps</strong>, it is stopped and reported as a runtime error, since the program may be stuck (for example, in a loop that never ends). You can step through everything up to the point where it stopped.</p>
+
+      <h3 id="notice">Warnings (messages that do not stop the program)</h3>
+      <p>Code that real <code>gcc</code> warns about, but whose meaning is defined so that it can run, does not stop the program; instead, an <strong>orange “warning”</strong> appears at the top of the console. Examples: writing <code>=</code> where you meant to compare (<code>if (x = 1)</code>), a <code>;</code> right after a condition (<code>if (…);</code>), a statement that is a loop body only by its indentation, an unused variable, a function that ends without returning a value. The messages are the same as <code>gcc</code>’s warnings.</p>
+
+      <h3 id="leak">Memory leaks</h3>
+      <p>If the program ends without calling <code>free</code> on memory allocated with <code>malloc</code> and the like, the last line of the console reports the memory that was not freed, in orange. When the program has finished, the Memory view draws that memory with an orange frame and <code>(not freed)</code>.</p>
+      <div class="view-grid">
+        <figure>
+          <img src="manual/en/console-notice.png" alt="The console: the first line says “warning (line 7): suggest parentheses around assignment used as truth value” and the last line says “warning: memory leak: 12 bytes in 1 block was not freed”, both in orange" loading="lazy" />
+          <figcaption>A warning (first line) and a memory leak (last line)</figcaption>
+        </figure>
+        <figure>
+          <img src="manual/en/view-memory-leak.png" alt="The Memory view when the program has finished: on the HEAP side, a box “malloc int [3] (not freed)” with an orange frame" loading="lazy" />
+          <figcaption>The Memory view at the end (memory that was not freed)</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="step">
+      <h2>4. Stepping</h2>
+      <p>In Run mode, the buttons at the top let you <strong>move the program forward or backward one step at a time</strong>. There are four kinds of buttons that differ in how far they move, each with a “back” and a “forward” button.</p>
+      <figure>
+        <img src="manual/en/step-controls.png" alt="The stepping buttons: start/end, Func, Human, Stmt and Expr buttons, the slider, and the step counter" loading="lazy" />
+        <figcaption>The stepping buttons (from the left: start, end, Func, Human, Stmt, Expr, the slider, and the step counter)</figcaption>
+      </figure>
+
+      <h3>Four granularities</h3>
+      <table class="nowrap-first">
+        <thead><tr><th>Buttons</th><th>Granularity</th><th>One press moves</th></tr></thead>
+        <tbody>
+          <tr><td>◀ Expr / ▶ Expr</td><td>Finest</td><td>One expression evaluation at a time. For <code>arr[j] &gt; arr[j + 1]</code> it stops at the value of <code>arr[j]</code>, the value of <code>arr[j + 1]</code>, and then the result of the comparison. Use it to see the order in which an expression is computed</td></tr>
+          <tr><td>◁ Human / ▷ Human</td><td>Medium (<strong>start here</strong>)</td><td>One <strong>meaningful change — the kind of thing a person would write down when tracing on paper</strong>: an assignment, an if condition, a loop condition, the matching <code>case</code> of a <code>switch</code>, a function call, and so on</td></tr>
+          <tr><td>◀◀ Stmt / ▶▶ Stmt</td><td>Coarse</td><td>One statement at a time, skipping the detailed computation inside it</td></tr>
+          <tr><td>⏪ Func / ⏩ Func</td><td>Coarsest</td><td>Straight to the next point where a function is entered or returns. Use it to follow the overall flow of recursive calls</td></tr>
+        </tbody>
+      </table>
+      <p class="tip">If in doubt, step with “▷ Human”. Use “▶ Expr” only where you want more detail, and “▶▶ Stmt” or “⏩ Func” to fast-forward through loops and function calls.</p>
+
+      <h3>Other controls</h3>
+      <table>
+        <thead><tr><th>Control</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td>⏮</td><td>Goes back to the start (the beginning of execution)</td></tr>
+          <tr><td>⏭</td><td>Goes to the end (where execution finished)</td></tr>
+          <tr><td>Slider</td><td>Drag the handle to jump to any point</td></tr>
+          <tr><td>Step counter (e.g. <code>146 / 1006</code>)</td><td>The current step out of the total, counted in the finest (Expr) steps</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Keyboard shortcuts</h3>
+      <p>You can also use these keys (upper-case letters mean holding <kbd>Shift</kbd>).</p>
+      <table>
+        <thead><tr><th>Granularity</th><th>Back</th><th>Forward</th></tr></thead>
+        <tbody>
+          <tr><td>Expr</td><td><kbd>←</kbd> or <kbd>b</kbd></td><td><kbd>→</kbd> or <kbd>n</kbd></td></tr>
+          <tr><td>Human</td><td><kbd>H</kbd></td><td><kbd>h</kbd></td></tr>
+          <tr><td>Stmt</td><td><kbd>V</kbd></td><td><kbd>v</kbd></td></tr>
+          <tr><td>Func</td><td><kbd>F</kbd></td><td><kbd>f</kbd></td></tr>
+          <tr><td>Start / End</td><td><kbd>Home</kbd></td><td><kbd>End</kbd></td></tr>
+        </tbody>
+      </table>
+      <p>Keys <kbd>1</kbd>–<kbd>9</kbd> switch to the first to ninth view tab from the left.</p>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="highlight">
+      <h2>5. Code highlighting</h2>
+      <p>In Run mode, three kinds of marks on the code show where execution is.</p>
+      <table>
+        <thead><tr><th>Mark</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><span class="hl hl-line">Blue band</span> (blue line at the left)</td><td>The <strong>line</strong> being run</td></tr>
+          <tr><td><span class="hl hl-expr">Orange background</span></td><td>The <strong>expression</strong> being evaluated</td></tr>
+          <tr><td><span class="hl hl-call">Purple dashed underline</span></td><td>While running inside a function, <strong>the expression that called it</strong> (the caller)</td></tr>
+        </tbody>
+      </table>
+      <div class="view-grid">
+        <figure>
+          <img src="manual/en/code-highlight-line.png" alt="Bubble sort code with line 5 highlighted by a blue band and a purple dashed underline on the function call on line 18" loading="lazy" />
+          <figcaption>Line 5 is running. The function <code>bubble_sort</code> was called from line 18 (purple dashes)</figcaption>
+        </figure>
+        <figure>
+          <img src="manual/en/code-highlight-call.png" alt="Code of the recursive function fib: the condition is orange and the caller fib(n - 1) has a purple dashed underline" loading="lazy" />
+          <figcaption>The condition is being evaluated (orange). This <code>fib</code> was called from <code>fib(n - 1)</code> (purple dashes)</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="views">
+      <h2>6. Visualization views</h2>
+      <p>The right side of the screen shows the program’s behavior in many different forms. Use the tabs at the top to switch among 12 views. Which view is easiest to understand depends on what you want to know, so try several and find the ones that work for you.</p>
+      <ul>
+        <li>Some views cannot be used with some code; their tabs are grayed out (for example, “Subst” is unavailable for code that calls no functions other than main).</li>
+        <li>The tab you used last is selected again the next time you open the app.</li>
+      </ul>
+
+      <h3>How values are written</h3>
+      <p>The views write C values the way C writes them.</p>
+      <table>
+        <thead><tr><th>Value</th><th>Shown as</th></tr></thead>
+        <tbody>
+          <tr><td>Pointer</td><td>Where it points, as a C expression: <code>&amp;x</code> (the variable <code>x</code>), <code>&amp;a[2]</code> (element 2 of the array <code>a</code>), <code>&amp;s.y</code> (a struct field). For memory without a name, such as memory allocated with <code>malloc</code>: <code>→</code>, <code>→[2]</code>. A pointer that points nowhere: <code>NULL</code></td></tr>
+          <tr><td>Variable with no value yet</td><td><code>?</code> (in real C, the value of a variable that is only declared is not defined)</td></tr>
+          <tr><td><code>char</code></td><td>As a character: <code>'a'</code>, <code>'\0'</code></td></tr>
+          <tr><td>Arrays and structs</td><td>Their contents: <code>{3, 5, 8}</code>, <code>struct P{x: 1, y: 2}</code></td></tr>
+          <tr><td>Types</td><td>The Call Stack and Memory views show types with variables: <code>int x = 3</code>, <code>int * p</code>, <code>int [5] arr</code>, <code>static int count</code></td></tr>
+        </tbody>
+      </table>
+      <p>When an array is passed to a function, the parameter in the function is a pointer to the first element (<code>&amp;arr[0]</code>). As in real C, changing the elements inside the function changes the caller’s array.</p>
+
+      <h3>How the views are organized</h3>
+      <p>The 12 views can be organized along two dimensions: <strong>what you look at</strong> and <strong>how time is shown</strong>.</p>
+      <p><strong>What you look at</strong> falls into three groups:</p>
+      <ul>
+        <li><strong>State</strong>: the values the program holds at a given moment (variable values, the functions being called, the contents of memory)</li>
+        <li><strong>Behavior</strong>: how the program proceeds over time (the order in which expressions are computed, the order and number of times statements run, the order of function calls). Expressions, statements, and functions correspond to the Expr, Stmt, and Func granularities of <a href="#step">stepping</a></li>
+        <li><strong>Arrays and objects</strong>: data that holds several values together (in C: arrays, structs, and memory allocated with <code>malloc</code>)</li>
+      </ul>
+      <p><strong>How time is shown</strong> comes in two kinds:</p>
+      <ul>
+        <li><strong>Views of one moment</strong> (animation): show only the current moment and change each time you step</li>
+        <li><strong>Views of the whole run</strong> (timeline): use one direction of the screen for the flow of time and show the course of execution all at once, with the current moment highlighted</li>
+      </ul>
+      <table>
+        <thead><tr><th colspan="2">What you look at</th><th>One moment</th><th>Whole run</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="3"><strong>State</strong></td><td>Variable values</td><td>Variable</td><td>Exec Trace</td></tr>
+          <tr><td>Functions being called</td><td>Call Stack</td><td>Lifetime</td></tr>
+          <tr><td>Contents of memory</td><td>Memory</td><td>—</td></tr>
+          <tr><td rowspan="3"><strong>Behavior</strong></td><td>Computing expressions</td><td>Expr</td><td>Subst</td></tr>
+          <tr><td>Running statements</td><td>Control Flow</td><td>Heatmap</td></tr>
+          <tr><td>Calling functions</td><td>Call Tree</td><td>—</td></tr>
+          <tr><td rowspan="2"><strong>Arrays and objects</strong></td><td>Arrays</td><td>Arrays</td><td>Exec Trace</td></tr>
+          <tr><td>Structs linked by pointers</td><td>Objects</td><td>—</td></tr>
+        </tbody>
+      </table>
+      <p class="tip">Comparing the same thing in a “one moment” view and a “whole run” view deepens understanding. For example, to see how a variable changes inside a loop, check its current value in “Variable” while lining up the values of each iteration in “Exec Trace”.</p>
+
+      <h3>Views of state</h3>
+      <table>
+        <thead><tr><th>Tab</th><th>Time</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Variable</strong></td><td>One moment</td><td>A table of code lines (rows) × variables (columns). Each row shows the variable values when that line last ran; values that changed since the previous step are in bold orange. You can show/hide columns and reorder them by dragging</td></tr>
+          <tr><td><strong>Exec Trace</strong></td><td>Whole run</td><td>Lists the steps where assignments, condition tests, and the like happened, in execution order from top to bottom, with the variable values at each step and whether each condition was true or false. For code that uses arrays, each step also shows a small diagram of the array and where variables such as <code>i</code> and <code>j</code> point, so you can compare iterations</td></tr>
+          <tr><td><strong>Call Stack</strong></td><td>One moment</td><td>Shows all current variable values, grouped by each function call in progress, together with their types (<code>int x = 3</code>). Global variables appear under “Global”. Inside functions you can see that every call has its own variables. When the program has finished, <code>main</code> has finished too, so nothing is shown</td></tr>
+          <tr><td><strong>Lifetime</strong></td><td>Whole run</td><td>With time running horizontally and call depth vertically, shows each function call as a band from when it started to when it ended. Each band is labeled with the function name, its arguments, and that call’s variable values, showing how long arguments and local variables exist. The vertical dashed line marks the current moment</td></tr>
+          <tr><td><strong>Memory</strong></td><td>One moment</td><td>Draws the variables of each function call in progress on the left (<strong>STACK</strong>; arrays and structs in a function are drawn as boxes inside its frame), and memory allocated with <code>malloc</code> and string literals on the right (<strong>HEAP</strong>). <strong>A pointer is an arrow to the variable, element or box it points to.</strong> Inside <code>swap(&amp;x, &amp;y)</code>, arrows go from the parameters <code>p</code> and <code>q</code> to the caller’s <code>x</code> and <code>y</code>; after <code>p = p + 2</code> the arrow moves two elements ahead. Freed memory and variables of finished functions are drawn faintly with dotted lines (<code>(freed)</code>, <code>(dead)</code>)</td></tr>
+        </tbody>
+      </table>
+      <div class="view-grid">
+        <figure><img src="manual/en/view-trace.png" alt="Variable view: a table with line numbers and code snippets down the side and variables across the top" loading="lazy" /><figcaption>Variable</figcaption></figure>
+        <figure><img src="manual/en/view-exectrace.png" alt="Exec Trace view: a table with, for each step, the line number, code, an array diagram, variable values, and condition results" loading="lazy" /><figcaption>Exec Trace</figcaption></figure>
+        <figure><img src="manual/en/view-callstack.png" alt="Call Stack view: a frame for each fib call showing the value of n with its type" loading="lazy" /><figcaption>Call Stack</figcaption></figure>
+        <figure><img src="manual/en/view-lifetime.png" alt="Lifetime view: time runs horizontally and call depth vertically, with each fib call drawn as a stacked band" loading="lazy" /><figcaption>Lifetime</figcaption></figure>
+        <figure><img src="manual/en/view-memory.png" alt="Memory view: arrows from the parameters p and q in the swap frame to the variables x and y in the main frame" loading="lazy" /><figcaption>Memory (the “Pointers (swap)” sample: <code>p</code> and <code>q</code> in <code>swap</code> point to <code>x</code> and <code>y</code> in <code>main</code>)</figcaption></figure>
+        <figure><img src="manual/en/view-memory-heap.png" alt="Memory view: arrows from the variables head and cur in main to malloc struct ListNode boxes on the HEAP side, with the boxes linked by next arrows" loading="lazy" /><figcaption>Memory (the “Linked List” sample: nodes allocated with <code>malloc</code> linked by <code>next</code>)</figcaption></figure>
+      </div>
+      <p>The numbers on the HEAP boxes (<code>#0</code>, <code>#1</code>, …) only tell the boxes apart in the diagram; they are not the order of allocation.</p>
+
+      <h3>Views of behavior</h3>
+      <table>
+        <thead><tr><th>Tab</th><th>Time</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Expr</strong></td><td>One moment</td><td>Shows how the one-line expression being computed turns into its final value as its parts are replaced by values. Orange marks the part just replaced; bold blue marks the part computed next. Parts skipped by <code>&amp;&amp;</code> or <code>||</code> stay as they are. Pointers are written like <code>&amp;arr[0]</code>, so <code>arr[j + 1]</code> becomes, for example, <code>(&amp;arr[0])[2]</code></td></tr>
+          <tr><td><strong>Subst</strong></td><td>Whole run</td><td>Shows, from top to bottom, how recursive calls expand as each call is replaced by the expression it returns: <code>fib(5)</code> → <code>fib(4) + fib(3)</code> → …</td></tr>
+          <tr><td><strong>Control Flow</strong></td><td>One moment</td><td>For each function, a flowchart that splits each if into true and false columns, draws a <code>switch</code> as a branch for each <code>case</code>, and indents loop bodies, with the current line emphasized. Each row's “×N” is how many times it ran over the whole run, and rows that never ran are grayed out. Deeply nested flowcharts scroll horizontally</td></tr>
+          <tr><td><strong>Heatmap</strong></td><td>Whole run</td><td>Shows how many times each line ran, as color intensity and “count so far / total”. The dots on the right show when each line ran, so lines repeated in loops stand out at a glance</td></tr>
+          <tr><td><strong>Call Tree</strong></td><td>One moment</td><td>Shows function calls as a tree. Each node shows arguments and the return value; dashed gray means not yet called, thick blue means running, and green means finished. The <code>cost</code> at the bottom left is the number of calls in that node’s subtree (including itself) — handy for checking how many times a recursive function is called</td></tr>
+        </tbody>
+      </table>
+      <div class="view-grid">
+        <figure><img src="manual/en/view-exprtrace.png" alt="Expr view: parts of an expression being replaced by values, one row per step" loading="lazy" /><figcaption>Expr</figcaption></figure>
+        <figure><img src="manual/en/view-subst.png" alt="Subst view: fib(5) expanding into fib(4) + fib(3) and so on" loading="lazy" /><figcaption>Subst</figcaption></figure>
+        <figure><img src="manual/en/view-controlflow.png" alt="Control Flow view: a flowchart with if branches split into true and false columns and loop bodies indented" loading="lazy" /><figcaption>Control Flow</figcaption></figure>
+        <figure><img src="manual/en/view-heatmap.png" alt="Heatmap view: execution count and color intensity for each line, with dots showing when each line ran" loading="lazy" /><figcaption>Heatmap</figcaption></figure>
+        <figure><img src="manual/en/view-calltree.png" alt="Call Tree view: a tree rooted at fib(5) branching into fib(4) and fib(3) and so on" loading="lazy" /><figcaption>Call Tree</figcaption></figure>
+      </div>
+
+      <h3>Views of arrays and objects</h3>
+      <table>
+        <thead><tr><th>Tab</th><th>Time</th><th>Contents</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Arrays</strong></td><td>One moment</td><td>Shows array elements as cells colored by value. For variables used as indexes, such as <code>i</code> and <code>j</code>, the element they point to is marked below the cells. Choose which arrays to show with the buttons at the top. To see an array over the whole run, use “Exec Trace”</td></tr>
+          <tr><td><strong>Objects</strong></td><td>One moment</td><td>Shows how structs allocated with <code>malloc</code> are linked by pointers, as a graph — well suited to linked lists and trees</td></tr>
+        </tbody>
+      </table>
+      <div class="view-grid">
+        <figure><img src="manual/en/view-colorbox.png" alt="Arrays view: array elements shown as cells, with the element pointed to by an index variable marked" loading="lazy" /><figcaption>Arrays</figcaption></figure>
+        <figure><img src="manual/en/view-objgraph.png" alt="Objects view: three linked-list nodes connected by next arrows" loading="lazy" /><figcaption>Objects (the “Linked List” sample)</figcaption></figure>
+      </div>
+      <p>The tab order differs from the grouping above (from the left: Call Stack, Variable, Exec Trace, Subst, Expr, Arrays, Heatmap, Call Tree, Lifetime, Control Flow, Memory, Objects). This organization follows Table 1 of Tanaka &amp; Ueda, “Proposal for Program Execution Environment that Visualizes Program Behavior Using Multiple Views” (IS-26-049).</p>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="other">
+      <h2>7. Other features</h2>
+      <table>
+        <thead><tr><th>Button</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><strong>?</strong> at the top right</td><td>Opens this manual (in Japanese or English, matching the display language)</td></tr>
+          <tr><td><strong>EN</strong> / <strong>日</strong> at the top right</td><td>Switches buttons, tabs, error messages and warnings between English and Japanese. English error messages and warnings are the same as real <code>gcc</code>. On your first visit, the app uses Japanese if your browser prefers Japanese, and English otherwise</td></tr>
+          <tr><td><strong>⚙</strong> at the top right</td><td>Switches between the light and dark themes. “Session Log” at the bottom of the settings panel is a feature for evaluation studies and is not needed in normal use (it records only inside your browser and can save the log as a JSON or CSV file)</td></tr>
+        </tbody>
+      </table>
+      <p>The theme, language, pane widths, console height, and last-used tab are saved in your browser and restored the next time you open the app.</p>
+    </section>
+
+    <!-- ─────────────────────────────── -->
+    <section id="trouble">
+      <h2>8. Troubleshooting</h2>
+      <table>
+        <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr><td>The stepping buttons are not shown</td><td>You are in Edit mode. Press “▶ Run”</td></tr>
+          <tr><td>The sample selector is not shown</td><td>You are in Run mode. Press “✏ Edit”</td></tr>
+          <tr><td>The sample selector cannot be changed</td><td>You opened a link to a single piece of code. To use the built-in samples, open <a href="index.html">the CVisualizer top page</a> again</td></tr>
+          <tr><td>A Runtime Error says execution stopped because it exceeded the maximum of 50,000 steps</td><td>A loop or recursion may never end. Step through up to where it stopped and check the exit condition. If the program simply does a lot of work, use smaller data</td></tr>
+          <tr><td>Keyboard shortcuts do not work</td><td>If the cursor is in an input area such as the code editor, keys go there. In Run mode, click somewhere else on the screen first</td></tr>
+          <tr><td>The program works with real C, but CVisualizer reports an error such as “out of bounds” or a value that was never set</td><td>It is a mistake whose result is not defined in real C (undefined behavior). Even if it seems to work in real C, it may give a different result on another computer or at another time. Fix the line with the error</td></tr>
+          <tr><td>A variable that <code>scanf</code> should have read stays <code>?</code></td><td>The Input box does not have enough values. Write the values in the “Input” box below the source (see <a href="#input">Using scanf</a>)</td></tr>
+          <tr><td>A message says something is not supported yet</td><td>That part of C is not supported by CVisualizer yet (see the table in <a href="#code">2. Preparing code</a>). Rewrite it in a supported way (for example, write your own sort function instead of using <code>qsort</code>)</td></tr>
+          <tr><td>An error is reported in code that does not run</td><td>As in real C, compile errors are found by checking the whole program before it runs. Fix the line with the error</td></tr>
+          <tr><td>A tab is grayed out</td><td>That view cannot be used with this code (e.g., “Subst” for code that calls no functions other than main)</td></tr>
+          <tr><td>The screen does not display correctly</td><td>Use an up-to-date desktop browser; reloading the page may help (smartphones are not supported)</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

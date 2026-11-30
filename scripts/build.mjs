@@ -10,12 +10,15 @@
  * - codemirror・@codemirror/*・@lezer/{common,highlight,lr} は JSVisualizer 側の 1 か所から解決する
  *   （CodeMirror は同じパッケージが 2 つ読み込まれると動かない）
  * - index.html・style.css は JSVisualizer からコピーし、画面の名前をサイトの名前にする
+ * - マニュアル（manual/<サイト>/manual.html・manual.en.html と ja・en のスクリーンショット）をサイトにコピーする
+ *   （画面の「?」が manual.html・manual.en.html を開く）
+ * - web/index.html は、C++ 版ができるまで C 版（c/）へ案内するページ
  *
  *   node scripts/build.mjs          # web/c/ にビルド
  *   node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8125/c/ で配信
  */
 import * as esbuild from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -24,7 +27,7 @@ const WEB = join(ROOT, 'web');
 
 /** サイト：入口・サンプルのディレクトリ・出力先・画面の名前 */
 export const SITES = [
-  { id: 'c', title: 'CVisualizer', entry: 'src/app-c.js', samples: 'samples/c', ext: '.c', out: join(WEB, 'c') },
+  { id: 'c', title: 'CVisualizer', entry: 'src/app-c.js', samples: 'samples/c', ext: '.c', manual: 'manual/c', out: join(WEB, 'c') },
 ];
 
 /**
@@ -76,6 +79,22 @@ const plugin = (site) => ({
   },
 });
 
+/** C++ 版ができるまでの、サイトの直下のページ（C 版へ移る） */
+const ROOT_PAGE = `<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CppVisualizer</title>
+  <meta http-equiv="refresh" content="0; url=c/" />
+</head>
+<body>
+  <p>C 版（CVisualizer）は <a href="c/">c/</a> です。C++ 版は準備中です。</p>
+  <p lang="en">The C version (CVisualizer) is at <a href="c/">c/</a>. The C++ version is in preparation.</p>
+</body>
+</html>
+`;
+
 export async function build() {
   const all = {};
   for (const site of SITES) {
@@ -85,6 +104,9 @@ export async function build() {
       .replace('<h1 class="app-title">JSVisualizer</h1>', `<h1 class="app-title">${site.title}</h1>`);
     writeFileSync(join(site.out, 'index.html'), html);
     copyFileSync(join(JSV, 'web/style.css'), join(site.out, 'style.css'));
+    const manual = join(ROOT, site.manual);
+    for (const f of ['manual.html', 'manual.en.html']) copyFileSync(join(manual, f), join(site.out, f));
+    for (const lang of ['ja', 'en']) cpSync(join(manual, lang), join(site.out, 'manual', lang), { recursive: true });
     // ?code= で読める形でもサンプルを書き出す（確認用）
     const { samples } = readSamples(site);
     for (const s of samples) writeFileSync(join(site.out, `samples/${s.id}.json`), JSON.stringify({ title: s.id, code: s.code }));
@@ -98,6 +120,8 @@ export async function build() {
     });
     all[site.id] = samples;
   }
+  // サイトの直下（…/CppVisualizer/）は C++ 版の場所。C++ 版（Phase 5）ができるまでは、C 版へ案内する
+  if (!existsSync(join(WEB, 'app.bundle.js'))) writeFileSync(join(WEB, 'index.html'), ROOT_PAGE);
   return all;
 }
 

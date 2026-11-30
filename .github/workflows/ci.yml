@@ -1,8 +1,10 @@
-name: Test
+name: Test, build, and deploy
 
 # push・プルリクエストのたびに、全テストをカバレッジを測りながら流す（docs/harness-plan.md 3-6、docs/harness/README.md）。
 # テストが通らない・テストが通っていない行に理由（tests/coverage-allowlist.json）がない、のどちらかで失敗する。
-# 本物の処理系との比較（gcc・gdb）も流す。公開（GitHub Pages）は Phase 4 で足す。
+# 本物の処理系との比較（gcc・gdb）も流す。
+# GitHub Pages への公開は、手動で実行したとき（workflow_dispatch）だけ（JavaVisualizer と同じ。docs/phase4-report.md 4 節）。
+# C 版は …/CppVisualizer/c/、サイトの直下は C++ 版の場所（Phase 5 まで、C 版へ案内するページ）。
 on:
   push:
     branches: [main]
@@ -18,11 +20,14 @@ env:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# ビルドとデプロイを別のジョブにする（PyVisualizer・JavaVisualizer と同じ。1 つのジョブだと成果物が見えずに失敗することがあった）
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -70,5 +75,27 @@ jobs:
       - name: Run tests (with coverage check)
         run: npm run coverage:check
 
+      # テスト（tests/ui-*.test.js）が web/c/samples/ に一時的な JSON を書くので、消してからビルドする（公開物に混ぜない）
       - name: Build
-        run: node scripts/build.mjs
+        run: |
+          rm -rf web
+          node scripts/build.mjs
+
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
