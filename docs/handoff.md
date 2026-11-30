@@ -7,13 +7,12 @@
 - 5d で：C++ のサンプル 30 本（C 版を写した 20 本＋ C++ の機能の 10 本）、マニュアル（`manual/cpp/`。画像は `node scripts/capture-manual-screenshots.mjs cpp`）、README、全サンプル × 全タブのブラウザのエラー 0 件（`node scripts/capture-spike.mjs` が C++ 版も見る）
 - 5d で直したこと：継承などを黙って読み飛ばしていた（変換の前に「まだ対応していません」で止める）、C++ 版の空のポインタを `nullptr` と書く、long の配列がいつも「変わった」に見えていた（BigInt を JSON にできるように）。ADR-009 の追記 5d の例 12〜14
 - 道具：`npm run test:dom` が C++ 版も比べる（`--only cpp:33_class`）。`node scripts/run.mjs x.cpp` は C++ として動かす。マニュアルのテストは両方のサイトを見る
-- **C++ 版の公開はまだ**（利用者の確認を取ってから、ワークフローを手動で実行する）
+- **C++ 版は 2026-11-30 に公開した**（利用者の確認を取って、ワークフローを手動で実行。テスト・公開とも成功）：https://tntetsu.github.io/CppVisualizer/ （C 版は …/c/）
 
 ### 次のセッションの最初にやること
 
-1. C++ 版を公開したかを確かめる（https://tntetsu.github.io/CppVisualizer/ が C++ 版か）。まだなら、利用者に確認してから公開する
-2. 残った課題（phase5-report 7 節）：継承・`virtual`・演算子の多重定義・テンプレート・ラムダ式・イテレータ、C の `qsort`。授業で使う範囲を見てから
-3. 台帳の「まだ」の項目（XR-001・003・006・007）
+1. 残った課題（phase5-report 7 節）：継承・`virtual`・演算子の多重定義・テンプレート・ラムダ式・イテレータ、C の `qsort`。授業で使う範囲を見てから
+2. 台帳の「まだ」の項目（XR-001・003・006・007）
 
 ## 0'. Phase 5a〜5c の途中（2026-11-30）
 
