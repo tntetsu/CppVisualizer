@@ -298,3 +298,46 @@ test('ADR-007 例 2：if (…); と、字下げだけで本体にしたつもり
 test('ADR-007 例 3：使わない変数', () => {
   assert.deepEqual(noticeLines(prog('    int unused = 1;')), ['⚠ 注意（5行目）: 変数 unused は使われていません']);
 });
+
+// ── ADR-008：配列のビューで、ポインタの指す配列を見せる（言語プロファイルの arrayView・sameArray。画面は tests/ui-arrays.test.js） ──
+
+/** 最後の文（int end）の直前で、名前 name の変数の値（いちばん内側のスコープから探す） */
+function valueAtEnd(src, name) {
+  const { trace } = runC(src);
+  let v;
+  for (const ev of trace) {
+    const sc = ev.env?.find(s => s && Object.hasOwn(s, name));
+    if (sc && Object.hasOwn(sc, 'end') === false) v = sc[name];
+  }
+  return v;
+}
+const endProg = (body, pre = '') => prog(`${body}\n    int end = 0;\n    (void)end;`, pre);
+
+test('ADR-008 例 1：int *a = malloc(…) の a は、malloc の領域の 0 番の位置。free したあとは配列として見せない', () => {
+  const a = valueAtEnd(endProg('    int *a = malloc(sizeof(int) * 3);\n    a[0] = 5;'), 'a');
+  const pos = vm.arrayView(a);
+  assert.equal(pos.index, 0);
+  assert.equal(pos.array.length, 3);
+  assert.equal(pos.array[0], 5);
+  assert.equal(vm.arrayView(valueAtEnd(endProg('    int *a = malloc(sizeof(int) * 3);\n    free(a);'), 'a')), null);
+});
+
+test('ADR-008 例 2・3：引数 int arr[] は 0 番、p = a + 2 は 2 番の位置。同じ箱は複製をまたいで sameArray', () => {
+  const src = endProg('    int a[4] = {10, 20, 30, 40};\n    int b[4] = {0};\n    int *p = a;\n    p = p + 2;');
+  const p = valueAtEnd(src, 'p'), a = valueAtEnd(src, 'a'), b = valueAtEnd(src, 'b');
+  assert.equal(vm.arrayView(p).index, 2);
+  assert.notEqual(vm.arrayView(p).array, a);   // トレースの複製なので、JS のオブジェクトとしては別
+  assert.equal(vm.sameArray(vm.arrayView(p).array, a), true);
+  assert.equal(vm.sameArray(vm.arrayView(p).array, b), false);
+  // 配列を受け取る関数の引数（int arr[]）は、呼び出し元の配列の 0 番の位置
+  const arr = valueAtEnd(prog('    int m[3] = {1, 2, 3};\n    f(m);', 'void f(int arr[]) {\n    int end = 0;\n    (void)end;\n}'), 'arr');
+  assert.equal(vm.arrayView(arr).index, 0);
+  assert.equal(vm.arrayView(arr).array.length, 3);
+  assert.equal(vm.arrayView(a), null);   // 配列そのものは arrayView の対象でない（画面がそのまま配列として描く）
+});
+
+test('ADR-008 例 5：変数・構造体を指すポインタ、配列の 1 つ先、NULL は配列の中の位置ではない', () => {
+  const pre = 'struct P { int x; int y; };';
+  const src = endProg('    int x = 1;\n    int *px = &x;\n    struct P *s = malloc(sizeof(struct P));\n    int a[2] = {1, 2};\n    int *e = a + 2;\n    int *n = NULL;\n    free(s);', pre);
+  for (const name of ['px', 's', 'e', 'n']) assert.equal(vm.arrayView(valueAtEnd(src, name)), null, name);
+});

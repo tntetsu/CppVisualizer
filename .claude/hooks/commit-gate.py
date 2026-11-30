@@ -171,7 +171,8 @@ def main():
                          f"出た違いが意図どおりかを読んでください（{why}）。全サンプルを比べ終わると印（.harness/test-dom.json）が書かれます")
                     return
                 n = (r.get("stamp") or {}).get("changedSamples", 0)
-                if n and "test:dom" not in command:
+                # メッセージは heredoc（git commit -F - <<EOF）で書くことが多い。heredoc を取り除く前のコマンドで探す（HAR-016）
+                if n and "test:dom" not in raw:
                     deny(f"test:dom で {n} 本のサンプルの表示が変わっています。意図した違いなら、コミットのメッセージに"
                          f"「test:dom：意図した違い（{n} 本。何が変わったか）」と書いてください")
                     return

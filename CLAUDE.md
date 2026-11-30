@@ -45,12 +45,13 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**（**hook が強制する**：`.claude/hooks/protect-production.py` が `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` の書き換えを止める。HAR-007）。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる（`node scripts/check-siblings.mjs` が変更前後のビルドの画面の HTML を比べる。ふだんは JS 版と、変更したファイルがその言語だけの機能を使う言語だけ。タグを付ける前は `--all` で 3 つすべてと比べ、hook が印を照らし合わせる。HAR-015）：JS 版の画面、Python 版の画面、Java 版の画面
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-30 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.30`（CppVisualizer の Phase 1 の C のメモリの見せ方と、Phase 3 の解放し忘れた箱。ADR-056 とその追記）。CppVisualizer の CI（Phase 4 で作る）はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-30 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.30.2`（CppVisualizer の Phase 1 の C のメモリの見せ方、Phase 3 の解放し忘れた箱、ADR-008 の配列のビューのポインタ。ADR-056 とその追記、ADR-057）。CppVisualizer の CI はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
 
 ### ハーネス（[docs/harness/](docs/harness/README.md)、計画は [docs/harness-plan.md](docs/harness-plan.md)）
 
 - ルールは、できるだけ文章でなく仕組み（hooks・権限・テスト・CI）で強制する。どのルールをどの仕組みが強制しているかは [docs/harness/README.md](docs/harness/README.md) の表
+- **他のリポジトリに回す課題**（直す先が別のリポジトリ、または他の言語の画面に及ぶので、その場で決めないもの）は、報告書に書くだけで終わらせず、台帳 [../agentic-coding-notes/cross-repo/](../agentic-coding-notes/cross-repo/README.md) に 1 件 1 ファイルで載せ、報告書・ADR からは番号（`XR-NNN`）で指す。セッションの始まりに hook が関係する「まだ」の項目を見せる。直したら台帳の項目を `done` にする（**テストが強制する**：`tests/docs.test.js`。HAR-016）
 - **失敗が起きたら、指示を足すだけで済ませない**。その回のうちにハーネス（テスト・スクリプト・hooks・CI）の側を直し、`docs/harness/HAR-NNN-*.md` に記録する（起きた失敗・変えた仕組み・確かめ方）
 - hook に止められたら、返された理由に従う（回り道をして同じことをしない）。hook の判定が誤っているときは、hook を直し、`tests/harness.test.js` に例を足す
 - CI（`.github/workflows/ci.yml`）は push・プルリクエストで `npm run coverage:check` を流す（手動で実行したときだけ、GitHub Pages に公開する。公開は利用者に確認してから）。兄弟リポジトリのタグを上げたら、CI の `env` も上げる（`tests/harness.test.js` が CLAUDE.md との食い違いを調べる）

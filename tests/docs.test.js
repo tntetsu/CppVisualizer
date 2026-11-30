@@ -74,3 +74,35 @@ test('ハーネスの記録（HAR）は、すべて索引に載っている', ()
   const missing = readdirSync(join(ROOT, 'docs/harness')).filter(f => /^HAR-\d+/.test(f) && !index.includes(`(${f})`));
   assert.deepEqual(missing, []);
 });
+
+// ── 他のリポジトリに関わる課題の台帳（../agentic-coding-notes/cross-repo/。HAR-016） ──
+
+/** 他のリポジトリ（画面・共通コア・兄弟）に触れる書き方 */
+const OTHER_REPO = /画面（|画面の変更|画面の側|JSVisualizer|共通コア|JSInterpreter|PyVisualizer|JavaVisualizer|作業ブランチ|JS 版|Heap の側/;
+const LEDGER = join(ROOT, '../agentic-coding-notes/cross-repo');
+const reportsAndAdrs = () => [
+  ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d+-report\.md$/.test(f)).map(f => `docs/${f}`),
+  ...readdirSync(join(ROOT, 'docs/adr')).filter(f => /^ADR-\d+/.test(f)).map(f => `docs/adr/${f}`),
+];
+
+test('報告書・ADR の「残った課題」「影響」で他のリポジトリに触れる行は、台帳の番号（XR-NNN）か「このリポジトリで直す」を書く', () => {
+  const missing = [];
+  for (const f of reportsAndAdrs()) {
+    let section = '';
+    read(f).split('\n').forEach((line, i) => {
+      if (line.startsWith('## ')) section = line;
+      if (!/残った課題|影響/.test(section) || !line.startsWith('- ') || !OTHER_REPO.test(line)) return;
+      if (/XR-\d{3}|このリポジトリで直す|変わらない/.test(line)) return;
+      missing.push(`${f}:${i + 1}: ${line.slice(0, 60)}…`);
+    });
+  }
+  assert.deepEqual(missing, [], '台帳（../agentic-coding-notes/cross-repo/）に 1 件 1 ファイルで載せ、その番号を書く');
+});
+
+test('文書が参照する台帳の番号（XR-NNN）は、台帳にある', { skip: !existsSync(LEDGER) && '台帳が手元にない（CI・ほかの PC）' }, () => {
+  const have = new Set(readdirSync(LEDGER).map(f => f.match(/^(XR-\d{3})-/)?.[1]).filter(Boolean));
+  const docs = ['CLAUDE.md', ...reportsAndAdrs(), 'docs/handoff.md'];
+  const missing = new Set();
+  for (const f of docs) for (const [id] of read(f).matchAll(/XR-\d{3}/g)) if (!have.has(id)) missing.add(`${f}: ${id}`);
+  assert.deepEqual([...missing], []);
+});

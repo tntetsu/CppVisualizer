@@ -183,6 +183,9 @@ test('コミットの前に、変えたものに応じて coverage:check・test:
   writeStamp('test-dom', { changedSamples: 2 });
   assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // 表示が変わった：理由を書く
   assert.equal(bash(h, 'git commit -m "feat: x（test:dom：意図した違い（2 本））"', ROOT, engine), null);
+  // heredoc で書いたメッセージの中の「test:dom」も読む（heredoc を取り除いてから探していて、止めていた。HAR-016）
+  assert.equal(bash(h, "git commit -q -F - <<'EOF'\nfeat: x\n\ntest:dom：意図した違い（2 本）\nEOF", ROOT, engine), null);
+  assert.equal(bash(h, "git commit -q -F - <<'EOF'\nfeat: x\nEOF", ROOT, engine), 'deny');
   // ほかのリポジトリでのコミット・コミットでない git は見ない
   assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git commit -am x', ROOT, engine), null);
   assert.equal(bash(h, 'git status && git log', ROOT, engine), null);
@@ -314,4 +317,30 @@ test('比べる言語の選び方：JS 版はいつも、ほかの言語はそ�
   assert.deepEqual(pick([{ path: 'src/views/a.js', text: '// onHeap はここでは使わない\nconst y = 1;' }]), ['js']);
   assert.deepEqual(pick([{ path: 'src/lang/index.js', text: index }]), ['js']);
   assert.deepEqual(pick([{ path: 'web/index.html', text: '<div></div>' }]), ['java', 'js', 'py']);
+});
+
+// ── 他のリポジトリに関わる課題の台帳（HAR-016） ──
+
+import { mkdtempSync as mkdtemp2, rmSync as rm2, writeFileSync as write2 } from 'node:fs';
+import { tmpdir as tmp2 } from 'node:os';
+
+test('セッションの始まりに、台帳から、このリポジトリに関係する「まだ」の項目だけを見せる', (t) => {
+  const dir = mkdtemp2(join(tmp2(), 'cppv-ledger-'));
+  t.after(() => rm2(dir, { recursive: true, force: true }));
+  const item = (id, status, repos) => write2(join(dir, `${id}-x.md`),
+    `---\nid: ${id}\ntitle: 題 ${id}\nowner: JSVisualizer (feature/multilang)\nrepos: ${repos}\nstatus: ${status}   # 注釈\n---\n本文\n`);
+  item('XR-001', 'open', 'CppVisualizer, JSVisualizer');
+  item('XR-002', 'done', 'CppVisualizer');
+  item('XR-003', 'open', 'PyVisualizer');
+  const run = (ledger) => spawnSync('python3', [join(ROOT, '.claude/hooks/cross-repo-ledger.py')],
+    { env: { ...process.env, CROSS_REPO_LEDGER: ledger, CLAUDE_PROJECT_DIR: ROOT }, encoding: 'utf8' });
+  const r = run(dir);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /1 件/);
+  assert.match(r.stdout, /XR-001（直す先：JSVisualizer \(feature\/multilang\)）題 XR-001/);
+  assert.doesNotMatch(r.stdout, /XR-002|XR-003/);
+  // 台帳がなければ何も出さない（CI・ほかの PC）
+  const none = run(join(dir, 'nothing'));
+  assert.equal(none.status, 0);
+  assert.equal(none.stdout, '');
 });

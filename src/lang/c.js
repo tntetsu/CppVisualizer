@@ -7,7 +7,7 @@
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
 import { CChar, UNINIT, isPtr, pointee } from '../engine/memory.js';
-import { typeName } from '../engine/types.js';
+import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
 import { getLang } from 'js-visualizer/src/i18n.js';
@@ -122,6 +122,23 @@ export const cValueModel = {
   inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),
   /** 配列・構造体の中の配列・構造体（2 次元配列の行・構造体の中の配列）は、別の箱にせず中に描く（C では値として中にある） */
   embedded: (v) => isArr(v) || isStructVal(v),
+  /**
+   * 配列のビュー（配列タブ・実行トレースの図）での見せ方（ADR-008）：ポインタが配列の箱の要素を指しているとき、
+   * その箱と要素の番号。malloc の領域（int *a = malloc(…)）と、関数に渡した配列（int arr[] の引数）を配列として見せ、
+   * 途中を指すポインタ（p = a + 2）をマス目の下の印にする。指す型が要素の型と同じときだけ（2 次元配列の行の中・
+   * 箱の中の配列は扱わない）。解放した・スコープが終わった箱、配列の外を指すポインタは null
+   */
+  arrayView(v) {
+    if (!isPtr(v) || !Array.isArray(v.base) || !v.base.__c?.id) return null;
+    const c = v.base.__c;
+    if (c.freed || c.dead || !isArray(c.ctype) || !sameType(c.ctype.of, v.to)) return null;
+    const size = Math.max(v.to.size, 1);
+    const index = v.offset / size;
+    if (!Number.isInteger(index) || index < 0 || index >= v.base.length) return null;
+    return { array: v.base, index };
+  },
+  /** 同じ配列の箱か（トレースの時点ごとに値を複製するので、JS のオブジェクトとしては別のことがある。箱の番号で比べる） */
+  sameArray: (a, b) => a?.__c?.id !== undefined && a.__c.id === b?.__c?.id,
   /** 解放した・スコープが終わった箱（薄く描く） */
   stale: (v) => !!(v?.__c?.freed || v?.__c?.dead),
   // プログラムの終わりに、どこからも指されていないが描く箱（解放し忘れた malloc の領域）と、その見た目（ADR-006 の追記）

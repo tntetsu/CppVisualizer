@@ -449,7 +449,7 @@
       <table>
         <thead><tr><th>Tab</th><th>Time</th><th>Contents</th></tr></thead>
         <tbody>
-          <tr><td><strong>Arrays</strong></td><td>One moment</td><td>Shows array elements as cells colored by value. For variables used as indexes, such as <code>i</code> and <code>j</code>, the element they point to is marked below the cells. Choose which arrays to show with the buttons at the top. To see an array over the whole run, use “Exec Trace”</td></tr>
+          <tr><td><strong>Arrays</strong></td><td>One moment</td><td>Shows array elements as cells colored by value. For variables used as indexes, such as <code>i</code> and <code>j</code>, the element they point to is marked below the cells. Choose which arrays to show with the buttons at the top. <strong>A pointer that always points to the start of an array</strong>, such as <code>a</code> in <code>int *a = malloc(…)</code> or a parameter that receives an array (<code>int arr[]</code>), is also shown as an array (so inside a function you can watch the caller’s elements being swapped). <strong>A pointer into the middle of an array</strong>, such as <code>p = a + 2</code>, is shown as <code>p</code> below the element it points to. To see an array over the whole run, use “Exec Trace”</td></tr>
           <tr><td><strong>Objects</strong></td><td>One moment</td><td>Shows how structs allocated with <code>malloc</code> are linked by pointers, as a graph — well suited to linked lists and trees</td></tr>
         </tbody>
       </table>

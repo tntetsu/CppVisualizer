@@ -6,6 +6,9 @@
       "Bash(gh release:*)",
       "Bash(gh repo create:*)",
       "Bash(gh repo edit:*)"
+    ],
+    "additionalDirectories": [
+      "../agentic-coding-notes/cross-repo"
     ]
   },
   "hooks": {
@@ -40,6 +43,17 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/commit-gate.py",
             "timeout": 60,
             "statusMessage": "コミット・タグの前の確認（印）を照らし合わせています"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/cross-repo-ledger.py",
+            "timeout": 10
           }
         ]
       }

@@ -22,6 +22,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト | [`tests/docs.test.js`](../../tests/docs.test.js) |
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
+| 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残った課題」「影響」で他のリポジトリに触れる行は台帳の番号を書く（HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節と画像がそろっている。サンプルの数が合っている | テスト（Phase 4） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の処理系と同じに動く | テスト（gcc・gdb・UBSan と比べる） | `tests/oracle.test.js` ほか |
 
@@ -48,6 +49,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [013](HAR-013-lazy-diagram-flake.md) | 画面の回帰テストが、あとから描かれる実行トレースの図のせいで、偽の違いを報告した | `scripts/lib/page-snapshot.mjs` | 済み |
 | [014](HAR-014-shot-default-output.md) | 場面の撮影が、誤った引数（`--help`）でもリポジトリの直下に画像を書いた | `scripts/shot.mjs`（引数を先に確かめる・既定の出力先を一時ディレクトリに） | 済み |
 | [015](HAR-015-faster-screen-compare.md) | 兄弟の画面の比較に 1 時間かかっていた（場面ごとに決まった 600 ms 待ち・同じ処理を 3 つの道具に写していた） | `scripts/lib/dom-capture.mjs`（表示が落ち着くまで待つ）・`js-dom-compare.mjs`・`sibling-select.mjs`（比べる言語を選ぶ） | 済み |
+| [016](HAR-016-cross-repo-ledger.md) | 他のリポジトリに回した課題が報告書の一文で終わっていた。hook が heredoc のコミットのメッセージを読んでいなかった | 台帳（`../agentic-coding-notes/cross-repo/`）・SessionStart の hook `cross-repo-ledger.py`・`tests/docs.test.js` の決まり、`commit-gate.py` の修正 | 済み |
 
 ## エージェントが使う道具
 
