@@ -8,20 +8,21 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, ptr, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef,
+  T, ptr, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
-  ptrAddr, decodeBytes, isVarRef,
+  ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay } from './check.js';
-import { createStreams, isStreamValue, streamBytes, streamRead } from './iostream.js';
+import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
 
 const MAX_CALL_DEPTH = 2000;
 
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {
+  if (isCppString(val)) return val.copy();   // std::string（ADR-009 の追記 5a）：その時点の中身
   // 参照（ADR-009 の追記 5a）：その時点の参照先の値を持たせる（ビューは参照先の値を見せる）
   if (val?.__type__ === 'CRef') {
     let v;
@@ -138,6 +139,7 @@ function truthy(v, loc) {
 /** 値 v（型 from）を型 to に変換する */
 export function convert(v, from, to, loc) {
   if (v === UNINIT) throw uninitError(null, loc);
+  if (isStringType(to)) return isCppString(v) ? v.copy() : new CppString(readCString(v, loc));   // 値として写す・char * から作る
   if (isVoid(to)) return undefined;
   if (to === T.bool) return truthy(v, loc);
   if (isInteger(to)) {
@@ -298,6 +300,8 @@ function declareVar(env, name, type, rt, fill) {
     const c = makeStorage(type, fill, rt.alloc.meta(type, region, name));
     env.define(name, c);
     env.blocks.push(c);
+  } else if (isStringType(type)) {
+    env.define(name, new CppString());   // std::string は、宣言しただけでも空の文字列（ADR-009 の追記 5a）
   } else {
     env.define(name, fill === 'zero' ? zeroOf(type) : UNINIT);
   }
@@ -392,6 +396,7 @@ function addrOf(node, env, rt, d, cd) {
     case 'MemberExpression': {
       if (node.computed) {
         let a = ev(node.object), i = ev(node.property);
+        if (node.stringIndex) return makePtr(a, Number(i), T.char);   // s[i]：文字列の中の文字（memory.js の stringElement）
         if (node.swapped) [a, i] = [i, a];
         const p = ptrAdd(a, i, node.loc);
         if (p === null) locate(p, node.ctype, node.loc);
@@ -412,6 +417,11 @@ function addrOf(node, env, rt, d, cd) {
       const tmp = copyAggregate(v, rt.alloc.meta(node.object.ctype, 'stack', null));
       return makePtr(tmp, f.offset, f.type);
     }
+  }
+  if (node.type === 'CallExpression' && node.stringMethod) {
+    let p;
+    stringCall(node, env, rt, d, cd, (q) => { p = q; });
+    return p;
   }
   throw new CCompileError('ここには変数・配列の要素など、値を入れる場所を書きます', node.loc, 'lvalue required');
 }
@@ -504,6 +514,8 @@ function _eval(node, env, rt, depth, callDepth) {
       }
       return undefined;
     }
+
+    case 'ForOfStatement': return forOf(node, env, rt, d, callDepth);
 
     case 'SwitchStatement': {
       const v = Number(numeric(val(node.discriminant)));
@@ -691,6 +703,166 @@ function deleteExpr(node, p, rt) {
   return undefined;
 }
 
+const NPOS = 18446744073709551615n;   // std::string::npos（size_t の最大）
+
+/** out_of_range（例外はまだない。g++ は捕まえないと止まる。ADR-009 の追記 5a） */
+function outOfRangeError(what, loc) {
+  return new CRuntimeError('out-of-bounds', `文字列の範囲の外です（${what}）`, loc, `terminate called after throwing an instance of 'std::out_of_range' (${what})`);
+}
+
+/**
+ * std::string のメソッドの呼び出し（ADR-009 の追記 5a）。文字列の変数そのもの（値でなく）を書き換える。
+ * place：s.at(i)・front・back を左辺に書いたとき、その文字の場所を受け取る
+ */
+function stringCall(node, env, rt, d, cd, place = null) {
+  const name = node.stringMethod;
+  const obj = node.callee.object;
+  // 変数そのもの（push_back などで書き換える）。値を作る式（f().size()）なら、その値
+  const s = obj.lvalue ? locate(addrOf(obj, env, rt, d, cd), T.string, obj.loc).get() : rv(obj, env, rt, d, cd);
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
+  const args = node.arguments.map(a => rv(a, env, rt, d, cd));
+  const len = s.bytes.length;
+  const at = (i) => {
+    if (i >= len) throw outOfRangeError(`basic_string::at: __n (which is ${i}) >= this->size() (which is ${len})`, node.loc);
+    return makePtr(s, i, T.char);
+  };
+  const charAt = (p) => (place ? (place(p), undefined) : locate(p, T.char, node.loc).get());
+  switch (name) {
+    case 'size': case 'length': return BigInt(len);
+    case 'empty': return len === 0;
+    case 'at': return charAt(at(Number(args[0])));
+    case 'front': return charAt(makePtr(s, 0, T.char));
+    case 'back': return charAt(makePtr(s, len - 1, T.char));
+    case 'substr': {
+      const pos = args.length > 0 ? Number(args[0]) : 0;
+      if (pos > len) throw outOfRangeError(`basic_string::substr: __pos (which is ${pos}) > this->size() (which is ${len})`, node.loc);
+      const n = args.length > 1 ? Math.min(Number(BigInt.asUintN(64, BigInt(args[1]))), len - pos) : len - pos;
+      return new CppString(s.bytes.slice(pos, pos + n));
+    }
+    case 'find': {
+      const needle = textBytes(args[0], decay(node.arguments[0].ctype), node.loc);
+      const from = args.length > 1 ? Number(args[1]) : 0;
+      for (let i = from; i + needle.length <= len; i++) {
+        if (needle.every((c, k) => s.bytes[i + k] === c)) return BigInt(i);
+      }
+      return NPOS;
+    }
+    case 'push_back': s.bytes.push((args[0] instanceof CChar ? args[0].code : Number(args[0])) & 0xff); return undefined;
+    case 'pop_back':
+      if (len === 0) throw new CRuntimeError('out-of-bounds', '空の文字列に pop_back しようとしました', node.loc, 'pop_back() called on empty string');
+      s.bytes.pop();
+      return undefined;
+    case 'append': s.bytes.push(...textBytes(args[0], decay(node.arguments[0].ctype), node.loc)); return undefined;
+    case 'clear': s.bytes.length = 0; return undefined;
+    case 'c_str': {
+      // 中身を入れた文字の配列（書き換えられない）。指す先は、その時点の中身の写し
+      const type = array(T.char, len + 1);
+      const box = makeStorage(type, 'zero', rt.alloc.meta(type, 'rodata', null));
+      s.bytes.forEach((c, i) => { box[i] = new CChar((c << 24) >> 24); });
+      return makePtr(box, 0, T.char);
+    }
+  }
+  throw new CRuntimeError('other', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);
+}
+
+/** getline・to_string・stoi・stod（ADR-009 の追記 5a） */
+function cppFuncCall(node, env, rt, d, cd) {
+  const name = node.callee.cppFunc;
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
+  if (name === 'getline') {
+    const stream = rv(node.arguments[0], env, rt, d, cd);
+    const p = addrOf(node.arguments[1], env, rt, d, cd);
+    if (stream.fail) return stream;
+    const inp = rt.input;
+    if (inp.peek() === -1) { stream.fail = true; stream.eof = true; return stream; }
+    const bytes = [];
+    while (inp.peek() !== -1 && inp.peek() !== 10) bytes.push(inp.get());
+    if (inp.peek() === 10) inp.get(); else stream.eof = true;
+    locate(p, T.string, node.loc).set(new CppString(bytes));
+    return stream;
+  }
+  const a = node.arguments[0];
+  const v = rv(a, env, rt, d, cd);
+  if (name === 'to_string') {
+    const t = decay(a.ctype);
+    // 整数は 10 進、小数は %f（std::to_string と同じ）
+    const text = isFloating(t) ? decodeBytes(streamBytesF(v, node.loc)) : String(isCharType(t) ? numeric(v) : v === true ? 1 : v === false ? 0 : v);
+    return new CppString([...new TextEncoder().encode(text)]);
+  }
+  // stoi・stod：先頭の空白を飛ばし、読める所まで読む。数が 1 つもなければ invalid_argument（例外はまだない。止める）
+  const text = decodeBytes(textBytes(v, decay(a.ctype), node.loc)).replace(/^\s+/, '');
+  const m = name === 'stoi' ? text.match(/^[+-]?\d+/) : text.match(/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/);
+  if (!m) throw new CRuntimeError('other', `${name} に、数として読めない文字列を渡しました（"${text}"）`, node.loc, `terminate called after throwing an instance of 'std::invalid_argument' (what(): ${name})`);
+  if (name === 'stoi') {
+    const n = Number(m[0]);
+    if (n > 2147483647 || n < -2147483648) throw new CRuntimeError('overflow', `stoi の結果が int に入りません（${m[0]}）`, node.loc, `terminate called after throwing an instance of 'std::out_of_range' (what(): stoi)`);
+    return n;
+  }
+  return Number(m[0]);
+}
+
+/**
+ * 範囲 for（ADR-009 の追記 5a）。配列・std::string の要素を順に、ループの変数に入れて（参照なら結び付けて）本体を実行する。
+ * 各回の変数への代入を LoopBinding として記録する（「人」のステップが各回で止まる。JavaVisualizer の拡張 for と同じ）
+ */
+function forOf(node, env, rt, d, cd) {
+  const t = node.right.ctype;
+  let elemAt, count;
+  if (isStringType(t)) {
+    let s;
+    rt.recorder.record(node.right, env, d, cd, () => {
+      s = node.right.lvalue ? locate(addrOf(node.right, env, rt, d, cd), T.string, node.right.loc).get() : rv(node.right, env, rt, d, cd);
+      return s;
+    });
+    count = () => s.bytes.length;
+    elemAt = (i) => makePtr(s, i, T.char);
+  } else {
+    let p;
+    rt.recorder.record(node.right, env, d, cd, () => { p = addrOf(node.right, env, rt, d, cd); return locate(p, t, node.right.loc).get(); });
+    count = () => t.length;
+    elemAt = (i) => makePtr(p.base, p.offset + i * t.of.size, t.of);
+  }
+  const vt = node.varType, elem = node.elemType, name = node.left.name;
+  const binding = { type: 'LoopBinding', loc: node.left.loc, end: node.left.end, range: node.left.range };
+  // ループの変数のスコープは 1 つ。各回の記録の中で次の値に入れ替える（記録の始まりでは前の回の値が見える。gdb と同じ）
+  const lenv = new CScope(env, 'block');
+  // 各回の前と最後に「次の要素があるか」を調べる（C の for の条件に当たる。範囲の式の所。gdb も for の行に戻って調べる）
+  const check = { type: 'RangeCheck', loc: node.right.loc, end: node.right.end, range: node.right.range };
+  try {
+    for (let i = 0; ; i++) {
+      if (!rt.recorder.record(check, lenv, d, cd, () => i < count())) break;
+      const p = elemAt(i);
+      const target = isRef(vt) ? vt.to : vt;
+      let shown, bound;
+      if (isRef(vt) && sameTypeOrConst(vt, elem)) {
+        shown = load(p, elem, node.left.loc);
+        bound = { __type__: 'CRef', ptr: p, to: vt.to };
+      } else {
+        shown = convert(load(p, elem, node.left.loc), elem, target, node.left.loc);
+        if (isRef(vt)) {   // const の参照で型が違う：写した値の一時的な箱
+          const boxType = array(target, 1);
+          const box = makeStorage(boxType, 'zero', rt.alloc.meta(boxType, 'stack', null));
+          box[0] = shown;
+          bound = { __type__: 'CRef', ptr: makePtr(box, 0, target), to: target };
+        } else bound = shown;
+      }
+      rt.recorder.record(binding, lenv, d, cd, () => {
+        if (!lenv.bindings.has(name)) declareVar(lenv, name, vt, rt, 'uninit');
+        if (!isRef(vt) && (isArray(target) || isStruct(target))) assignAggregate(lenv.bindings.get(name), bound);
+        else lenv.bindings.set(name, bound);
+        return shown;
+      });
+      const r = evaluate(node.body, lenv, rt, d, cd);
+      if (r instanceof BreakSignal) break;
+      if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
+    }
+  } finally {
+    killScope(lenv);
+  }
+  return undefined;
+}
+const sameTypeOrConst = (vt, elem) => vt.to === elem || typeName(vt.to) === typeName(elem);
+
 /** cout << x・cin >> x（ADR-009）。ストリームを返す */
 function streamOp(node, env, rt, d, cd) {
   const s = rv(node.left, env, rt, d, cd);
@@ -704,6 +876,10 @@ function streamOp(node, env, rt, d, cd) {
   if (s.fail) return s;   // 失敗したストリームからは読まない（変数は変えない）
   const t = node.right.ctype;
   const r = streamRead(rt.input, t);
+  if (r.codes && isStringType(t)) {   // std::string：空白までの 1 語
+    locate(p, T.string, node.loc).set(new CppString(r.codes));
+    return s;
+  }
   if (r.codes) {
     // char の配列：読んだ文字と \0（入りきらなければ範囲の外の書き込み）
     r.codes.forEach((c, i) => store(makePtr(p.base, p.offset + i, T.char), T.char, new CChar((c << 24) >> 24), node.loc));
@@ -743,7 +919,23 @@ function binary(node, a, b, loc) {
 }
 
 /** 2 項演算。t は演算の型（比べる演算は比べる型、ポインタの比較は null） */
+/** std::string・char *・char の中身のバイト列（文字列の + と比べる演算） */
+function textBytes(v, t, loc) {
+  if (isCppString(v)) return v.bytes;
+  if (v instanceof CChar) return [v.code & 0xff];
+  return readCString(v, loc);
+}
+
 function binaryOp(op, a, at, b, bt, t, loc) {
+  if (isStringType(at) || isStringType(bt)) {
+    // std::string の + と比べる演算（ADR-009 の追記 5a）。比べるのはバイトの辞書順（libstdc++ の compare と同じ）
+    const x = textBytes(a, at, loc), y = textBytes(b, bt, loc);
+    if (op === '+') return new CppString([...x, ...y]);
+    let c = 0;
+    for (let i = 0; i < Math.min(x.length, y.length) && c === 0; i++) c = x[i] - y[i];
+    if (c === 0) c = x.length - y.length;
+    return { '==': c === 0, '!=': c !== 0, '<': c < 0, '>': c > 0, '<=': c <= 0, '>=': c >= 0 }[op] ? 1 : 0;
+  }
   // ポインタの演算
   if (isPointer(at) || isPointer(bt)) {
     switch (op) {
@@ -845,6 +1037,8 @@ function defaultPromotion(t) {
 }
 
 function call(node, env, rt, d, cd) {
+  if (node.stringMethod) return stringCall(node, env, rt, d, cd);
+  if (node.callee.cppFunc) return cppFuncCall(node, env, rt, d, cd);
   const callee = node.callee;
   const name = callee.fnKey ?? callee.name;
   const builtin = callee.builtin;

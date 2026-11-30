@@ -82,7 +82,7 @@ const quoteTok = (tk) => ({ num: 'numeric constant', str: 'string constant', chr
 /** 文の種類（end を付けない） */
 const STATEMENT_TYPES = new Set([
   'VariableDeclaration', 'ExpressionStatement', 'BlockStatement', 'IfStatement', 'WhileStatement', 'DoWhileStatement',
-  'ForStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'EmptyStatement',
+  'ForStatement', 'ForOfStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'EmptyStatement',
   'FunctionDeclaration', 'SwitchCase',
 ]);
 
@@ -862,8 +862,15 @@ class Converter {
       switch (s.name) {
         case 'PrimitiveType': words.push({ t: 'word', v: text(ctx, s), from: s.from }); break;
         case 'SizedTypeSpecifier': for (const k of kids(s)) words.push({ t: 'word', v: text(ctx, k), from: k.from }); break;
+        case 'ScopedTypeIdentifier': {
+          // std::string（C++。ADR-009 の追記 5a）。ほかの名前空間の型はまだ
+          const name = text(ctx, s).replace(/\s+/g, '');
+          if (ctx.lang === 'cpp' && name === 'std::string') { words.push({ t: 'base', type: T.string }); break; }
+          throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
+        }
         case 'TypeIdentifier': {
           const name = text(ctx, s);
+          if (ctx.lang === 'cpp' && name === 'string' && ctx.usingStd && !ctx.typedefs.has(name)) { words.push({ t: 'base', type: T.string }); break; }
           if (TYPE_WORDS.has(name)) { words.push({ t: 'word', v: name, from: s.from }); break; }   // _Bool（lezer は型の名前と読む）
           if (!ctx.typedefs.has(name)) throw ctx.syntaxError(`型 ${name} が見つかりません`, s.from, `unknown type name '${name}'`);
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
@@ -873,7 +880,10 @@ class Converter {
         case 'EnumSpecifier': words.push({ t: 'base', type: this.enumSpec(s) }); break;
         case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', s.from, 'unions');
         case 'const': case 'volatile': case 'TypeQualifier': break;
-        case 'static': case 'extern': case 'StorageClassSpecifier': case 'register': case 'auto': case 'inline': break;
+        case 'auto':
+          if (ctx.lang === 'cpp') { words.push({ t: 'base', type: T.auto }); break; }   // C++ の auto（ADR-009 の追記 5a）
+          break;
+        case 'static': case 'extern': case 'StorageClassSpecifier': case 'register': case 'inline': break;
         default: throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, s)}）`, s.from, `expected declaration specifiers before '${text(ctx, s)}'`);
       }
     }
@@ -1176,6 +1186,7 @@ class Converter {
         return ctx.node('DoWhileStatement', n.from, n.to, { body: this.statement(body), test: this.exprIn(pk[0].to, pk.at(-1).from) });
       }
       case 'ForStatement': return this.forStatement(n, ks);
+      case 'ForRangeLoop': return this.forRange(n, ks);
       case 'SwitchStatement': return this.switchStatement(n, ks);
       case 'BreakStatement': return ctx.node('BreakStatement', n.from, n.to);
       case 'ContinueStatement': return ctx.node('ContinueStatement', n.from, n.to);
@@ -1225,6 +1236,30 @@ class Converter {
     const test = ex(parts[0]);
     const update = ex(parts[1]);
     return ctx.node('ForStatement', n.from, n.to, { init, test, update, body: this.statement(body) ?? ctx.node('EmptyStatement', body.from, body.to) });
+  }
+
+  /**
+   * 範囲 for（for (int x : a)・for (auto c : s)・for (const auto &x : a)。C++。ADR-009 の追記 5a）。
+   * JS の for … of と同じく ForOfStatement（left：変数、varType：変数の型、right：繰り返す配列・文字列）
+   */
+  forRange(n, ks) {
+    const ctx = this.ctx;
+    const lp = ks.find(k => k.name === '(');
+    const rp = ks.findLast(k => k.name === ')');
+    const body = ks.find(k => k.from >= rp.to);
+    const inner = ks.filter(k => k.from >= lp.to && k.to <= rp.from);
+    const di = inner.findIndex(k => this.isDeclarator(k) && k.name !== 'TypeIdentifier');
+    if (di < 0) throw ctx.syntaxError('範囲 for の変数がありません', lp.to, 'expected unqualified-id');
+    const base = this.baseType(inner.slice(0, di));
+    const d = this.declarator(inner[di], base);
+    const colon = ctx.src.indexOf(':', inner[di].to);
+    if (colon < 0 || colon > rp.from) throw ctx.syntaxError('範囲 for には「:」が必要です', inner[di].to, "expected ':' before ')' token");
+    return ctx.node('ForOfStatement', n.from, n.to, {
+      left: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
+      varType: d.type,
+      right: this.exprIn(colon + 1, rp.from),
+      body: this.statement(body) ?? ctx.node('EmptyStatement', body.from, body.to),
+    });
   }
 
   switchStatement(n, ks) {

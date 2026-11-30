@@ -90,6 +90,7 @@ export function makeStorage(type, fill, meta = null) {
     for (const f of type.fields) fields[f.name] = makeStorage(f.type, fill);
     return { __type__: 'CStruct', __c: meta ?? { ctype: type }, fields };
   }
+  if (type === T.string) return new CppString();   // std::string は、宣言しただけでも空の文字列（C++ のコンストラクタ）
   return fill === 'zero' ? zeroOf(type) : UNINIT;
 }
 
@@ -102,6 +103,13 @@ export function zeroOf(type) {
   return null;   // ポインタ（配列・構造体は makeStorage で 0 にする）
 }
 
+/** C++ の std::string の値（ADR-009 の追記 5a）。中身はバイトの列。変数には値として置き、写すときは copy() */
+export class CppString {
+  constructor(bytes = []) { this.__type__ = 'CppString'; this.bytes = bytes; }
+  copy() { return new CppString([...this.bytes]); }
+}
+export const isCppString = (v) => v?.__type__ === 'CppString';
+
 export const isContainer = (v) => Array.isArray(v) ? !!v.__c : v?.__type__ === 'CStruct';
 export const isPtr = (v) => v?.__type__ === 'CPtr';
 export const isVarRef = (v) => v?.__type__ === 'CVarRef';
@@ -109,12 +117,12 @@ export const isVarRef = (v) => v?.__type__ === 'CVarRef';
 /** 配列・構造体の値を深く複製する（構造体の代入・値渡し）。meta は新しい箱のもの（null なら中身の型だけ） */
 export function copyAggregate(v, meta = null) {
   if (Array.isArray(v)) {
-    const arr = v.map(x => (isContainer(x) ? copyAggregate(x) : x));
+    const arr = v.map(x => (isContainer(x) ? copyAggregate(x) : isCppString(x) ? x.copy() : x));
     arr.__c = meta ?? { ctype: v.__c.ctype };
     return arr;
   }
   const fields = {};
-  for (const [k, x] of Object.entries(v.fields)) fields[k] = isContainer(x) ? copyAggregate(x) : x;
+  for (const [k, x] of Object.entries(v.fields)) fields[k] = isContainer(x) ? copyAggregate(x) : isCppString(x) ? x.copy() : x;
   return { __type__: 'CStruct', __c: meta ?? { ctype: v.__c.ctype }, fields };
 }
 
@@ -122,12 +130,12 @@ export function copyAggregate(v, meta = null) {
 export function assignAggregate(dst, src) {
   if (Array.isArray(dst)) {
     for (let i = 0; i < dst.length; i++) {
-      if (isContainer(dst[i])) assignAggregate(dst[i], src[i]); else dst[i] = src[i];
+      if (isContainer(dst[i])) assignAggregate(dst[i], src[i]); else dst[i] = isCppString(src[i]) ? src[i].copy() : src[i];
     }
     return;
   }
   for (const k of Object.keys(dst.fields)) {
-    if (isContainer(dst.fields[k])) assignAggregate(dst.fields[k], src.fields[k]); else dst.fields[k] = src.fields[k];
+    if (isContainer(dst.fields[k])) assignAggregate(dst.fields[k], src.fields[k]); else dst.fields[k] = isCppString(src.fields[k]) ? src.fields[k].copy() : src.fields[k];
   }
 }
 
@@ -212,6 +220,7 @@ export function locate(p, want, loc, { writing = false } = {}) {
     throw new CRuntimeError('uninit', '値を入れていないポインタが指す先を使おうとしました', loc, 'use of uninitialized pointer');
   }
   const base = p.base;
+  if (isCppString(base)) return stringElement(base, p.offset, loc, writing);
   checkAlive(base, loc, writing);
   if (isVarRef(base)) {
     if (p.offset === 0 && !compatible(base.ctype, want)) throw punning(base.ctype, want, loc, writing);
@@ -220,6 +229,23 @@ export function locate(p, want, loc, { writing = false } = {}) {
     return { get: () => scope.bindings.get(base.name), set: (v) => scope.bindings.set(base.name, v), type: base.ctype, where: base.name };
   }
   return descend(base, base, base.__c.ctype, p.offset, want, loc, writing, base.__c.name ?? '');
+}
+
+/**
+ * std::string の i 番目の文字（s[i]。ADR-009 の追記 5a）。s[s.size()] を読むと '\0'（C++11 から決まっている）。
+ * それより外・s[s.size()] への書き込みは未定義動作
+ */
+function stringElement(s, i, loc, writing) {
+  const len = s.bytes.length;
+  if (i < 0 || i > len || (writing && i === len)) {
+    throw new CRuntimeError('out-of-bounds', `文字列の範囲の外（添字 ${i}）を${writing ? '書き換えよう' : '読もう'}としました。添字は 0 から ${len - 1} までです`, loc,
+      `index ${i} out of range for std::string of size ${len}`);
+  }
+  return {
+    get: () => new CChar(i === len ? 0 : (s.bytes[i] << 24) >> 24),
+    set: (v) => { s.bytes[i] = (v instanceof CChar ? v.code : Number(v)) & 0xff; },
+    type: T.char, where: `[${i}]`,
+  };
 }
 
 function descend(block, obj, type, off, want, loc, writing, path) {
@@ -297,6 +323,8 @@ export function decodeBytes(codes) {
 export function pointee(p) {
   if (!isPtr(p)) return null;
   const base = p.base;
+  // std::string の中の文字を指すポインタ（&s[1]）：文字列は値なので、箱としては描かない
+  if (isCppString(base)) return { target: null, key: null, path: `[${p.offset}]` };
   if (isVarRef(base)) {
     const size = Math.max(p.to.size, 1);
     return { variable: base.name, frameId: base.frameId ?? null, path: p.offset === 0 ? '' : ` + ${p.offset / size}` };

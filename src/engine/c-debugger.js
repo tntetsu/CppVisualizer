@@ -18,7 +18,7 @@ import { collectNotices, noticeText } from './notices.js';
  * - 宣言・代入・++/--・return の exit、switch の当てはまった case（CaseMatch）で止まる
  */
 export const C_NODE_CATEGORIES = Object.freeze({
-  stopOnExit: ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CaseMatch'],
+  stopOnExit: ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CaseMatch', 'LoopBinding'],
   call:       ['CallExpression'],
   block:      ['BlockStatement'],
   branch:     ['IfStatement', 'ConditionalExpression'],

@@ -8,7 +8,7 @@
  * 失敗の状態のストリームからは、もう読まない（変数は変えない）。
  */
 import { T, isCharType, isInteger, isFloating, isPointer, isArray } from './types.js';
-import { CChar, readCString } from './memory.js';
+import { CChar, readCString, isCppString } from './memory.js';
 import { formatPrintf } from './builtins.js';
 
 /** ストリームの値（実行のたびに作る。ビューでは名前で書く） */
@@ -23,6 +23,7 @@ const enc = (s) => [...new TextEncoder().encode(s)];
 /** 値 v（型 t）を出力するバイト列 */
 export function streamBytes(v, t, loc) {
   if (v?.__type__ === 'CManip') return v.name === 'endl' ? [10] : [];
+  if (isCppString(v)) return v.bytes;   // std::string（ADR-009 の追記 5a）
   if (t === T.bool) return enc(v === true || v === 1 || v === 1n ? '1' : '0');
   if (isCharType(t)) return [(v instanceof CChar ? v.code : Number(v)) & 0xff];
   if (isInteger(t)) return enc(String(v));
@@ -45,7 +46,7 @@ export function streamRead(inp, t) {
   // 空白を飛ばした所で入力が終わり：数を読む所まで行かない（libstdc++ の sentry）。変数は変えない
   if (inp.peek() === -1) return { ok: false, eof: true };
   const ch = () => String.fromCharCode(inp.peek());
-  if (isArray(t) && isCharType(t.of)) {
+  if ((isArray(t) && isCharType(t.of)) || t === T.string) {
     const codes = [];
     while (inp.peek() !== -1 && !isSpace(inp.peek())) codes.push(inp.get());
     return { ok: true, codes };
@@ -71,4 +72,9 @@ export function streamRead(inp, t) {
   }
   return { ok: false };
 }
+/** to_string(double) の書き方（%f。std::to_string と同じ） */
+export function streamBytesF(v, loc) {
+  return formatPrintf(enc('%f'), [Number(v)], [T.double], loc);
+}
+
 const zero = (t) => (isFloating(t) ? 0 : t.size === 8 ? 0n : 0);

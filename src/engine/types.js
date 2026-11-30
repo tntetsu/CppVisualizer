@@ -57,6 +57,12 @@ T.ostream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::o
 T.istream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::istream', dir: 'in' }));
 T.manip = Object.freeze(new CType('manip', { size: 8, align: 8, name: 'std::ostream& (*)(std::ostream&)' }));
 export const isStream = (t) => t?.kind === 'stream';
+// C++ の std::string（ADR-009 の追記 5a）：値の型（写すと中身も写る）。大きさは libstdc++ と同じ 32 バイト
+T.string = Object.freeze(new CType('string', { size: 32, align: 8, name: 'string' }));
+export const isStringType = (t) => t === T.string;
+// C++ の auto（初期化子の型から決める。ADR-009 の追記 5a）。静的な検査が決めた型に置き換える
+T.auto = Object.freeze(new CType('auto', { size: 0, align: 1, name: 'auto' }));
+export const isAuto = (t) => t === T.auto || (t?.kind === 'ref' && t.to === T.auto);
 
 const refCache = new Map();
 /** C++ の参照の型（int &・const int &。ADR-009 の追記 5a）。大きさは参照する型と同じ（sizeof(r) は sizeof(int)） */

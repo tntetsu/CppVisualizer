@@ -6,7 +6,7 @@
  */
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
-import { CChar, UNINIT, isPtr, pointee } from '../engine/memory.js';
+import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes } from '../engine/memory.js';
 import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
@@ -36,6 +36,7 @@ function charLiteral(code) {
  */
 function pointerText(p) {
   const t = pointee(p);
+  if (t.target === null && t.variable === undefined) return `→${t.path}`;   // std::string の中の文字
   if (t.variable !== undefined) return `&${t.variable}${t.path}`;
   const name = p.base.__c.name;
   if (name) return t.path ? `&${name}${t.path}` : (p.base.__c.ctype.kind === 'array' ? name : `&${name}`);
@@ -67,6 +68,8 @@ export const cValueModel = {
       case 'function': return 'native';
     }
     if (v instanceof CChar) return 'string';
+    if (isCppString(v)) return 'string';   // std::string は 1 つの値（"banana"。ADR-009 の追記 5a）
+    if (v.__type__ === 'CStream') return 'string';   // cout・cin（式評価のビューで cout << x の値）
     if (v.__type__ === 'JSFunction') return 'function';
     if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
     if (isArr(v)) return 'sequence';
@@ -83,6 +86,8 @@ export const cValueModel = {
     if (typeof v === 'number') return Number.isInteger(v) || !Number.isFinite(v) ? String(v) : String(v);
     if (typeof v === 'boolean') return String(v);
     if (v instanceof CChar) return charLiteral(v.code);
+    if (isCppString(v)) return JSON.stringify(decodeBytes(v.bytes));
+    if (v.__type__ === 'CStream') return v.name;
     if (isPtr(v)) {
       // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
       const text = pointerText(v);
@@ -127,6 +132,7 @@ export const cValueModel = {
     if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
     if (!isPtr(v)) return null;
     const t = pointee(v);
+    if (t.target === null && t.variable === undefined) return null;
     if (t.variable !== undefined) return { variable: t.variable, frame: t.frameId };
     return { target: t.target, key: t.key };
   },
@@ -181,7 +187,7 @@ export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
   // switch の当てはまった case（CaseMatch）でも行を作る
   traceRowTypes: {
     enter: ['ExpressionStatement', 'IfStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement'],
-    exit:  ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CallExpression', 'CaseMatch'],
+    exit:  ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CallExpression', 'CaseMatch', 'LoopBinding'],
   },
   // 変数の宣言の型（コールスタック・メモリのビューで int x と表示する）。エンジンがフレームに持たせた表を引く
   varType: (name, frame, callStack) => (frame ? frame.varTypes?.[name] : callStack?.[0]?.globalTypes?.[name]) ?? null,

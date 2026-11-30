@@ -379,3 +379,21 @@ test('ADR-009 例 3：new[] の箱はヒープの側に「new[] int [3]」。new
 test('ADR-009 例 4：C++ では void * を暗黙に別のポインタにできない', () => {
   assert.equal(cppError(cppProg('    int *p = malloc(sizeof(int));\n    free(p);')).gcc, "invalid conversion from 'void*' to 'int*' [-fpermissive]");
 });
+
+test('ADR-009 例 5：std::string は値。写したものを変えても元は変わらない。ビューでは "…" と書く', () => {
+  assert.equal(cppOut(cppProg('    string s = "banana";\n    string t = s;\n    t[0] = \'B\';\n    cout << s << " " << t << " " << s.size() << " " << s.find(\'z\') << endl;')),
+    'banana Banana 6 18446744073709551615\n');
+  const dbg = new CDebugger(cppProg('    string s = "banana";\n    string t = s;\n    t[0] = \'B\';'), { lang: 'cpp' });
+  const env = dbg.trace.filter(e => e.callStack.length === 1).at(-1).frameEnvs.at(-1);
+  assert.equal(vm.literal(env.s), '"banana"');
+  assert.equal(vm.literal(env.t), '"Banana"');
+  assert.equal(cppError(cppProg('    string s = "abc";\n    s[10] = \'x\';')).cause.kind, 'out-of-bounds');
+});
+
+test('ADR-009 例 6：範囲 for は各回の変数への代入（LoopBinding）で止まる。参照の変数は要素そのもの', () => {
+  const src = cppProg('    int a[3] = {1, 2, 3};\n    for (int &v : a) {\n        v *= 2;\n    }\n    cout << a[0] << a[1] << a[2] << endl;');
+  assert.equal(cppOut(src), '246\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const bindings = dbg.trace.filter(e => e.nodeType === 'LoopBinding' && e.phase === 'exit');
+  assert.deepEqual(bindings.map(e => e.value), [1, 2, 3]);
+});

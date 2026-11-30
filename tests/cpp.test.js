@@ -31,3 +31,8 @@ test('cerr：コンソールには出すが、標準出力には入れない', (
   assert.equal(Buffer.from(r.stdout).toString(), 'out\n');
   assert.equal(r.consoleLogs.map(l => l.text + (l.eol ? '\n' : '')).join(''), 'out\nerr\n');
 });
+
+test('まだ対応していない：std::string のメソッド（insert など）', () => {
+  const e = unsupported('#include <string>\nusing namespace std;\nint main() {\n    string s = "ac";\n    s.insert(1, "b");\n    return 0;\n}\n');
+  assert.match(e.message, /文字列のメソッド insert は、まだ対応していません/);
+});

@@ -66,6 +66,8 @@ const cppCases = [
   ['delete したあとの使用', cpp('    int *p = new int(1);\n    delete p;\n    cout << *p << endl;'), 'use-after-free', 8],
   ['new[] の範囲の外', cpp('    int *a = new int[2];\n    a[2] = 1;\n    delete[] a;'), 'out-of-bounds', 7],
   ['new T[n] の値を入れていない要素', cpp('    int *a = new int[2];\n    cout << a[1] << endl;\n    delete[] a;'), 'uninit', 7],
+  ['文字列の範囲の外', cpp('    std::string s = "abc";\n    s[5] = \'x\';'), 'out-of-bounds', 7],
+  ['文字列の at の範囲の外（std::out_of_range）', cpp('    std::string s = "abc";\n    cout << s.at(3) << endl;'), 'out-of-bounds', 7],
   ['new で確保していないものの delete', cpp('    int x = 1;\n    delete &x;'), 'bad-free', 7],
   ['終わった関数の変数への参照', cpp('    int *p = f();\n    int &r = *p;\n    cout << r << endl;', 'int *f() {\n    int x = 5;\n    return &x;\n}'), 'dangling', 10],
 ];

@@ -55,6 +55,18 @@ def srepr(v, depth=0):
     code = t.code
     if code == gdb.TYPE_CODE_REF:   # C++ の参照：参照先の値（ADR-009）
         return srepr(v.referenced_value(), depth)
+    if code == gdb.TYPE_CODE_STRUCT and 'basic_string' in str(t):   # std::string：中身を "…"（ADR-009 の追記 5a）
+        # まだ作っていない string（宣言の行の途中など）は、長さ・中身が 0xFE の並び：? と読む
+        if is_pattern(v):
+            return '?'
+        try:
+            n = int(v['_M_string_length'])
+            if n > 1 << 20:
+                return '?'
+            data = bytes(gdb.selected_inferior().read_memory(v['_M_dataplus']['_M_p'], n)) if n > 0 else b''
+        except gdb.MemoryError:
+            return '?'
+        return json.dumps(data.decode('utf-8', 'replace'), ensure_ascii=False)
     if code == gdb.TYPE_CODE_ARRAY:
         if depth >= 3:
             return '[…]'
@@ -117,11 +129,19 @@ def visible_vars(frame, line, visited):
         for sym in block:
             if not (sym.is_variable or sym.is_argument) or sym.name in result:
                 continue
+            # 範囲 for のためにコンパイラが作る変数（__for_range・__for_begin・__for_end）は、ソースにない（ADR-009 の追記 5a）
+            if sym.name.startswith('__for_'):
+                continue
             # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
             if not sym.is_argument and not is_static and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line)):
                 continue
-            result[sym.name] = srepr(sym.value(frame))
+            val = sym.value(frame)
+            text = srepr(val)
+            # 作りかけの std::string（宣言の行の途中で止まった。コンストラクタがまだ）：まだ見えない変数とする（ADR-009 の追記 5a）
+            if text == '?' and 'basic_string' in str(val.type.strip_typedefs()):
+                continue
+            result[sym.name] = text
         if block.function is not None:
             break
         block = block.superblock

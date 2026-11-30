@@ -7,7 +7,9 @@
 - 5a の前半は済み：言語の切り替え（`lang: 'cpp'`）、`using namespace std;`・`std::`、`cout`/`cin`/`cerr`/`endl`（`src/engine/iostream.js`）、参照（`CRef`）、多重定義（引数の型を含めた鍵）、`new`/`delete`（ASan の文面の組の違い）、`struct` の名前だけで型、`void *` の暗黙の変換はエラー、`'a'` は `char`
 - 本物との比較：`tests/cpp-cases/*.cpp`（出力・`g++`）、`tests/cpp-compile-errors/*.cpp`（エラーの行と文面）、`tests/line-state.test.js`（`g++` + `gdb`。C++ の関数名の `(…)` を外して比べる）、`tests/notices.test.js`（`g++ -Wall`）
 - C++ 版のサイトは、作っている間は `web/cpp/`（`scripts/build.mjs` の `SITES`）。撮影は `node scripts/shot.mjs <サンプル|x.cpp> --cpp`。サイトの直下は C 版への案内のまま（5d で C++ 版にする）
-- 次にやること：5a の後半（`std::string`（値の型。`s[i]`・`size`・`substr`・`find`・`+`・比べる・`getline`・`to_string`）、範囲 `for`・`auto`）。そのあと 5b
+- 5a の後半も済み：`std::string`（値の型 `CppString`。`s[i]`・メソッド・`+`・比べる・`getline`・`to_string`・`stoi`）、範囲 `for`（`ForOfStatement`・各回の `RangeCheck` と `LoopBinding`）、`auto`
+- C++ のサンプル（作っている間）：`samples/cpp/40〜44`。5d で JS 版の 21 本に対応するものをそろえる
+- 次にやること：**5b（クラス）**。`class`・`public`/`private`・メンバー関数・`this`・コンストラクタとデストラクタ（呼ばれる時期をステップ実行で見せる。RAII）。メモリのビューでのオブジェクトの見せ方。`@lezer/cpp` の木を先に見る（Phase 0 と同じ手順）
 
 ## 0''. Phase 4 のあと（2026-11-30）
 

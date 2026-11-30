@@ -12,7 +12,7 @@
 import { CCompileError } from './errors.js';
 import {
   T, ptr, func, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
-  promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef,
+  promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -182,6 +182,7 @@ class Checker {
       // node・local・isStatic：注意（使わない変数など。notices.js）に使う
       // 構文木から循環しないよう、宣言のノードでなく名前と位置を持つ（画面は値を JSON にして比べる。変数を指すポインタは
       // スコープ → 関数 → 構文木をたどる）
+      if (isAuto(d.ctype)) this.deduceAuto(d);
       d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
       this.declare(d.id.name, d.binding, d);
       if (isRef(d.ctype)) {
@@ -247,6 +248,7 @@ class Checker {
       case 'VariableDeclaration': this.varDecl(s); return;
       case 'ExpressionStatement': s.expression.discarded = true; this.expr(s.expression); this.sequence(s.expression); return;
       case 'EmptyStatement': case 'BreakStatement': case 'ContinueStatement': return;
+      case 'ForOfStatement': this.forOf(s); return;
       case 'IfStatement': this.cond(s.test); this.stmt(s.consequent); if (s.alternate) this.stmt(s.alternate); return;
       case 'WhileStatement': this.cond(s.test); this.stmt(s.body); return;
       case 'DoWhileStatement': this.stmt(s.body); this.cond(s.test); return;
@@ -288,6 +290,29 @@ class Checker {
       }
     }
     throw this.error(`まだ対応していない文です（${s.type}）`, s, `unsupported statement ${s.type}`);
+  }
+
+  /** 範囲 for（ADR-009 の追記 5a）。繰り返せるのは配列と std::string。変数の型は要素の型から（auto）、または要素から変換できる型 */
+  forOf(s) {
+    const rt = this.expr(s.right);
+    this.sequence(s.right);
+    const elem = isArray(rt) ? rt.of : isStringType(rt) ? T.char : null;
+    if (!elem) throw this.error(`範囲 for で繰り返せるのは配列と文字列です（${typeName(rt)} は繰り返せません）`, s.right, `'begin' was not declared in this scope`);
+    let vt = s.varType;
+    if (vt === T.auto) vt = elem;
+    else if (isRef(vt) && vt.to === T.auto) vt = ref(elem, vt.isConst);
+    if (isRef(vt)) {
+      if (!sameType(vt.to, elem) && !vt.isConst) throw this.error(`${typeName(vt)} の参照は、${typeName(elem)} の要素に結び付けられません`, s.left, `cannot bind non-const lvalue reference of type '${gppTypeName(vt.to)}&' to a value of type '${gppTypeName(elem)}'`);
+    } else {
+      this.convertible({ ctype: elem, type: 'Identifier', loc: s.left.loc }, vt, s.left, 'init');
+    }
+    s.varType = vt;
+    s.elemType = elem;
+    this.scopes.push(new Map());
+    s.binding = { kind: 'var', type: vt, name: s.left.name, loc: s.left.loc, local: true, loopVar: true };
+    this.declare(s.left.name, s.binding, s.left);
+    this.stmt(s.body);
+    this.scopes.pop();
   }
 
   cond(e) {
@@ -387,6 +412,13 @@ class Checker {
    */
   convertible(e, to, at, what, arg) {
     const from = decay(e.ctype);
+    // std::string（ADR-009 の追記 5a）：string・char *（文字列リテラル）から作れる。string からほかの型へは変換できない
+    if (isStringType(to) || isStringType(from)) {
+      if (isStringType(to) && (isStringType(from) || strLike(from))) return;
+      throw this.error(`${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません`, at,
+        isStringType(to) ? `conversion from '${gppTypeName(from)}' to non-scalar type 'std::string' {aka 'std::__cxx11::basic_string<char>'} requested`
+          : `cannot convert 'std::string' {aka 'std::__cxx11::basic_string<char>'} to '${gppTypeName(to)}'${what === 'init' ? ' in initialization' : what === 'assign' ? ' in assignment' : ''}`);
+    }
     if (isArray(e.ctype) && !e.isString) e.showDecayed = true;   // 先頭の要素へのポインタとして見せる（ADR-006）
     if (isPointer(to) && isPointer(from) && isVoid(from.to) && !isVoid(to.to) && this.ast.lang === 'cpp') {
       // C++ では void * から別のポインタへは、暗黙に変換できない（(int *)malloc(…) と書く。ADR-009 の追記 5a）
@@ -474,6 +506,12 @@ class Checker {
         e.object.postfixOperand = true;   // 値を見せるときにかっこを付ける（ADR-006。interpreter.js の CRecorder）
         if (e.computed) {
           let a = this.rvalue(e.object), i = this.rvalue(e.property);
+          if (isStringType(a)) {   // s[i]（std::string の文字。ADR-009 の追記 5a）
+            if (!isInteger(i)) throw this.error('文字列の添字は整数にします', e.property, "no match for 'operator[]'");
+            e.stringIndex = true;
+            e.lvalue = true;
+            return T.char;
+          }
           if (isInteger(a) && isPointer(i)) { [a, i] = [i, a]; e.swapped = true; }
           if (!isPointer(a)) throw this.error('[ ] は配列かポインタに付けます', e, 'subscripted value is neither array nor pointer nor vector');
           if (!isInteger(i)) throw this.error('配列の添字は整数にします', e.property, 'array subscript is not an integer');
@@ -481,6 +519,9 @@ class Checker {
           return a.to;
         }
         let st = this.expr(e.object);
+        if (isStringType(st)) {
+          throw this.error(`${e.property.name} は文字列のメソッドです。s.${e.property.name}() のように呼び出します`, e, `invalid use of non-static member function`);
+        }
         if (e.arrow) {
           st = decay(st);
           if (!isPointer(st) || !isStruct(st.to)) throw this.error(`-> は構造体へのポインタに付けます（${typeName(st)} には付けられません）`, e, `invalid type argument of '->' (have '${typeName(st)}')`);
@@ -610,6 +651,7 @@ class Checker {
   }
 
   binaryType(op, a, b, e) {
+    if (isStringType(a) || isStringType(b)) return this.stringBinary(op, a, b, e);
     const bad = () => this.error(`${typeName(a)} と ${typeName(b)} には ${op} を使えません`, e,
       `invalid operands to binary ${op} (have '${typeName(a)}' and '${typeName(b)}')`);
     switch (op) {
@@ -665,6 +707,68 @@ class Checker {
     return 'temp';
   }
 
+  /** auto x = 式;・auto &r = 変数;（初期化子の型。配列は先頭のポインタ、const・参照は外す。ADR-009 の追記 5a） */
+  deduceAuto(d) {
+    if (!d.init || d.init.initList) throw this.error(`auto の変数 ${d.id.name} には、型を決める初期化子が要ります`, d, `declaration of 'auto ${d.id.name}' has no initializer`);
+    const t = this.expr(d.init);
+    d.ctype = isRef(d.ctype) ? ref(t, d.ctype.isConst) : decay(t);
+  }
+
+  /** std::string の演算（+ でつなぐ・比べる。ADR-009 の追記 5a） */
+  stringBinary(op, a, b, e) {
+    const ok = (t) => isStringType(t) || strLike(t);
+    e.stringOp = true;
+    if (op === '+' && ((isStringType(a) && (ok(b) || isCharType(b))) || (isStringType(b) && (ok(a) || isCharType(a))))) return T.string;
+    if (['==', '!=', '<', '>', '<=', '>='].includes(op) && ok(a) && ok(b)) return T.int;
+    throw this.error(`${typeName(a)} と ${typeName(b)} には ${op} を使えません`, e,
+      `no match for 'operator${op}' (operand types are ${gppQuoted(a)} and ${gppQuoted(b)})`);
+  }
+
+  /** std::string のメソッド（s.size()・s.substr(1, 2) など。ADR-009 の追記 5a） */
+  stringMethod(e) {
+    const name = e.callee.property.name;
+    const m = STRING_METHODS[name];
+    if (!m) {
+      const err = this.error(`文字列のメソッド ${name} は、まだ対応していません`, e, `the std::string member function '${name}' is not supported yet`);
+      err.unsupported = true;
+      throw err;
+    }
+    const n = e.arguments.length;
+    if (n < m.min || n > m.params.length) {
+      throw this.error(`s.${name} の引数の数が合いません`, e, `no matching function for call to 'std::__cxx11::basic_string<char>::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    }
+    e.arguments.forEach((a, i) => {
+      const p = m.params[i];
+      const t = this.rvalue(a);
+      if (p === 'text') {
+        if (!(isStringType(t) || strLike(t) || isCharType(t))) throw this.error(`s.${name} には文字列か文字を渡します`, a, `no matching function for call to 'std::__cxx11::basic_string<char>::${name}(${gppTypeName(t)})'`);
+      } else {
+        this.convertible(a, p, a, 'arg', { index: i + 1, fn: name });
+      }
+    });
+    e.stringMethod = name;
+    if (m.lvalue) e.lvalue = true;
+    return m.ret;
+  }
+
+  /** C++ の標準ライブラリの関数（getline・to_string・stoi・stod。ADR-009 の追記 5a） */
+  cppFunc(e) {
+    const name = e.callee.name;
+    const f = CPP_FUNCS[name];
+    if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
+    if (e.arguments.length !== f.params.length) throw this.error(`${name} の引数の数が合いません`, e, `no matching function for call to '${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    e.arguments.forEach((a, i) => {
+      const p = f.params[i];
+      const t = p === 'lvalue-string' ? this.expr(a) : this.rvalue(a);
+      const fits = p === 'istream' ? t === T.istream : p === 'lvalue-string' ? isStringType(t) && a.lvalue
+        : p === 'arith' ? isArith(t) : p === 'text' ? isStringType(t) || strLike(t) : false;
+      if (!fits) throw this.error(`${name} の ${i + 1} 番目の引数の型が合いません`, a, `no matching function for call to '${name}(${e.arguments.map(x => gppTypeName(decay(x.ctype ?? this.expr(x)))).join(', ')})'`);
+    });
+    e.callee.cppFunc = name;
+    e.callee.ctype = func(f.ret, []);
+    return f.ret;
+  }
+
   /** C++ の標準ライブラリの名前（cout・cin・cerr・endl）。using namespace std; か std:: が要る（ADR-009） */
   stdName(e) {
     const STREAMS = { cout: T.ostream, cerr: T.ostream, cin: T.istream, endl: T.manip };
@@ -686,7 +790,7 @@ class Checker {
   streamOp(e, s) {
     if (s.dir === 'out' && e.operator === '<<') {
       const b = this.rvalue(e.right);
-      if (!isArith(b) && !isPointer(b) && b !== T.manip) {
+      if (!isArith(b) && !isPointer(b) && b !== T.manip && !isStringType(b)) {
         throw this.error(`${typeName(b)} の値は cout に書けません`, e, `no match for 'operator<<' (operand types are 'std::ostream' {aka 'std::basic_ostream<char>'} and '${gppTypeName(b)}')`);
       }
       e.stream = 'out';
@@ -695,7 +799,7 @@ class Checker {
     if (s.dir === 'in' && e.operator === '>>') {
       const b = this.expr(e.right);
       const charArray = isArray(b) && isCharType(b.of);
-      if (!e.right.lvalue || !(isArith(b) || charArray) || b === T.bool) {
+      if (!e.right.lvalue || !(isArith(b) || charArray || isStringType(b)) || b === T.bool) {
         throw this.error('cin >> のあとには、値を入れる変数を書きます', e, `no match for 'operator>>' (operand types are 'std::istream' {aka 'std::basic_istream<char>'} and '${gppTypeName(b)}')`);
       }
       e.stream = 'in';
@@ -716,6 +820,8 @@ class Checker {
   }
 
   call(e) {
+    if (e.callee.type === 'MemberExpression' && !e.callee.computed && !e.callee.arrow && isStringType(this.expr(e.callee.object))) return this.stringMethod(e);
+    if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
     if (e.callee.type !== 'Identifier') throw this.error('関数の名前を呼び出してください（関数へのポインタはまだ対応していません）', e, 'called object is not a function or function pointer');
     let ft = this.expr(e.callee);
     const finfo = e.callee.funcName ? this.lookup(e.callee.name) : null;
@@ -744,6 +850,37 @@ class Checker {
   }
 }
 
+/** char *（文字列リテラルを含む） */
+const strLike = (t) => isPointer(t) && isCharType(t.to);
+
+/**
+ * std::string のメソッド（ADR-009 の追記 5a）。params：引数の型（'text' は string・char *・char）。min：省略できない引数の数。
+ * lvalue：結果が文字の場所（s.at(0) = 'x' と書ける）
+ */
+const STRING_METHODS = {
+  size: { params: [], min: 0, ret: T.ulong },
+  length: { params: [], min: 0, ret: T.ulong },
+  empty: { params: [], min: 0, ret: T.bool },
+  substr: { params: [T.ulong, T.ulong], min: 0, ret: T.string },
+  find: { params: ['text', T.ulong], min: 1, ret: T.ulong },
+  at: { params: [T.ulong], min: 1, ret: T.char, lvalue: true },
+  front: { params: [], min: 0, ret: T.char, lvalue: true },
+  back: { params: [], min: 0, ret: T.char, lvalue: true },
+  push_back: { params: [T.char], min: 1, ret: T.void },
+  pop_back: { params: [], min: 0, ret: T.void },
+  append: { params: ['text'], min: 1, ret: T.void },
+  clear: { params: [], min: 0, ret: T.void },
+  c_str: { params: [], min: 0, ret: ptr(T.char) },
+};
+
+/** C++ の標準ライブラリの関数（std:: の名前。ADR-009 の追記 5a） */
+const CPP_FUNCS = {
+  getline: { params: ['istream', 'lvalue-string'], ret: T.istream },
+  to_string: { params: ['arith'], ret: T.string },
+  stoi: { params: ['text'], ret: T.int },
+  stod: { params: ['text'], ret: T.double },
+};
+
 /**
  * 引数 a を引数の型 p に渡すときの順位（多重定義の選び方。0：完全に一致、1：格上げ、2：変換、Infinity：渡せない）
  */
@@ -770,7 +907,13 @@ function convRank(a, p) {
 
 /** g++ の診断の型の書き方（int*・const char*。ポインタの * の前に空白を置かない） */
 export function gppTypeName(t) {
+  if (isStringType(t)) return 'std::string';
   return gccTypeName(t).replace(/ \*/g, '*');
+}
+
+/** g++ の診断の、引用符で囲んだ型（std::string は 'std::string' {aka 'std::__cxx11::basic_string<char>'}） */
+export function gppQuoted(t) {
+  return isStringType(t) ? "'std::string' {aka 'std::__cxx11::basic_string<char>'}" : `'${gppTypeName(t)}'`;
 }
 
 /** ヌルポインタの定数（0・NULL）か */

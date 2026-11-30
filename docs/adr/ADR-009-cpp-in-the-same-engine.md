@@ -72,3 +72,35 @@ int *p = malloc(sizeof(int));   // 例 4：C++ では void * を暗黙に変換�
   二重の解放・解放したあとの使用を止める（ASan の文面）。`new T` の数の箱は値が決まらない（`?`）。`new T()` は 0
 - **C++ の型の名前**：`struct Point` を定義すると、`Point` だけで型の名前になる。`void *` から別のポインタへの暗黙の変換はエラー。
   C++ の診断の型は g++ と同じく `int*`・`const char*`（空白を置かない）
+
+## 追記（2026-11-30）：5a の後半（std::string・範囲 for・auto）
+
+### 利用者に見える例
+
+テストは `tests/adr-examples.test.js`（ADR-009 例 5・6）。本物との比較は `tests/cpp-cases/08〜10`（g++ の出力・g++ + gdb の変数の状態）。
+
+```cpp
+string s = "banana";   // 例 5：変数のビューで s は "banana"（文字列は 1 つの値）
+string t = s;          //       t は写し。t[0] = 'B'; でも s は "banana" のまま
+t[0] = 'B';            //       s.size() は 6、s.find('z') は npos（18446744073709551615）
+                       //       s[10] = 'x' は止める（範囲の外）。s.at(10) は g++ では std::out_of_range で止まる（例外はまだない）
+
+int a[3] = {1, 2, 3};
+for (int &v : a) {     // 例 6：「人」のステップで、各回の v が次の要素になる所で止まる（実行トレースに 1 行ずつ）
+    v *= 2;            //       参照の v は a の要素そのもの。終わると a は {2, 4, 6}
+}
+auto n = 10;           //       auto は初期化子の型（int）
+```
+
+### 決定
+
+- **std::string**：値の型（`CppString`。中身はバイトの列）。変数・構造体のフィールド・配列の要素に値として置き、代入・初期化・値渡しで写す。
+  宣言しただけで空の文字列。`s[i]`（`s[s.size()]` は `'\0'`）、`+`・`+=`・比べる演算（バイトの辞書順）、
+  メソッド（`size`・`length`・`empty`・`substr`・`find`・`at`・`front`・`back`・`push_back`・`pop_back`・`append`・`clear`・`c_str`）、
+  `cout <<`・`cin >>`（1 語）・`getline`、`to_string`・`stoi`・`stod`。`at`・`substr` の範囲の外は、g++ と同じ `std::out_of_range` の文面で止める
+  （例外は 5c で）。ビューでは `"banana"` と書く。メモリの箱としては描かない（中身の置き場所は本物では別の領域だが、入門では値として見せる）
+- **範囲 for**：JS の for … of と同じ `ForOfStatement`。繰り返せるのは配列と `std::string`（`vector` は 5c）。ループの変数のスコープは 1 つで、
+  各回の前に「次の要素があるか」（`RangeCheck`。範囲の式の所）を調べ、変数に次の要素を入れる（`LoopBinding`。「人」のステップが止まる。
+  JavaVisualizer の拡張 for と同じ）。参照の変数（`int &v`）は要素そのものに結び付ける
+- **auto**：初期化子の型（配列は先頭のポインタ、参照・const は外す。`auto &` は参照）
+- **gdb との比較**：作りかけの `std::string`（宣言の行の途中）と、コンパイラが作る範囲 for の変数（`__for_range` など）は、比べる対象から外す

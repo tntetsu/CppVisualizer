@@ -1,6 +1,30 @@
 {
   "default": "40_references",
   "groups": [
-    { "label": "─ C++ ─", "items": [["40_references", "References"], ["41_overload", "Overloading"], ["42_new_delete", "new / delete"]] }
+    {
+      "label": "─ C++ ─",
+      "items": [
+        [
+          "40_references",
+          "References"
+        ],
+        [
+          "41_overload",
+          "Overloading"
+        ],
+        [
+          "42_new_delete",
+          "new / delete"
+        ],
+        [
+          "43_range_for",
+          "Range for"
+        ],
+        [
+          "44_string",
+          "std::string"
+        ]
+      ]
+    }
   ]
 }
