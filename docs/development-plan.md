@@ -1,5 +1,7 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
+<!-- 反映済み: ADR-013 -->
+
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
 ## 1. 目的と範囲

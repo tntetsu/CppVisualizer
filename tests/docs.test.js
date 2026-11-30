@@ -54,7 +54,7 @@ function referencedPaths(file, { backticks = true } = {}) {
 }
 
 test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイルが実在する', () => {
-  const files = ['CLAUDE.md', 'docs/harness-plan.md', 'docs/handoff.md',
+  const files = ['CLAUDE.md', 'docs/harness-plan.md', 'docs/handoff.md', 'docs/handoff-history.md', 'docs/sources-of-truth.md',
     ...readdirSync(join(ROOT, 'docs/harness')).map(f => `docs/harness/${f}`),
     ...readdirSync(join(ROOT, 'docs/adr')).map(f => `docs/adr/${f}`),
     ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d-report\.md$/.test(f)).map(f => `docs/${f}`)];
@@ -63,7 +63,7 @@ test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイ�
   const missing = [];
   for (const f of files) {
     // 引継ぎの文書の古い節は、JavaVisualizer のファイルの対応表を、リポジトリ名なしで並べている（リンクだけ調べる）
-    for (const p of referencedPaths(f, { backticks: f !== 'docs/handoff.md' })) {
+    for (const p of referencedPaths(f, { backticks: f !== 'docs/handoff-history.md' })) {
       if (!existsSync(join(ROOT, p)) && !planned.has(p) ) missing.push(`${f} → ${p}`);
     }
   }
@@ -74,6 +74,29 @@ test('ハーネスの記録（HAR）は、すべて索引に載っている', ()
   const index = read('docs/harness/README.md');
   const missing = readdirSync(join(ROOT, 'docs/harness')).filter(f => /^HAR-\d+/.test(f) && !index.includes(`(${f})`));
   assert.deepEqual(missing, []);
+});
+
+// ── 正の文書と写し・引継ぎの大きさ（docs/sources-of-truth.md。HAR-021） ──
+
+test('HAR-021：ADR の写しは、最新の ADR まで反映済みの印がある（ADR を足したら、写しを読んで印を上げる）', () => {
+  const latest = Math.max(...readdirSync(join(ROOT, 'docs/adr')).map(f => Number(f.match(/^ADR-(\d+)/)?.[1] ?? 0)));
+  const section = read('docs/sources-of-truth.md').split('## 2.')[1].split('\n## ')[0];
+  const copies = [...section.matchAll(/^- `([^`]+)`/gm)].map(m => m[1]);
+  assert.ok(copies.length >= 8, '写しの一覧が読めない');
+  const stale = [];
+  for (const f of copies) {
+    const m = read(f).match(/<!-- 反映済み: ADR-(\d+) -->/);
+    if (!m || Number(m[1]) !== latest) stale.push(`${f}: ${m ? `ADR-${m[1]}` : '印がない'}（最新は ADR-${String(latest).padStart(3, '0')}）`);
+  }
+  assert.deepEqual(stale, [], 'docs/sources-of-truth.md の 2 節');
+});
+
+test('HAR-021：引継ぎは今の状態だけ（「0.」の節が 1 つ・80 行まで）。CLAUDE.md のステータスに経緯を書き足さない', () => {
+  const handoff = read('docs/handoff.md');
+  assert.equal(handoff.match(/^## 0/gm)?.length, 1, '古い「0. 最新」は docs/handoff-history.md の先頭へ移す');
+  assert.ok(handoff.split('\n').length <= 80, `docs/handoff.md が ${handoff.split('\n').length} 行（80 行まで）`);
+  const status = read('CLAUDE.md').split('\n').find(l => l.startsWith('**現在のステータス**'));
+  assert.ok(status.length <= 600, `CLAUDE.md のステータスが ${status.length} 字（600 字まで。経緯は開発計画書の表に）`);
 });
 
 // ── 他のリポジトリに関わる課題の台帳（../agentic-coding-notes/cross-repo/。HAR-016） ──

@@ -24,12 +24,13 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
 | 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残った課題」「影響」で他のリポジトリに触れる行は台帳の番号を書く（HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
 | 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更（引継ぎに触れないコミット・作業中のファイル）より古ければ、終わらせずに引継ぎを書かせる（HAR-020） | `tests/harness.test.js` |
+| 同じことを書いた文書のうち、どれが正かを決め、写しを古くしない。引継ぎ・CLAUDE.md を、毎回読むべき今のことだけに保つ | [`docs/sources-of-truth.md`](../sources-of-truth.md)（事柄ごとの正と写し）。ADR の写し（README・マニュアル・開発計画書・CLAUDE.md）に「反映済みの印」を書き、最新の ADR と違えば失敗する。引継ぎは「0.」の節 1 つ・80 行まで（過去の分は `docs/handoff-history.md`）、CLAUDE.md のステータスは 600 字まで（HAR-021） | `tests/docs.test.js` |
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節と画像がそろっている。サンプルの数が合っている | テスト（Phase 4） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の処理系と同じに動く | テスト（gcc・gdb・UBSan と比べる） | `tests/oracle.test.js` ほか |
 
 **わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。テストの強さを確かめるもので、入力を変えて試すものではない。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作り、見つけた割合（スコア）を出す。このリポジトリのものは、過去の不具合・ADR の決定など、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない。文書では「わざと壊す確認（mutation）」のように両方を書く
 
-**まだ文章だけのルール**：ドキュメントを日本語の平易な文で書く、計画を変えたら開発計画書と CLAUDE.md のステータスを直す、ADR の例のテストは「直す前のコードで失敗することを確かめてから足す」（機械で確かめにくいもの）。
+**まだ文章だけのルール**：ドキュメントを日本語の平易な文で書く、計画を変えたら開発計画書の表を直す（ADR を足したときの写しの追いつきは HAR-021 で仕組みにした）、ADR の例のテストは「直す前のコードで失敗することを確かめてから足す」（機械で確かめにくいもの）。
 
 ## ハーネスの変更の記録（HAR）
 
@@ -57,6 +58,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [018](HAR-018-unsequenced-calls-in-cases.md) | 本物と比べるケースに、引数の中で 2 つの関数を呼ぶ式（評価の順が未規定）を 2 度書き、gdb との比較が失敗した | `tests/eval-order.test.js`（比べるプログラムの構文木を調べる） | 済み |
 | [019](HAR-019-manual-language-drift.md) | マニュアルの日本語版だけ、「まだ使えないもの」の直し漏れが残ったまま公開した | `tests/manual.test.js`（使える範囲の表の各行のコードが日本語版と英語版で同じ） | 済み |
 | [020](HAR-020-handoff-at-session-end.md) | 引継ぎは、利用者が頼んだときや Phase の終わりにしか書いておらず、頼まずにセッションを終えると続きができなかった | Stop の hook `handoff-gate.py`・`tests/harness.test.js` | 済み |
+| [021](HAR-021-sources-of-truth.md) | 引継ぎ（357 行・過去の節 15 個）と CLAUDE.md のステータス（2,179 字）が経緯で膨らみ、毎回読む文書に古い手順が混じっていた。写しの文書がどの決定まで追いついたかが分からず、日本語マニュアルの直し漏れを公開した（HAR-019） | `docs/sources-of-truth.md`・反映済みの印・`docs/handoff-history.md`・`tests/docs.test.js` | 済み |
 
 ## エージェントが使う道具
 

@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+<!-- 反映済み: ADR-013 -->
+
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
 ## プロジェクト概要
@@ -20,7 +22,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**: **Phase 0（スパイク）済み（2026-11-26。Go）、Phase 1（土台の調整）済み（2026-11-27）**。Phase 0：C のエンジンを、共通コア・画面を変えずに載せた。本物の gcc との比較（出力・エラーの文面・gdb での変数の状態の変化・演算子の優先順位の大量の式）がすべて一致（[phase0-report.md](docs/phase0-report.md)、ADR-001〜004）。Phase 1：画面（JSVisualizer の作業ブランチ）の言語プロファイルに省略できる関数（`pointer`・`inFrame`・`embedded`・`stale`）を足し、ポインタを指す先への矢印 1 本で、関数の配列・構造体をフレームの中に描くようにした。JS 版・Python 版・Java 版の画面は変わらない（[phase1-report.md](docs/phase1-report.md)、ADR-005、JSVisualizer の ADR-056）。あわせて**ハーネスエンジニアリング**（agentic-coding-notes の 07 章の H1〜H4）の段階 A〜C を済ませた（[docs/harness-plan.md](docs/harness-plan.md)・[docs/harness/](docs/harness/README.md)。hooks・CI・印・わざと壊す確認・画面の DOM のテスト）。**Phase 2（C のエンジンの MVP）済み（2026-11-27）**：MVP の範囲の C が、本物の gcc・gdb との比較（出力・変数の状態・エラーの文面・書式）ですべて一致（[phase2-report.md](docs/phase2-report.md)。静的な検査の範囲：ADR-004 の追記、構文エラー：ADR-001 の追記、`memset`・`static`：ADR-002 の追記）。**Phase 3（C の言語プロファイル）済み（2026-11-30）**：式の中のポインタのかっこ・配列の受け渡し・1 つ先のポインタ・`static` の印・解放し忘れの知らせ（[phase3-report.md](docs/phase3-report.md)、ADR-006。画面・共通コアは変えていない）。**Phase 4（C のアプリ）済み（2026-11-30）**：マニュアル（日本語・英語、`manual/c/`）・README・公開の仕組み（CI を手動で実行したときだけ GitHub Pages へ）。2026-11-30 にリポジトリを公開し、https://tntetsu.github.io/CppVisualizer/c/ に公開した。全サンプル × 全タブでブラウザのエラー 0 件（[phase4-report.md](docs/phase4-report.md)）。**Phase 5（C++）済み（2026-11-30）**：5a（`cout`/`cin`・参照・多重定義・`new`/`delete`・`std::string`・範囲 `for`・`auto`）、5b（クラス・コンストラクタ・デストラクタの時期）、5c（`vector`・`map`・例外）、5d（サンプル 30 本・マニュアル `manual/cpp/`・C++ 版をサイトの直下に）。本物の g++・gdb との比較がすべて一致（[phase5-report.md](docs/phase5-report.md)、ADR-009 とその追記）。2026-11-30 に C++ 版を https://tntetsu.github.io/CppVisualizer/ に公開した（C 版は …/c/）。**Phase 6（関数を値として渡す）済み（2026-11-30）**：6a（C の関数へのポインタ・`qsort`・`bsearch`。比べ方の関数を glibc と同じ順に呼ぶ）、6b（C++ の `sort` の比べ方の関数・ラムダ式。libstdc++ の `std::sort` を写す）。本物の gcc・g++・gdb との比較がすべて一致（[phase6-report.md](docs/phase6-report.md)、ADR-010 とその追記）。**Phase 8（参照を返す関数）済み（2026-11-30）**：`Vec &operator+=`・`operator[]`・`operator=`・`++` も（[phase8-report.md](docs/phase8-report.md)、ADR-013）。**Phase 7（継承・仮想関数・演算子の多重定義）済み（2026-11-30）**：本物の g++・gdb との比較がすべて一致（[phase7-report.md](docs/phase7-report.md)、ADR-011・ADR-012）。次にやることは [docs/handoff.md](docs/handoff.md) の「次のセッションの最初にやること」。
+**現在のステータス**（2026-11-30）: **Phase 0〜8 は済み**。C 版を https://tntetsu.github.io/CppVisualizer/c/ 、C++ 版を https://tntetsu.github.io/CppVisualizer/ に公開している（公開は利用者の確認を取って、ワークフローを手動で実行する）。Phase ごとの内容・完了条件・報告書は [docs/development-plan.md](docs/development-plan.md) の 4 節の表（経緯はそちらを正とし、ここには書き足さない）。ハーネス（07 章の H1〜H4）は [docs/harness/](docs/harness/README.md)。今の作業の状態と次にやることは [docs/handoff.md](docs/handoff.md)。どの文書が正で、どれが写しかは [docs/sources-of-truth.md](docs/sources-of-truth.md)。
 
 ## 関連リポジトリ
 
@@ -60,7 +62,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 ### 確認を取ること
 
 - push、GitHub のリポジトリの作成・公開設定の変更、タグの push、デプロイにつながる操作は、実行する前に確認を取る（「コミット・プッシュ・公開をお願いします」と言われたら、その回の分は進めてよい）。**仕組みが強制する**：`.claude/settings.json` の `permissions.ask` と hook `.claude/hooks/command-guard.py` が、push・公開につながる `gh` の操作で利用者に確かめる
-- 計画・方針を変えたら [docs/development-plan.md](docs/development-plan.md) とこのファイルのステータスを更新する
+- 計画・方針を変えたら [docs/development-plan.md](docs/development-plan.md) の表を更新する（経緯の正はそちら。このファイルのステータスは表を指すだけにし、書き足さない。**テストが強制する**：600 字まで）。ADR を足したら、[docs/sources-of-truth.md](docs/sources-of-truth.md) の 2 節の写し（README・マニュアル・開発計画書・このファイル）を読み、追いつかせて「反映済みの印」を上げる（**テストが強制する**：`tests/docs.test.js`。HAR-021）
 
 ### ドキュメント
 
@@ -82,7 +84,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 
 ## JavaVisualizer の手本
 
-同じ役割のものは、JavaVisualizer の作りに合わせる（ファイルを写して C/C++ 用に直すのが早い）。対応表と、写すときの注意は [docs/handoff.md](docs/handoff.md) の 3 節。
+同じ役割のものは、JavaVisualizer の作りに合わせる（ファイルを写して C/C++ 用に直すのが早い）。対応表と、写すときの注意は [docs/handoff-history.md](docs/handoff-history.md) の 3 節・4 節。
 
 ## コマンド
 
