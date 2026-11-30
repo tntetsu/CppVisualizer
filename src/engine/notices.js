@@ -84,6 +84,11 @@ class NoticeCollector {
   walk(node, ctx = {}) {
     if (!node || typeof node !== 'object') return;
     switch (node.type) {
+      case 'LambdaExpression':
+        // キャプチャした外の変数は使ったと数える（gcc と同じ）。本体の中の名前はキャプチャの記録に結び付いている（Phase 6b）
+        for (const c of node.captured ?? []) this.use(c.info).reads++;
+        this.walk(node.body, ctx);
+        return;
       case 'Identifier':
         // 条件の中の配列の名前（いつも真）だけでは、gcc は「使った」と数えない（「入れたが使っていない」）
         if (node.binding) this.use(node.binding)[node.addressOnly ? 'sets' : 'reads']++;

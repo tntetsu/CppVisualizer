@@ -27,14 +27,14 @@ test('まだ対応していない：using namespace std; のほかの using', ()
 });
 
 // 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
-test('まだ対応していない：継承・virtual・friend・演算子の多重定義・テンプレート・ラムダ式・名前空間', () => {
+test('まだ対応していない：継承・virtual・friend・演算子の多重定義・テンプレート・名前空間', () => {
   const cases = [
     ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /クラスの継承（class B : public A） はまだ対応していません/, ': public'],
     ['class A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    A a;\n    cout << a.f() << endl;', /仮想関数（virtual） はまだ対応していません/, 'virtual'],
     ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
     ['struct P {\n    int x;\n};\nP operator+(P a, P b) {\n    P r = {a.x + b.x};\n    return r;\n}', '    P a = {1};\n    P c = a + a;\n    cout << c.x << endl;', /演算子の多重定義（operator\+ など） はまだ対応していません/, 'operator'],
     ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],
-    ['', '    auto f = [](int x) { return x * 2; };\n    cout << f(3) << endl;', /ラムダ式 はまだ対応していません/, '[]'],
+
     ['namespace my {\nint f() {\n    return 1;\n}\n}', '    cout << my::f() << endl;', /名前空間の定義（namespace） はまだ対応していません/, 'namespace my'],
   ];
   for (const [pre, body, re, mark] of cases) {
@@ -57,12 +57,11 @@ test('まだ対応していない：std::string のメソッド（insert など�
   assert.match(e.message, /文字列のメソッド insert は、まだ対応していません/);
 });
 
-test('まだ対応していない：vector・map のメソッド、sort の比べ方の関数、map のキーの型', () => {
+test('まだ対応していない：vector・map のメソッド、greater<int>()、map のキーの型', () => {
   const v = (body, pre = '') => `#include <vector>\n#include <map>\n#include <algorithm>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
   assert.match(unsupported(v('    vector<int> a = {1};\n    a.insert(a.begin(), 2);')).message, /vector のメソッド insert は、まだ対応していません/);
   assert.match(unsupported(v('    map<int, int> m;\n    m.find(1);')).message, /map のメソッド find は、まだ対応していません/);
   assert.match(unsupported(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), greater<int>());')).message, /テンプレート greater<…> はまだ対応していません/);
-  assert.match(unsupported(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), cmp);', 'bool cmp(int x, int y) {\n    return x > y;\n}')).message, /比べ方の関数はまだ対応していません/);
   assert.match(unsupported(v('    map<vector<int>, int> m;')).message, /map のキーにできるのは数と文字列です/);
 });
 
@@ -87,4 +86,35 @@ test('関数の名前を値として使う：型の決まらない多重定義�
   try { runC('int f(int x);\nint main(void) {\n    int (*p)(int) = f;\n    return p(1);\n}\n'); } catch (x) { e = x; }
   assert.match(e.message, /関数 f は宣言だけで、定義（本体）がありません/);
   assert.equal(e.gcc, "undefined reference to `f'");
+});
+
+// ラムダ式（Phase 6b。ADR-010 の追記）のうち、まだ扱わない書き方
+test('まだ対応していない：mutable・auto の引数・this のキャプチャ・メンバー関数の中・関数へのポインタへの変換', () => {
+  const cases = [
+    ['', '    int k = 1;\n    auto f = [k]() mutable {\n        k++;\n        return k;\n    };\n    cout << f() << endl;', /mutable のラムダ式 はまだ対応していません/],
+    ['', '    auto f = [](auto x) {\n        return x;\n    };\n    cout << f(1) << endl;', /auto の引数のラムダ式（ジェネリックラムダ） はまだ対応していません/],
+    ['class C {\n    int v;\npublic:\n    C() : v(1) {}\n    int get() {\n        auto f = [this]() {\n            return v;\n        };\n        return f();\n    }\n};', '    C c;\n    cout << c.get() << endl;', /ラムダ式のこのキャプチャ/],
+    ['class C {\npublic:\n    int get() {\n        auto f = []() {\n            return 1;\n        };\n        return f();\n    }\n};', '    C c;\n    cout << c.get() << endl;', /メンバー関数の中のラムダ式は、まだ対応していません/],
+    ['', '    int (*f)(int) = [](int x) {\n        return x;\n    };\n    cout << f(1) << endl;', /ラムダ式の値は、auto の変数に入れるか、sort に渡して使います/],
+  ];
+  for (const [pre, body, re] of cases) assert.match(unsupported(prog(body, pre)).message, re);
+});
+
+test('sort の比べ方の関数が「より小さい」になっていない（<=）と、範囲の外へ進む所で止める（本物は範囲の外を読む）', () => {
+  const src = prog('    vector<int> v(40, 7);\n    sort(v.begin(), v.end(), [](int a, int b) {\n        return a <= b;\n    });', '#include <vector>\n#include <algorithm>');
+  let e = null;
+  try { runC(src, { lang: 'cpp' }); } catch (x) { e = x; }
+  assert.match(e.message, /sort の比べ方の関数が「より小さい」の形になっていないため/);
+  assert.equal(e.cause.kind, 'out-of-bounds');
+});
+
+test('sort の比べ方の関数の誤り：引数の数・型の合わない関数・関数でないもの・デストラクタのあるクラス（ADR-010 の追記）', () => {
+  const v = (body, pre = '') => `#include <vector>\n#include <algorithm>\n#include <string>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
+  const err = (src) => { try { runC(src, { lang: 'cpp' }); } catch (e) { return e; } assert.fail('止まらなかった'); };
+  assert.match(err(v('    vector<int> a = {2, 1};\n    sort(a.begin());')).message, /sort には範囲（v\.begin\(\), v\.end\(\)）と、比べ方の関数を渡します/);
+  assert.match(err(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), byLen);', 'bool byLen(string x, string y) {\n    return x.size() < y.size();\n}')).message,
+    /sort の比べ方の関数は、要素（int）を 2 つ受け取って bool を返す関数にします（bool \(string, string\) は合いません/);
+  assert.match(err(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), 3);')).message, /関数ではありません/);
+  const cls = 'class T {\npublic:\n    int v;\n    ~T() {\n    }\n};\nbool lt(const T &a, const T &b) {\n    return a.v < b.v;\n}';
+  assert.match(unsupported(v('    vector<T> a(2);\n    sort(a.begin(), a.end(), lt);', cls)).message, /コピーのコンストラクタ・デストラクタのあるクラス（T）の sort は、まだ対応していません/);
 });

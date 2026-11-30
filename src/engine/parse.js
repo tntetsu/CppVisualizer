@@ -435,6 +435,12 @@ class ExprParser {
         return this.node('Literal', tk.from, to, { value: codes, raw: raws.join(' '), ctype: array(T.char, codes.length + 1), isString: true });
       }
       case 'op':
+        if (tk.v === '[' && this.ctx.lambdas?.has(tk.from)) {
+          // ラムダ式（Phase 6b）：木の節から変換し、その範囲の字句を読み飛ばす
+          const n = this.ctx.lambdas.get(tk.from);
+          while (this.peek() && this.peek().from < n.to) this.next();
+          return this.ctx.converter.lambda(n);
+        }
         if (tk.v === '(') {
           const e = this.parseExpr(1);
           const close = this.expect(')');
@@ -860,6 +866,10 @@ export function parse(source, { lang = 'c' } = {}) {
 
   if (lang === 'cpp') cppUnsupported(ctx, tree);
   const conv = new Converter(ctx);
+  // ラムダ式（Phase 6b）：本体は文なので、式の解析器（ExprParser）は読めない。式の中の [ の位置から、木の節を引いて変換する
+  ctx.lambdas = new Map();
+  ctx.converter = conv;
+  if (lang === 'cpp') tree.iterate({ enter: (n) => { if (n.name === 'LambdaExpression') ctx.lambdas.set(n.from, n.node); } });
   const body = [];
   for (const n of kids(tree.topNode)) body.push(...conv.top(n));
   return {
@@ -879,7 +889,6 @@ const CPP_UNSUPPORTED = {
   friend: ['friend', 'friend declarations'],
   OperatorName: ['演算子の多重定義（operator+ など）', 'operator overloading'],
   TemplateDeclaration: ['テンプレートの定義（template <…>）', 'templates'],
-  LambdaExpression: ['ラムダ式', 'lambda expressions'],
   NamespaceDefinition: ['名前空間の定義（namespace）', 'namespace definitions'],
 };
 function cppUnsupported(ctx, tree) {
@@ -896,6 +905,54 @@ function cppUnsupported(ctx, tree) {
 
 class Converter {
   constructor(ctx) { this.ctx = ctx; this.pendingMethods = []; }
+
+  /**
+   * ラムダ式（Phase 6b。ADR-010 の追記）→ LambdaExpression。captures：[x]・[&x]（list）と [=]・[&]（captureDefault）。
+   * returnType：-> 型（書いていなければ null。静的な検査が return から決める）
+   */
+  lambda(n) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    const capNode = ks.find(k => k.name === 'LambdaCaptureSpecifier');
+    const fd = ks.find(k => k.name === 'AbstractFunctionDeclarator');
+    const bodyNode = ks.find(k => k.name === 'CompoundStatement');
+    const captures = [];
+    let captureDefault = null;
+    const capToks = ctx.tokens(capNode.from + 1, capNode.to - 1);
+    for (let i = 0; i < capToks.length; i++) {
+      const t = capToks[i];
+      if (t.v === ',') continue;
+      const nextIsEnd = !capToks[i + 1] || capToks[i + 1].v === ',';
+      if ((t.v === '=' || t.v === '&') && nextIsEnd) { captureDefault = t.v; continue; }
+      const byRef = t.v === '&';
+      const nameTok = byRef ? capToks[++i] : t;
+      if (nameTok?.v === 'this' || nameTok?.t !== 'id' || (capToks[i + 1] && capToks[i + 1].v !== ',')) {
+        throw ctx.unsupported(`ラムダ式のこのキャプチャ（${text(ctx, capNode)}）`, capNode.from, 'this kind of lambda capture');
+      }
+      captures.push({ name: nameTok.v, byRef, loc: ctx.pm.loc(nameTok.from) });
+    }
+    let params = [], returnType = null;
+    if (fd) {
+      const plist = kids(fd).find(k => k.name === 'ParameterList');
+      params = this.params(plist).params;
+      if (params.some(p => !p.name)) throw ctx.syntaxError('ラムダ式の引数には名前が必要です', fd.from, 'expected identifier');
+      const trailing = kids(fd).find(k => k.name === 'TrailingReturnType');
+      if (trailing) {
+        const tk = kids(trailing).filter(k => k.name !== '->');
+        const ai = tk.findIndex(k => k.name.startsWith('Abstract'));
+        const base = this.baseType(ai >= 0 ? tk.slice(0, ai) : tk);
+        returnType = ai >= 0 ? this.abstractDeclarator(tk[ai], base) : base;
+      }
+      if (/\bmutable\b/.test(text(ctx, fd))) throw ctx.unsupported('mutable のラムダ式', fd.from, 'mutable lambdas');
+    }
+    if (params.some(p => p.type === T.auto)) throw ctx.unsupported('auto の引数のラムダ式（ジェネリックラムダ）', n.from, 'generic lambdas');
+    const body = this.block(bodyNode);
+    body.functionBody = true;
+    return ctx.node('LambdaExpression', n.from, n.to, {
+      captures, captureDefault, returnType, body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
+      params: params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc })),
+    });
+  }
 
   /** クラスの定義の中で作ったメンバー関数（プログラムの本体に関数として置く） */
   takeMethods() {

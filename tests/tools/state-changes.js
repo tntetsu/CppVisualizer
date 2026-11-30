@@ -73,12 +73,16 @@ export function stateChanges(trace) {
     const returned = returnedTo.has(key);
     if (returned) returnedTo.delete(key);
     if (!(first || leaving || newLine || returned)) continue;
-    const vars = ev.frameEnvs[ev.frameEnvs.length - 1] ?? {};
+    const vars = { ...(ev.frameEnvs[ev.frameEnvs.length - 1] ?? {}) };
+    // ラムダ式（Phase 6b）：キャプチャした変数は比べない（gdb ではクロージャ __closure の中にある）。ラムダ式の値の変数も比べない
+    for (const k of frame.captureNames ?? []) delete vars[k];
+    for (const k of Object.keys(vars)) if (vars[k]?.__type__ === 'CClosure') delete vars[k];
+    const fname = frame.lambda ? 'lambda' : frame.name;   // gdb の main()::{lambda(int, int)#1}::operator() を lambda と読む
     const old = prev.get(key) ?? {};
     const cur = { ...old };
     for (const k of Object.keys(vars).sort()) {
       const s = srepr(vars[k]);
-      if (old[k] !== s) changes.push(`${frame.name}:${k}=${s}`);
+      if (old[k] !== s) changes.push(`${fname}:${k}=${s}`);
       cur[k] = s;
     }
     prev.set(key, cur);

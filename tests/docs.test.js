@@ -36,7 +36,8 @@ test('開発計画書で「済み」の Phase には、報告書がある', () =
 function referencedPaths(file, { backticks = true } = {}) {
   const text = read(file);
   const out = [];
-  for (const m of text.matchAll(/\]\(([^)#\s]+)(#[^)]*)?\)/g)) {
+  // コード（`[](int x) { … }` などのラムダ式）の中の ](…) はリンクではない
+  for (const m of text.replace(/`[^`\n]*`/g, '').matchAll(/\]\(([^)#\s]+)(#[^)]*)?\)/g)) {
     const target = m[1];
     if (/^[a-z]+:/.test(target)) continue;   // URL
     const p = resolve(dirname(join(ROOT, file)), target);

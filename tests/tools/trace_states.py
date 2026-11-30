@@ -118,7 +118,11 @@ def srepr(v, depth=0):
 
 
 def fname(frame):
-    """関数の名前（C++ では gdb が main()・show(int) と引数の型を付けるので、( から後ろを外す。ADR-009）"""
+    """関数の名前（C++ では gdb が main()・show(int) と引数の型を付けるので、( から後ろを外す。ADR-009）。
+    ラムダ式の本体（gdb は operator()(int) const と書く）は lambda（エンジンの側も lambda にそろえて比べる。Phase 6b。
+    演算子の多重定義はまだ扱わないので、ソースの operator() はラムダ式だけ）"""
+    if frame.function().name.startswith('operator()'):
+        return 'lambda'
     return re.sub(r'\[abi:\w+\]', '', frame.function().name.split('(')[0])   # getOwner[abi:cxx11] → getOwner
 
 
@@ -143,8 +147,9 @@ CLASS_LINES = _class_lines() if SRC.endswith('.cpp') else set()
 def is_user(f):
     """ソースに書いた関数のフレームか（C++ のコンパイラが作った関数は、ライブラリの関数と同じく中に入らない）"""
     sal = f.find_sal()
+    # コンパイラが作るクロージャのデストラクタ（~<lambda>。文字列をキャプチャしたラムダ式）も、書いた関数ではない（Phase 6b）
     return (sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and f.function() is not None
-            and f.function().line not in CLASS_LINES)
+            and f.function().line not in CLASS_LINES and '<lambda' not in f.function().name)
 
 
 def user_frames():
@@ -172,6 +177,13 @@ def line_start(line):
     return _line_start[line]
 
 
+def is_closure(t):
+    """ラムダ式の値の型（gdb では名前のない構造体 struct {...}。キャプチャしたものはフィールド __base のように __ で始まる）"""
+    t = t.strip_typedefs()
+    return (SRC.endswith('.cpp') and t.code == gdb.TYPE_CODE_STRUCT and t.name is None and t.tag is None
+            and all(f.name is not None and f.name.startswith('__') for f in t.fields()))
+
+
 def visible_vars(frame, line, visited):
     """いまの行から見える変数（内側のブロックの同じ名前を優先）"""
     result = {}
@@ -184,7 +196,8 @@ def visible_vars(frame, line, visited):
             if not (sym.is_variable or sym.is_argument) or sym.name in result:
                 continue
             # 範囲 for のためにコンパイラが作る変数（__for_range・__for_begin・__for_end）は、ソースにない（ADR-009 の追記 5a）
-            if sym.name.startswith('__for_'):
+            # ラムダ式のクロージャ（__closure。キャプチャした変数はこの中。エンジンの側も比べない。Phase 6b）
+            if sym.name.startswith('__for_') or sym.name == '__closure':
                 continue
             # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
@@ -192,6 +205,8 @@ def visible_vars(frame, line, visited):
                 continue
             try:
                 val = sym.value(frame)
+                if is_closure(val.type):
+                    continue   # ラムダ式の値の変数（auto f = [](…){…};）は比べない（エンジンの側も比べない）
                 text = srepr(val)
             except gdb.error:   # まだ読めない（関数の入口で準備の前の this・optimized out）：まだ見えない変数とする
                 continue
@@ -225,14 +240,36 @@ def value_functions():
     return out
 
 
+def lambda_body_lines():
+    """ラムダ式の本体の最初の文の行（[…](…) -> 型 { の { のあとの、最初の空白でない文字の行）"""
+    if not SRC.endswith('.cpp'):
+        return []
+    with open(os.environ['TRACE_SRC']) as fh:
+        text = fh.read()
+    out = []
+    for m in re.finditer(r'\[[^\[\]]*\]\s*(\([^()]*\))?\s*(->\s*[\w:<>&*\s]+?)?\s*\{', text):
+        if text[:m.start()].rstrip().endswith(('=', ',', '(', 'return')):   # 式の位置の [（配列の添字 a[i] { … } でない）
+            rest = text[m.end():]
+            k = len(rest) - len(rest.lstrip())
+            out.append(text[:m.end() + k].count('\n') + 1)
+    return out
+
+
 def main():
     global error
     gdb.execute('break main', to_string=True)
     # 値として使われる関数のブレークポイント。ライブラリの中の finish がそこで止まったら、新しい呼び出しの印を立てる
     callback_bps = set()
+    callback_names = set(value_functions()) | {'lambda'}
     for name in value_functions():
         try:
             callback_bps.add(gdb.Breakpoint(name, internal=True).number)
+        except gdb.error:
+            pass
+    # ラムダ式の本体（sort などのライブラリの中から呼ばれる。Phase 6b）：gdb は本体の関数を名前で引けないので、本体の最初の行に置く
+    for line in lambda_body_lines():
+        try:
+            callback_bps.add(gdb.Breakpoint(f'{SRC}:{line}', internal=True).number)
         except gdb.error:
             pass
     hit = {'callback': False}
@@ -261,8 +298,10 @@ def main():
                 hit['callback'] = False
                 gdb.execute('finish', to_string=True)
                 f = gdb.newest_frame()
-                if hit['callback'] and is_user(f):
-                    new_call = True   # ライブラリから呼ばれた比べ方の関数の入口
+                # ライブラリから呼ばれた比べ方の関数の入口。戻り先がたまたま 1 行のラムダ式の行の先頭（main の側の
+                # ブレークポイント）だったときは、呼んだ関数へ戻っただけなので数えない
+                if hit['callback'] and is_user(f) and fname(f) in callback_names:
+                    new_call = True
                     continue
                 sal = f.find_sal()
                 # 行の途中に戻ったら次の行へ進める。行の始まりに戻ったら（呼び出しが行の最後だった）、そこで記録する

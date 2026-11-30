@@ -90,6 +90,7 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CStream') return 'string';   // cout・cin（式評価のビューで cout << x の値）
       if (v.__type__ === 'JSFunction') return 'function';
       if (v.__type__ === 'CFnPtr') return 'string';   // 関数へのポインタ：1 つの値（関数の名前。Phase 6a・ADR-010）
+      if (v.__type__ === 'CClosure') return 'string';   // ラムダ式の値：1 つの値（lambda#1。Phase 6b）
       if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
       if (isArr(v)) return 'sequence';
       if (isStructVal(v)) return 'object';
@@ -110,6 +111,7 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CppException') return `${v.__c.ctype.name}(${JSON.stringify(decodeBytes(v.msg))})`;
       if (v.__type__ === 'CStream') return v.name;
       if (v.__type__ === 'CFnPtr') return v.name;   // 関数へのポインタ：指す関数の名前（add）
+      if (v.__type__ === 'CClosure') return v.name;   // ラムダ式の値：lambda#1（呼んだときのフレームの名前と同じ）
       if (isPtr(v)) {
         // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
         const text = pointerText(v);

@@ -110,6 +110,12 @@ export function excDerives(t, want) {
 /** v.begin()・v.end()（sort・reverse の範囲としてだけ使える。ADR-009 の追記 5c） */
 T.iter = Object.freeze(new CType('iter', { size: 8, align: 8, name: 'iterator' }));
 
+/** ラムダ式の値（クロージャ。Phase 6b）：fn は呼び出しの型、lambda は式の節。ラムダ式ごとに別の型 */
+export function closure(fn, lambda) {
+  return Object.freeze(new CType('closure', { fn, lambda, size: 1, align: 1 }));
+}
+export const isClosure = (t) => t?.kind === 'closure';
+
 export const isAuto = (t) => t === T.auto || (t?.kind === 'ref' && t.to === T.auto);
 
 const refCache = new Map();
@@ -236,6 +242,7 @@ export function typeName(t, name = '') {
     case 'struct': return `${t.alias ?? (t.tag ? `struct ${t.tag}` : 'struct {...}')}${inner(name)}`;
     case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
     case 'vector': return `vector<${typeName(t.of)}>${inner(name)}`;
+    case 'closure': return `lambda${inner(name)}`;
     case 'map': return `map<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     default: return `${t.name}${inner(name)}`;
   }

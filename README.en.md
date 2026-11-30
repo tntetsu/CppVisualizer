@@ -55,9 +55,9 @@ Pointers to functions, `qsort` and `bsearch` (the comparison function is called 
 
 Not supported yet: casts to pointer-to-function types, pointers to arrays, variable-length arrays, `union`, bit-fields, `goto`, file input/output.
 
-**C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort`, `reverse`, `max`, `min` and `swap` from `<algorithm>`, classes (`public`/`private`, member functions, constructors, destructors), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
+**C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort` (also with a comparison function or lambda, called in the same order as libstdc++), `reverse`, `max`, `min` and `swap` from `<algorithm>`, lambda expressions (captures `[x]`, `[&x]`, `[=]`, `[&]`), classes (`public`/`private`, member functions, constructors, destructors), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
 
-Not supported yet: inheritance and `virtual`, operator overloading, template definitions, lambda expressions and comparison functions for `sort`, code that uses iterators, other containers such as `set`.
+Not supported yet: inheritance and `virtual`, operator overloading, template definitions, `mutable` lambdas and lambdas with `auto` parameters, code that uses iterators, other containers such as `set`.
 
 ## Running locally
 

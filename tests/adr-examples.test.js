@@ -521,3 +521,54 @@ test('ADR-010 例 7：C++ で多重定義した関数の名前は、入れる先
   assert.equal(cppOut(cppProg('    int (*g)(int) = twice;\n    double (*h)(double) = twice;\n    cout << g(3) << " " << h(1.25) << endl;', pre)), '6 2.5\n');
   assert.equal(cppError(cppProg('    auto f = twice;', pre)).gcc, "unable to deduce 'auto' from 'twice'");
 });
+
+// ── ADR-010 の追記（6b）：sort の比べ方の関数・ラムダ式 ──────────────────────────────
+
+const vecPre = '#include <vector>\n#include <string>\n#include <algorithm>';
+
+test('ADR-010 例 8：sort は比べ方の関数を本物（libstdc++）と同じ順に呼び、その中では vector の並べ替えの途中が見える', () => {
+  const pre = `${vecPre}\nbool cmp(int x, int y) {\n    cout << x << "," << y << " ";\n    return x < y;\n}`;
+  const src = cppProg('    vector<int> v = {5, 3, 8, 1, 9};\n    sort(v.begin(), v.end(), cmp);', pre);
+  assert.equal(cppOut(src), '3,5 8,3 8,5 1,3 9,1 9,8 ');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  // 1 を先頭へ動かす前に比べる所（1,3）：その時点の v は {3, 5, 8, 1, 9}
+  const at = dbg.trace.find(e => e.callStack.at(-1)?.name === 'cmp' && e.frameEnvs.at(-1)?.x === 1);
+  assert.deepEqual(at.frameEnvs[0].v.map(Number), [3, 5, 8, 1, 9]);
+});
+
+test('ADR-010 例 9：vector<string> の並べ替えの途中では、動かした元が空（""）に見える（libstdc++ の move と同じ）', () => {
+  const pre = `${vecPre}\nbool shorter(const string &a, const string &b) {\n    return a.size() < b.size();\n}`;
+  const dbg = new CDebugger(cppProg('    vector<string> w = {"a", "ccc", "bb"};\n    sort(w.begin(), w.end(), shorter);', pre), { lang: 'cpp' });
+  const seen = dbg.trace.filter(e => e.callStack.at(-1)?.name === 'shorter').map(e => e.frameEnvs[0].w.map(s => vm.literal(s)).join(','));
+  // 2 つ目の "ccc" を取り出して、先頭の "a" と比べている所（本物も gdb で {"a", "", "bb"} に見える）
+  assert.ok(seen.includes('"a","","bb"'), seen.join(' | '));
+});
+
+test('ADR-010 例 10：ラムダ式の値は lambda#1。呼ぶと lambda#1 のフレームに、キャプチャした変数（作った時点のコピー）と引数が見える', () => {
+  const src = cppProg('    int base = 10;\n    auto add = [base](int x) {\n        return x + base;\n    };\n    base = 100;\n    int r = add(5);\n    cout << r << endl;', vecPre);
+  assert.equal(cppOut(src), '15\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const inLambda = dbg.trace.find(e => e.callStack.at(-1)?.name === 'lambda#1');
+  assert.deepEqual([inLambda.frameEnvs.at(-1).base, inLambda.frameEnvs.at(-1).x], [10, 5]);
+  assert.equal(vm.literal(inLambda.frameEnvs[0].add), 'lambda#1');
+});
+
+test('ADR-010 例 11：参照でキャプチャした変数（[&count]）は、外の変数を指す（メモリのビューは矢印）。書き換えると外が変わる', () => {
+  const src = cppProg('    int count = 0;\n    auto bump = [&count](int k) {\n        count += k;\n    };\n    bump(3);\n    cout << count << endl;', vecPre);
+  assert.equal(cppOut(src), '3\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const inLambda = dbg.trace.find(e => e.callStack.at(-1)?.name === 'lambda#1');
+  assert.equal(vm.pointer(inLambda.frameEnvs.at(-1).count).variable, 'count');
+  assert.equal(inLambda.callStack.at(-1).varTypes.count, 'int &');
+});
+
+test('ADR-010 例 12：キャプチャしていない外の変数を使うと、g++ と同じく止める', () => {
+  const e = cppError(cppProg('    int k = 3;\n    auto f = [](int x) {\n        return x + k;\n    };\n    cout << f(1) << endl;', vecPre));
+  assert.equal(e.gcc, "'k' is not captured");
+  assert.match(e.message, /\[k\] か \[&k\] でキャプチャします/);
+});
+
+test('ADR-010 例 13：sort の比べ方の関数が <= だと、範囲の外へ進む所で止める', () => {
+  const e = cppError(cppProg('    vector<int> v(40, 7);\n    sort(v.begin(), v.end(), [](int a, int b) {\n        return a <= b;\n    });', vecPre));
+  assert.equal(e.cause.kind, 'out-of-bounds');
+});

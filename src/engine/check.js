@@ -11,7 +11,7 @@
  */
 import { CCompileError } from './errors.js';
 import {
-  T, ptr, func, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
+  T, ptr, func, closure, isClosure, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
@@ -56,6 +56,11 @@ class Checker {
 
   lookup(name) {
     for (let i = this.scopes.length - 1; i >= 0; i--) if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+    // ラムダ式の中：外の関数の変数は、キャプチャしたものだけ（[=]・[&] なら使った変数を自動でキャプチャする。Phase 6b）
+    if (this.lambdaCtx) {
+      const info = this.captureLookup(this.lambdaCtx, name);
+      if (info) return info;
+    }
     // メンバー関数の中：フィールド・メンバー関数（this-> を省いた書き方。ADR-009 の追記 5b）
     const owner = this.fn?.owner;
     if (owner) {
@@ -64,6 +69,73 @@ class Checker {
       if (owner.cls.ovs.has(name) && name !== owner.tag) return { kind: 'method', owner, name };
     }
     return this.globals.get(name) ?? null;
+  }
+
+  /** ラムダ式の外の変数（ctx：そのラムダ式の検査の状態）。キャプチャしていない局所変数は { kind: 'uncaptured' } */
+  captureLookup(ctx, name) {
+    let info = null;
+    for (let i = ctx.outerScopes.length - 1; i >= 0 && !info; i--) if (ctx.outerScopes[i].has(name)) info = ctx.outerScopes[i].get(name);
+    if (!info && ctx.parent) info = this.captureLookup(ctx.parent, name);
+    if (!info || info.kind !== 'var') return info;
+    if (!ctx.captureDefault) return { kind: 'uncaptured', name };
+    return this.addCapture(ctx, name, info, ctx.captureDefault === '&');
+  }
+
+  /** キャプチャした変数を、ラムダ式の本体の一番外のスコープに置く（値のキャプチャは書き換えられない） */
+  addCapture(ctx, name, info, byRef) {
+    const t = isRef(info.type) ? info.type.to : info.type;
+    const entry = { kind: 'var', type: byRef ? ref(t) : t, capture: { byRef }, outer: info };
+    ctx.captureScope.set(name, entry);
+    ctx.captured.push({ name, byRef, type: t, info });
+    return entry;
+  }
+
+  /**
+   * ラムダ式（Phase 6b。ADR-010 の追記）。本体は、引数とキャプチャした変数（と大域の名前）だけが見えるスコープで調べる。
+   * 戻り値の型を書いていなければ、return の式の型から決める（すべての return で同じ型。return がなければ void）。
+   * 型はラムダ式ごとの closure。表示の名前は lambda#N（その関数の中の何番目のラムダ式か）
+   */
+  lambdaExpr(e) {
+    if (e.ctype && isClosure(e.ctype)) return e.ctype;   // 同じ式を 2 度調べる（auto の型・初期化）ときは、同じ型にする
+    const outerFn = this.fn;
+    // 番号を数える関数（ラムダ式の中のラムダ式は、外の関数で数える。関数の外のラムダ式は、まとめて 1 つ）
+    const owner = (outerFn?.lambda ? outerFn.outerFn : outerFn) ?? (this.globalLambdas ??= {});
+    if (owner.owner) {
+      // メンバー関数の中のラムダ式は、フィールド（this）の見え方が違う
+      const err = this.error('メンバー関数の中のラムダ式は、まだ対応していません', e, 'lambdas inside member functions are not supported yet');
+      err.unsupported = true;
+      throw err;
+    }
+    owner.lambdaCount = (owner.lambdaCount ?? 0) + 1;
+    e.lambdaName = `lambda#${owner.lambdaCount}`;
+    e.ownerName = owner.id?.name ?? null;   // g++ の文面（main()::<lambda(int)>）
+    const ctx = { outerScopes: this.scopes, parent: this.lambdaCtx, captureDefault: e.captureDefault, captureScope: new Map(), captured: [] };
+    // 書いたキャプチャ（[x]・[&x]）：外の関数の局所変数
+    for (const c of e.captures) {
+      const info = this.lookup(c.name);
+      if (!info) throw this.error(`${c.name} が宣言されていません`, c, `'${c.name}' was not declared in this scope`);
+      if (info.kind !== 'var' || this.globals.get(c.name) === info) {
+        throw this.error(`${c.name} はキャプチャできません（キャプチャするのは関数の中の変数です。大域の変数はそのまま使えます）`, c, `capture of variable '${c.name}' with non-automatic storage duration`);
+      }
+      if (ctx.captureScope.has(c.name)) throw this.error(`${c.name} を 2 回キャプチャしています`, c, `'${c.name}' can appear only once in a capture list`);
+      this.addCapture(ctx, c.name, info, c.byRef);
+    }
+    const fn = { id: { name: e.lambdaName }, lambda: e, outerFn: owner, returnType: e.returnType, deduceReturn: !e.returnType, params: e.params };
+    const saved = { scopes: this.scopes, fn: this.fn, lambdaCtx: this.lambdaCtx };
+    this.scopes = [ctx.captureScope, new Map()];
+    this.fn = fn;
+    this.lambdaCtx = ctx;
+    try {
+      for (const p of e.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true }, p);
+      this.block(e.body, true);
+    } finally {
+      Object.assign(this, saved);
+    }
+    if (fn.deduceReturn && !fn.returnType) fn.returnType = T.void;
+    e.returnType = fn.returnType;
+    e.captured = ctx.captured;
+    e.ctype = closure(func(fn.returnType, e.params.map(p => p.ctype)), e);
+    return e.ctype;
   }
 
   declare(name, info, node) {
@@ -474,6 +546,17 @@ class Checker {
         return;
       }
       case 'ReturnStatement': {
+        // 戻り値の型を書いていないラムダ式：最初の return の型にする（その後の return も同じ型。g++ と同じ）
+        if (this.fn.deduceReturn) {
+          const t = s.argument ? decay(this.rvalue(s.argument)) : T.void;
+          const deduced = isRef(t) ? t.to : t;
+          if (this.fn.returnType && !sameType(this.fn.returnType, deduced)) {
+            throw this.error(`ラムダ式の return の型が、${typeName(this.fn.returnType)} と ${typeName(deduced)} で違います（-> 型 で戻り値の型を書きます）`, s,
+              `inconsistent types '${gppTypeName(this.fn.returnType)}' and '${gppTypeName(deduced)}' deduced for lambda return type`);
+          }
+          this.fn.returnType = deduced;
+          return;
+        }
         const ret = this.fn.returnType;
         if (s.argument) {
           const t = this.rvalue(s.argument);
@@ -623,6 +706,13 @@ class Checker {
       return;
     }
     const from = decay(e.ctype);
+    if (isClosure(to) && to === from) return;   // ラムダ式の値（auto f = [](…){…};・auto g = f;）
+    if (isClosure(from)) {
+      const err = this.error('ラムダ式の値は、auto の変数に入れるか、sort に渡して使います（関数へのポインタ・ほかの型には、まだ入れられません）', at,
+        `cannot convert '${gppTypeName(from)}' to '${gppTypeName(to)}'`);
+      err.unsupported = true;
+      throw err;
+    }
     // std::string（ADR-009 の追記 5a）：string・char *（文字列リテラル）から作れる。string からほかの型へは変換できない
     if (isExc(to) && isExc(from) && (from === to)) return;
     if (isVector(to) || isVector(from) || isMap(to) || isMap(from)) {
@@ -686,6 +776,10 @@ class Checker {
 
   lvalue(e, op) {
     this.expr(e);
+    if (e.type === 'Identifier' && e.binding?.capture && !e.binding.capture.byRef) {
+      throw this.error(`${e.name} は値でキャプチャした変数なので、書き換えられません（書き換えるには [&${e.name}] でキャプチャします）`, e,
+        `${op === '++' || op === '--' ? `${op === '++' ? 'increment' : 'decrement'} of` : 'assignment of'} read-only variable '${e.name}'`);
+    }
     if (!e.lvalue || isArray(e.ctype) || isFunc(e.ctype)) {
       const what = isArray(e.ctype) ? '配列そのものには代入できません（要素に 1 つずつ代入するか、strcpy などを使います）' : '左辺には変数・配列の要素など、値を入れられる場所を書きます';
       const gcc = isArray(e.ctype) ? `assignment to expression with array type` : op === '=' ? 'lvalue required as left operand of assignment' : op === '++' || op === '--' ? `lvalue required as ${op === '++' ? 'increment' : 'decrement'} operand` : 'lvalue required as left operand of assignment';
@@ -720,6 +814,9 @@ class Checker {
             throw err;
           }
           throw this.error(`${e.name} が宣言されていません`, e, `'${e.name}' undeclared${this.fn ? ' (first use in this function)' : ' here (not in a function)'}`);
+        }
+        if (info.kind === 'uncaptured') {
+          throw this.error(`${e.name} はラムダ式の外の変数です。使うには [${e.name}] か [&${e.name}] でキャプチャします`, e, `'${e.name}' is not captured`);
         }
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
         if (info.kind === 'field') { e.thisField = info.field; e.lvalue = true; return isRef(info.type) ? info.type.to : info.type; }
@@ -796,6 +893,7 @@ class Checker {
         return f.type;
       }
       case 'CallExpression': return this.call(e);
+      case 'LambdaExpression': return this.lambdaExpr(e);
       case 'ThisExpression':
         if (!this.fn?.owner) throw this.error('this はメンバー関数の中でだけ使えます', e, "invalid use of 'this' in non-member function");
         return ptr(this.fn.owner);
@@ -994,10 +1092,10 @@ class Checker {
 
   /** sort(v.begin(), v.end())・sort(a, a + n)・reverse(…)（ADR-009 の追記 5c） */
   rangeFunc(e, name) {
-    if (e.arguments.length !== 2) {
-      const err = this.error(`${name} には範囲（v.begin(), v.end()）だけを渡します（比べ方の関数はまだ対応していません）`, e, `${name} with a comparison function is not supported yet`);
-      err.unsupported = e.arguments.length === 3;
-      throw err;
+    // sort は 3 つ目に比べ方の関数を渡せる（Phase 6b。ADR-010 の追記）
+    if (e.arguments.length !== 2 && !(name === 'sort' && e.arguments.length === 3)) {
+      throw this.error(`${name} には範囲（v.begin(), v.end()）${name === 'sort' ? 'と、比べ方の関数' : ''}を渡します`, e,
+        `no matching function for call to '${name}(${e.arguments.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`);
     }
     const [x, y] = e.arguments;
     const tx = this.rvalue(x), ty = this.rvalue(y);
@@ -1015,13 +1113,53 @@ class Checker {
     } else {
       throw this.error(`${name} の範囲が正しくありません`, e, `no matching function for call to '${name}(${gppTypeName(tx)}, ${gppTypeName(ty)})'`);
     }
-    if (name === 'sort' && !(isArith(elem) || isStringType(elem))) {
-      throw this.error(`sort で並べられるのは数と文字列です（${typeName(elem)} には比べ方がありません）`, e, `no match for 'operator<' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(elem)}')`);
+    if (e.arguments.length === 3) this.comparator(e, e.arguments[2], elem);
+    else if (name === 'sort' && !(isArith(elem) || isStringType(elem))) {
+      throw this.error(`sort で並べられるのは数と文字列です（${typeName(elem)} には比べ方がありません。sort(…, 比べ方の関数) と書きます）`, e, `no match for 'operator<' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(elem)}')`);
     }
     e.callee.cppFunc = name;
     e.callee.ctype = func(T.void, []);
     e.elemType = elem;
     return T.void;
+  }
+
+  /**
+   * sort の比べ方の関数（Phase 6b。ADR-010 の追記）：関数の名前・関数へのポインタ・ラムダ式。引数は 2 つで、どちらも要素の型
+   * （値渡し）か要素への参照、戻り値は真偽として使えるもの。多重定義した関数の名前は、引数の合うものを選ぶ。
+   * 要素は、数・文字・文字列・ポインタ・構造体（コピーのコンストラクタ・デストラクタを書いていないもの。並べ替えの途中で
+   * ライブラリがコピーを作るので、その呼び出しを本物どおりに見せられない）
+   */
+  comparator(e, c, elem) {
+    const fits = (ft) => ft.params.length === 2 && ft.params.every(p => (isRef(p) ? sameType(p.to, elem) : sameType(p, elem) || (isArith(p) && isArith(elem))))
+      && (isArith(ft.ret) || ft.ret === T.bool);
+    const tn = (t) => typeName(t).replace(/\b_Bool\b/g, 'bool');   // C++ の書き方（bool）
+    const bad = (ft) => this.error(`sort の比べ方の関数は、要素（${tn(elem)}）を 2 つ受け取って bool を返す関数にします`
+      + `（${ft ? `${tn(ft)} は合いません` : '関数ではありません'}。例：bool 名前(${tn(elem)} a, ${tn(elem)} b)）`, c,
+      `no match for call to '(${ft ? gppTypeName(ptr(ft)) : gppTypeName(decay(c.ctype))}) (${gppTypeName(elem)}&, ${gppTypeName(elem)}&)'`);
+    if (isStruct(elem) && (this.needsDtor(elem) || this.ctorsOf(elem)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, elem)))) {
+      const err = this.error(`コピーのコンストラクタ・デストラクタのあるクラス（${typeName(elem)}）の sort は、まだ対応していません`, e, `std::sort of a class with a user-declared copy constructor or destructor is not supported yet`);
+      err.unsupported = true;
+      throw err;
+    }
+    let ft;
+    if (c.type === 'Identifier' && this.lookup(c.name)?.kind === 'func') {
+      const info = this.lookup(c.name);
+      const ovs = info.overloads?.length ? info.overloads : [{ type: info.type, key: c.name }];
+      const ov = ovs.filter(o => fits(o.type));
+      if (ov.length !== 1) throw bad(ovs[0].type);
+      this.expr(c);
+      c.fnKey = ov[0].key ?? c.name;
+      c.overloadSet = null;
+      ft = ov[0].type;
+      e.compare = { kind: 'function', key: c.fnKey };
+    } else {
+      const t = this.rvalue(c);
+      if (isPointer(t) && isFunc(t.to)) { ft = t.to; e.compare = { kind: 'pointer' }; }
+      else if (t?.kind === 'closure') { ft = t.fn; e.compare = { kind: 'closure' }; }
+      else throw bad(null);
+      if (!fits(ft)) throw bad(ft);
+    }
+    e.compare.params = ft.params;
   }
 
   /** auto x = 式;・auto &r = 変数;（初期化子の型。配列は先頭のポインタ、const・参照は外す。ADR-009 の追記 5a） */
@@ -1264,7 +1402,8 @@ class Checker {
     let ft = this.expr(e.callee);
     const finfo = e.callee.funcName ? this.lookup(e.callee.name) : null;
     // 関数へのポインタを通した呼び出し（f(1, 2)・(*f)(1, 2)・ops[i](1, 2)・c.op(1, 2)。Phase 6a）：呼ぶ関数は実行するときに決まる
-    if (!e.callee.funcName && !e.callee.builtin) {
+    if (isClosure(ft)) { ft = ft.fn; e.closureCall = true; }   // ラムダ式の値を呼ぶ（f(1, 2)。Phase 6b）
+    else if (!e.callee.funcName && !e.callee.builtin) {
       const t = isPointer(ft) && isFunc(ft.to) ? ft.to : ft;
       if (!isFunc(t)) {
         const what = e.callee.type === 'Identifier' ? e.callee.name : null;
@@ -1296,6 +1435,13 @@ class Checker {
     const n = e.arguments.length, np = ft.params.length;
     // 呼んだ式の書き方：関数の名前、関数へのポインタなら式（gcc は (*f) を f と書く。g++ は書かない）
     const calleeText = e.indirect ? this.sourceOf(e.callee.type === 'UnaryExpression' && e.callee.operator === '*' ? e.callee.argument : e.callee) : e.callee.name;
+    if ((n < np || n > np) && e.closureCall) {
+      // ラムダ式の値の呼び出し：g++ は呼び出しの型の合うものがない、と書く
+      const L = e.callee.ctype.lambda;
+      const sig = `${L.ownerName ? `${L.ownerName}()::` : ''}<lambda(${ft.params.map(gppTypeName).join(', ')})>`;
+      throw this.error(`ラムダ式 ${calleeText} の引数の数が合いません（${np} 個のところに ${n} 個）`, e,
+        `no match for call to '(${sig}) (${e.arguments.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`);
+    }
     if (n < np || (n > np && !ft.variadic)) {
       const few = n < np ? 'few' : 'many';
       const en = this.ast.lang === 'cpp'
