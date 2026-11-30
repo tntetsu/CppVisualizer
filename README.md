@@ -1,5 +1,7 @@
 # CppVisualizer
 
+> 🚀 **[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
+
 > [English README](README.en.md)
 
 > 📖 **[使い方（利用者向けマニュアル。C 版）](manual/c/manual.html)** — 画面右上の「?」ボタンからも開けます
