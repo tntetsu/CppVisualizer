@@ -510,3 +510,31 @@ test('HAR-024：比べる相手の記録のキャッシュの鍵は、HEAD・兄
   c.finish();
   assert.deepEqual(readdirSync(top).sort(), [c.key, 'old2', 'old3'].sort(), '新しいほうから 3 つ');
 });
+
+// HAR-025：取り込みが ?code= のサンプルを読み終える前に実行しうる（台帳 XR-011。JavaVisualizer の HAR-002 で見つけた）
+test('HAR-025：画面の取り込みは、?code= のサンプルを読み終えてから実行する（networkidle のあとに読み込みが終わる画面でも）。読めなければ止める', async (t) => {
+  const { createServer } = await import('node:http');
+  const { chromium } = await import('playwright');
+  const { captureScenes } = await import('../scripts/lib/dom-capture.mjs');
+  const { waitForCode } = await import('../scripts/lib/page-ready.mjs');
+  // 画面と同じ動き：読み込みが終わるまでは既定のコード。終わるとサンプルの選択欄を無効にする
+  const page = (delay) => `<!doctype html><select id="sample-select"><option>x</option></select>
+    <button id="btn-run" onclick="document.querySelector('#view-container').textContent = 'ran ' + window.code">run</button>
+    <button id="btn-human-forward" disabled></button><button id="btn-expr-forward" disabled></button><button id="btn-end" disabled></button>
+    <div id="view-tabs"><button data-view="state"></button></div><div id="view-container"></div><div id="step-counter"></div><div id="error-msg">コードが見つかりません</div>
+    <script>window.code = 'default';${delay === null ? '' : ` setTimeout(() => { window.code = 'sample'; document.querySelector('#sample-select').disabled = true; }, ${delay});`}</script>`;
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(page(req.url.includes('never') ? null : 600)); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { record } = await captureScenes(browser, `${base}/?code=/samples/x.json`);
+  assert.equal(record['start|state'], 'ran sample');
+  // 読み込みに失敗したら（選択欄が無効にならない）、待ち続けずに、画面の表示を添えて止める
+  const p = await browser.newPage();
+  await p.goto(`${base}/never?code=/samples/x.json`);
+  await assert.rejects(waitForCode(p, `${base}/never?code=/samples/x.json`, { timeout: 500 }), /サンプルを読み終えませんでした.*コードが見つかりません/);
+  // ?code= のない URL では待たない
+  await waitForCode(p, `${base}/never`, { timeout: 1 });
+});

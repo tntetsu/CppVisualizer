@@ -8,6 +8,7 @@
  * （取り込みで中身を空にする。HAR-013）だけで、setTimeout で描くビューはない。
  */
 import { pageSnapshot } from './page-snapshot.mjs';
+import { waitForCode } from './page-ready.mjs';
 
 /** 表示が落ち着くまで待つ上限（ms）。超えたら、そのときの表示を取り込み、落ち着かなかったことを数える */
 export const SETTLE_MAX_MS = Number(process.env.SETTLE_MAX_MS ?? 3000);
@@ -63,6 +64,7 @@ export async function captureScenes(browser, url, { select = null, perturb = fal
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(url, { waitUntil: 'networkidle' });
+  await waitForCode(page, url);   // ?code= のサンプルを読み終えてから実行する（XR-011。HAR-025）
   if (select) await page.selectOption('#sample-select', select);
   if (perturb) await page.addStyleTag({ content: '* { letter-spacing: 0.7px !important; }' });
   // クリックは DOM の click() で行う（ツールチップなどが重なっても止まらないように）

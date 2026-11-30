@@ -62,6 +62,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [022](HAR-022-docs-only-commit.md) | 文書だけのコミットでは hook が何も確かめず、文書のテストが失敗したまま push した（CI で失敗） | `commit-gate.py` が文書を変えたコミットの前に文書のテストを流す・`tests/docs.test.js` の他のリポジトリの見分け | 済み |
 | [023](HAR-023-port-fallback.md) | 道具のポートが決め打ちで、同時に動いていた JavaVisualizer のセッションと同じポートを使い、`test:dom` が止まった | `scripts/lib/serve-free.mjs`（ふさがっていたら次のポート）を 7 か所で使う・`tests/harness.test.js` | 済み |
 | [024](HAR-024-test-dom-cache.md) | 画面の回帰テストが、毎回同じ比べる相手（HEAD）を撮り直していた（利用者の提案） | `scripts/lib/dom-cache.mjs`（リポジトリの外の `~/.cache/` に置く）・`capture-dom.mjs`・`tests/harness.test.js` | 済み |
+| [025](HAR-025-wait-for-code.md) | 画面の取り込みが、`?code=` のサンプルを読み終える前に実行ボタンを押しうる（JavaVisualizer で偽の違いとして見つかった。台帳 XR-011） | `scripts/lib/page-ready.mjs`（選択欄が無効になるまで待つ）を 4 か所で使う・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 

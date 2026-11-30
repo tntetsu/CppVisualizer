@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from '../build.mjs';
 import { serveFree } from './serve-free.mjs';
+import { waitForCode } from './page-ready.mjs';
 
 const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const WEB = join(ROOT, 'web');
@@ -41,7 +42,9 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
     // 表示の言語（'ja' | 'en'）：画面が読む localStorage の設定（JSVisualizer の i18n.js）を先に入れておく
     if (lang) await page.addInitScript((l) => localStorage.setItem('jsv-lang', l), lang);
     // site：'c'（C 版。web/c/）か 'cpp'（C++ 版。サイトの直下）
-    await page.goto(`http://127.0.0.1:${srv.port}/${site === 'cpp' ? '' : `${site}/`}?code=${json}`, { waitUntil: 'networkidle' });
+    const url = `http://127.0.0.1:${srv.port}/${site === 'cpp' ? '' : `${site}/`}?code=${json}`;
+    await page.goto(url, { waitUntil: 'networkidle' });
+    await waitForCode(page, url);   // ?code= のサンプルを読み終えてから操作する（XR-011。HAR-025）
     if (stdin) await page.fill('textarea', stdin);
     await page.click('#btn-run');
     await page.waitForTimeout(200);

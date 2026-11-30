@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from './build.mjs';
 import { serveFree } from './lib/serve-free.mjs';
+import { waitForCode } from './lib/page-ready.mjs';
 
 const ROOT    = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const WEB_DIR = path.join(ROOT, 'web');
@@ -137,6 +138,7 @@ async function captureLang(browser, siteId, lang) {
 
   // ── エラー表示（実行時エラー：配列の範囲の外）：エディタに入力するとカッコが自動で補われるので、誤りのあるコードを読み込む ──
   await page.goto(`${home}?code=samples/manual-error.json`, { waitUntil: 'networkidle' });
+  await waitForCode(page, `${home}?code=samples/manual-error.json`);   // XR-011。HAR-025
   await page.locator('#btn-run').click();
   await page.locator('#error-msg:not([hidden])').waitFor();
   await page.locator('#editor-pane').screenshot({ path: path.join(out, 'error.png') });
@@ -145,6 +147,7 @@ async function captureLang(browser, siteId, lang) {
   // コンソールは既定の高さだと下へ送られて最初の行（注意）が切れるので、高くしておく（画面が保存する高さ。JSVisualizer の app.js）
   await page.evaluate(() => localStorage.setItem('jsv-console-h', '190'));
   await page.goto(`${home}?code=samples/manual-notice.json`, { waitUntil: 'networkidle' });
+  await waitForCode(page, `${home}?code=samples/manual-notice.json`);   // XR-011。HAR-025
   await page.locator('#btn-run').click();
   await page.locator('#btn-end').waitFor({ state: 'visible' });
   await page.locator('#btn-end').click();

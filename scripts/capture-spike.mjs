@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
 import { serveFree } from './lib/serve-free.mjs';
+import { waitForCode } from './lib/page-ready.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = resolve(process.argv[2] ?? 'spike-shots');
@@ -29,6 +30,7 @@ async function capture(label, url) {
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   await page.goto(url, { waitUntil: 'networkidle' });
+  await waitForCode(page, url);   // ?code= のサンプルを読み終えてから実行する（XR-011。HAR-025）
   await page.click('#btn-run');
   await page.waitForTimeout(400);
   const runError = await page.locator('#error-msg').evaluate(el => (el.hidden ? '' : el.textContent.trim()));

@@ -174,6 +174,9 @@ const MUTATIONS = [
     from: "for (const f of gitOut(dir, 'ls-files', '--others', '--exclude-standard')", to: "for (const f of gitOut(dir, 'ls-files', '--others', '--exclude-standard', '--', '/nothing')", test: 'tests/harness.test.js' },
   { name: 'キャッシュ：古い鍵を消さない', file: 'scripts/lib/dom-cache.mjs',
     from: 'for (const { k } of keys.slice(KEEP))', to: 'for (const { k } of [])', test: 'tests/harness.test.js' },
+  // ?code= のサンプルを読み終えてから実行する（HAR-025。台帳 XR-011）
+  { name: '取り込み：?code= のサンプルを読み終える前に実行する', file: 'scripts/lib/dom-capture.mjs',
+    from: '  await waitForCode(page, url);', to: '', test: 'tests/harness.test.js' },
   // 引継ぎ（HAR-020）
   { name: 'hook：引継ぎより新しい作業中のファイルを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
