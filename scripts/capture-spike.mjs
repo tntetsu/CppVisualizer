@@ -54,6 +54,11 @@ for (const s of all.c) {
   if (only.length && !only.includes(s.id)) continue;
   await capture(`c_${s.id}`, `http://127.0.0.1:${srv.port}/c/?code=samples/${s.id}.json`);
 }
+// C++ 版（サイトの直下。Phase 5d）
+for (const s of all.cpp ?? []) {
+  if (only.length && !only.includes(s.id)) continue;
+  await capture(`cpp_${s.id}`, `http://127.0.0.1:${srv.port}/?code=samples/${s.id}.json`);
+}
 
 writeFileSync(join(OUT, 'report.json'), JSON.stringify(report, null, 2));
 for (const r of report) console.log(r.label.padEnd(26), r.runError ? `RUN-ERROR: ${r.runError}` : 'ok', r.errors.length ? `\n    ${r.errors.join('\n    ')}` : '');

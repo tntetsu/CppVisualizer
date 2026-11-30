@@ -2,11 +2,11 @@
  * lang/cpp.js — C++ の言語プロファイル（ADR-009）
  *
  * 値の見せ方・ノードの分類・ビューの設定は C と同じ（createCProfile）。違うのは、エンジンを C++ として動かすこと
- * （lang: 'cpp'）、入力欄の説明（cin）、色分けのキーワード。
+ * （lang: 'cpp'）、どこも指さないポインタの書き方（nullptr）、入力欄の説明（cin）、色分けのキーワード。
  */
 import { CDebugger } from '../engine/c-debugger.js';
 import { getLang } from 'js-visualizer/src/i18n.js';
-import { createCProfile } from './c.js';
+import { createCProfile, makeValueModel } from './c.js';
 
 /** 画面から使うデバッガー：C++ として動かし、解放し忘れ・注意を画面の言語で知らせる */
 class CppVisualizerDebugger extends CDebugger {
@@ -30,6 +30,7 @@ export function createCppProfile(samples, opts = {}) {
     id: 'cpp',
     name: 'C++',
     Debugger: CppVisualizerDebugger,
+    valueModel: makeValueModel('nullptr'),   // どこも指さないポインタは nullptr と書く
     inputText: {
       ja: { label: '入力（cin で読みます。空白や改行で区切ります）', placeholder: '例：\n3\n10 20 30' },
       en: { label: 'Input (read with cin; separate values with spaces or new lines)', placeholder: 'e.g.\n3\n10 20 30' },

@@ -791,7 +791,13 @@ class Checker {
           const ct = this.rvalue(e.count);
           if (!isInteger(ct)) throw this.error('new T[n] の n には整数を書きます', e.count, `size in array new must have integral type`);
         }
-        if (isStruct(t) && t.cls) {   // new Counter("b")（ADR-009 の追記 5b）
+        if (isStruct(t) && (t.cls || e.brace)) {   // new Counter("b")（ADR-009 の追記 5b）・new Point{1, 2}
+          if (e.brace && !this.ctorsOf(t)) {   // コンストラクタのない構造体：フィールドを順に
+            if ((e.init ?? []).length > t.fields.length) throw this.error(`${typeName(t)} の初期化子が多すぎます`, e, `too many initializers for '${gppTypeName(t)}'`);
+            (e.init ?? []).forEach((a, i) => this.initializer(a, t.fields[i].type, e));
+            e.aggregate = true;
+            return ptr(t);
+          }
           if (e.count) { if (this.ctorsOf(t)) e.ctor = this.resolveCtor(t, [], e); }
           else e.ctor = this.resolveCtor(t, e.init ?? [], e);
           return ptr(t);

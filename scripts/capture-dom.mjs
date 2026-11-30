@@ -1,5 +1,5 @@
 /**
- * capture-dom.mjs — C 版の画面の表示を、変更の前と後で比べる（画面の回帰テスト）
+ * capture-dom.mjs — C 版・C++ 版の画面の表示を、変更の前と後で比べる（画面の回帰テスト）
  *
  * 比べる相手（既定は最後のコミット HEAD）を一時的な作業ツリー（git worktree）にビルドし、今の作業中のソースのビルドと並べて、
  * 全サンプル × ステップの位置（最初・「人」で 5 回・式で 3 回・「人」でさらに 15 回・最後）× 全タブの、
@@ -7,7 +7,7 @@
  *
  *   node scripts/capture-dom.mjs                         HEAD と、今の作業中のソースを比べる（npm run test:dom）
  *   node scripts/capture-dom.mjs --base <コミット・タグ>   比べる相手を変える（例：--base HEAD~3）
- *   node scripts/capture-dom.mjs --only 28_hash_map,32_lambdas   一部のサンプルだけ
+ *   node scripts/capture-dom.mjs --only 05_bubble_sort,cpp:33_class   一部のサンプルだけ（C++ 版は cpp: を付ける）
  *   node scripts/capture-dom.mjs --perturb              今の側だけ文字の幅をわざと変える（正規化がレイアウトの違いを吸収できるかの確認用）
  *
  * 表示を意図して変えたときは、出てきた違いが意図どおりかを読んで確かめる（違いがあれば終了コード 1）。
@@ -21,8 +21,8 @@ import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { build } from './build.mjs';
+import { join, relative, resolve } from 'node:path';
+import { SITES, build } from './build.mjs';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
 import { captureScenes, compareRecords, normalize } from './lib/dom-capture.mjs';
 
@@ -44,46 +44,59 @@ const cleanup = () => { try { git('worktree', 'remove', '--force', baseDir); } c
 process.on('exit', cleanup);
 symlinkSync(join(ROOT, 'node_modules'), join(baseDir, 'node_modules'));
 execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
-const baseIds = JSON.parse(execFileSync('node', ['-e', 'import("./scripts/build.mjs").then(m => console.log(JSON.stringify(m.readSamples().samples.map(s => s.id))))'], { cwd: baseDir }).toString());
+// 比べる相手のサイトごとの、サンプルと開く場所（サイトの出力先の web/ からの道。C++ 版は Phase 5d で cpp/ から直下に移した）
+const baseSites = JSON.parse(execFileSync('node', ['-e', `import("./scripts/build.mjs").then(m => console.log(JSON.stringify(Object.fromEntries(
+  (m.SITES ?? [undefined]).map(s => [s?.id ?? 'c', { path: s ? require('node:path').relative(process.cwd() + '/web', s.out) : 'c', ids: m.readSamples(s).samples.map(x => x.id) }])))))`], { cwd: baseDir }).toString());
 
 console.log('今の作業中のソースをビルドしています…');
-const codes = (await build()).c;
-const serve = async (dir, port) => (await esbuild.context({})).serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+const codes = await build();
+// 配信のサーバー（esbuild）は、抜ける前に必ず止める。止めずに process.exit すると esbuild のプロセスが残り、ポートと
+// 標準出力のパイプを握ったままになる（npm run test:dom | tail が終わらない・次の実行がポートを使えない。HAR-017）
+const servers = [];
+const serve = async (dir, port) => {
+  const ctx = await esbuild.context({});
+  servers.push(ctx);
+  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+};
 const before = await serve(baseDir, Number(process.env.PORT ?? 8129));
 const after = await serve(ROOT, Number(process.env.PORT ?? 8129) + 1);
 const browser = await chromium.launch();
 
 /** 1 本のサンプルの、全位置 × 全タブの表示を記録する（lib/dom-capture.mjs。表示が落ち着くまで待つ。HAR-015） */
 let unsettled = 0;
-async function capture(port, id, perturb) {
-  const r = await captureScenes(browser, `http://127.0.0.1:${port}/c/?code=samples/${id}.json`, { perturb });
+async function capture(port, path, id, perturb) {
+  const r = await captureScenes(browser, `http://127.0.0.1:${port}/${path ? `${path}/` : ''}?code=samples/${id}.json`, { perturb });
   unsettled += r.unsettled;
   return r.record;
 }
 const compare = (id, a, b) => compareRecords(a, b);
 
-const ids = codes.map(c => c.id).filter(id => !ONLY || ONLY.has(id));
+// 比べるもの：サイトごとの全サンプル。名前は C 版がサンプルの名前のまま、C++ 版は cpp: を付ける
+const items = SITES.flatMap(site => codes[site.id].map(c => ({ site, id: c.id, label: site.id === 'c' ? c.id : `${site.id}:${c.id}` })))
+  .filter(it => !ONLY || ONLY.has(it.label));
 const hashAtStart = hashOf('test-dom');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
 let changed = 0, added = 0, total = 0;
-for (const id of ids) {
-  if (!baseIds.includes(id)) { added++; console.log(`+ ${id}：新しいサンプル（比べる相手がない）`); continue; }
-  const a = await capture(before.port, id, false);
-  const b = await capture(after.port, id, PERTURB);
+for (const { site, id, label } of items) {
+  const base = baseSites[site.id];
+  if (!base?.ids.includes(id)) { added++; console.log(`+ ${label}：新しいサンプル（比べる相手がない）`); continue; }
+  const a = await capture(before.port, base.path, id, false);
+  const b = await capture(after.port, relative(join(ROOT, 'web'), site.out), id, PERTURB);
   total += Object.keys(b).length;
-  const d = compare(id, a, b);
+  const d = compare(label, a, b);
   if (d) changed++;
-  console.log(`${d ? '✗' : '✓'} ${id}${d ? `：${d} 件が違う` : ''}${b.pageerrors ? `（ブラウザのエラー：${b.pageerrors.split('\n')[0]}）` : ''}`);
+  console.log(`${d ? '✗' : '✓'} ${label}${d ? `：${d} 件が違う` : ''}${b.pageerrors ? `（ブラウザのエラー：${b.pageerrors.split('\n')[0]}）` : ''}`);
 }
 await browser.close();
 // 全サンプルを比べたら、確かめたソースの印を書く（違いの数も残す。コミットの前に hook が照らし合わせる）
 if (!ONLY && !PERTURB && BASE === 'HEAD') {
   if (hashOf('test-dom') === hashAtStart) {
-    writeStamp('test-dom', { changedSamples: changed, compared: ids.length - added, records: total }, hashAtStart);
+    writeStamp('test-dom', { changedSamples: changed, compared: items.length - added, records: total }, hashAtStart);
     console.log('印を書いた（.harness/test-dom.json）');
   } else {
     console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
   }
 }
 if (unsettled) console.log(`（表示が落ち着かないまま取り込んだ場面：${unsettled}）`);
-console.log(changed ? `${ids.length - added} 本のうち ${changed} 本で表示が変わった（意図した変更かを確かめる）` : `${ids.length - added} 本・${total} 件の表示がすべて変更前と同じ${added ? `（新しいサンプル ${added} 本は比べていない）` : ''}`);
+console.log(changed ? `${items.length - added} 本のうち ${changed} 本で表示が変わった（意図した変更かを確かめる）` : `${items.length - added} 本・${total} 件の表示がすべて変更前と同じ${added ? `（新しいサンプル ${added} 本は比べていない）` : ''}`);
+for (const ctx of servers) await ctx.dispose();
 process.exit(changed ? 1 : 0);

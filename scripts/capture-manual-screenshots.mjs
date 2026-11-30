@@ -1,11 +1,11 @@
 /**
- * capture-manual-screenshots.mjs — C 版のマニュアル（manual/c/manual.html・manual.en.html）のスクリーンショットを撮り直す
+ * capture-manual-screenshots.mjs — マニュアル（manual/c/・manual/cpp/ の manual.html・manual.en.html）のスクリーンショットを撮り直す
  *
- * JavaVisualizer の同名のスクリプトをもとに、C のサンプルで撮るようにしたもの。
+ * JavaVisualizer の同名のスクリプトをもとに、C・C++ のサンプルで撮るようにしたもの。
  * ビルド（scripts/build.mjs）してから web/ をその場でローカル配信し、日本語表示・英語表示それぞれの画面を撮影して
- * manual/c/ja・manual/c/en に保存する（画面を変更したら実行し、画像をコミットする）。ポートは 8163。
+ * manual/<サイト>/ja・manual/<サイト>/en に保存する（画面を変更したら実行し、画像をコミットする）。ポートは 8163。
  *
- * 実行: node scripts/capture-manual-screenshots.mjs
+ * 実行: node scripts/capture-manual-screenshots.mjs [c|cpp]   （省略すると両方）
  */
 import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
@@ -17,23 +17,43 @@ import { build } from './build.mjs';
 
 const ROOT    = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const WEB_DIR = path.join(ROOT, 'web');
-const OUT_DIR = path.join(ROOT, 'manual/c');
 const PORT    = 8163;
 
 /** 撮影に使う、サンプルにないプログラム（web/c/samples/ に JSON として置き、?code= で開く） */
-const EXTRA = {
+const EXTRA_C = {
   // 実行時エラー：配列の範囲の外（未定義動作を見つけて止まる）
   'manual-error': '#include <stdio.h>\n\nint main(void) {\n    int a[3] = {10, 20, 30};\n    int sum = 0;\n    for (int i = 0; i <= 3; i++) {\n        sum += a[i];\n    }\n    printf("%d\\n", sum);\n    return 0;\n}\n',
   // 注意（ADR-007）と解放し忘れ（ADR-006）：コンソールの最初と最後の行
   'manual-notice': '#include <stdio.h>\n#include <stdlib.h>\n\nint main(void) {\n    int *a = malloc(sizeof(int) * 3);\n    int n = 0;\n    if (n = 3) {\n        printf("n = %d\\n", n);\n    }\n    for (int i = 0; i < n; i++) {\n        a[i] = i * 10;\n    }\n    printf("%d\\n", a[2]);\n    return 0;\n}\n',
 };
 
+/** C++ 版の撮影に使う、サンプルにないプログラム（web/samples/ に置く） */
+const EXTRA_CPP = {
+  'manual-error': '#include <iostream>\nusing namespace std;\n\nint main() {\n    int a[3] = {10, 20, 30};\n    int sum = 0;\n    for (int i = 0; i <= 3; i++) {\n        sum += a[i];\n    }\n    cout << sum << endl;\n    return 0;\n}\n',
+  'manual-notice': '#include <iostream>\nusing namespace std;\n\nint main() {\n    int *a = new int[3];\n    int n = 0;\n    if (n = 3) {\n        cout << "n = " << n << endl;\n    }\n    for (int i = 0; i < n; i++) {\n        a[i] = i * 10;\n    }\n    cout << a[2] << endl;\n    return 0;\n}\n',
+};
+
+/**
+ * サイトごとの撮影の設定。scenes の人のステップの数は、画面を見て決めたもの（サンプルを変えたら撮った画像を見直す）
+ * - pointers：メモリのビュー（関数の引数から呼び出し元の変数への矢印）
+ * - list：HEAP の箱を next でつないだところ（解放する前）
+ * - cls：C++ だけ。クラスのオブジェクトとメンバ関数（this）
+ */
+const SITES = {
+  c:   { dir: 'manual/c',   home: '/c/', web: 'c', extra: EXTRA_C,
+         scenes: { pointers: ['30_pointers_swap', 6], list: ['19_linked_list', 40] } },
+  cpp: { dir: 'manual/cpp', home: '/',   web: '',  extra: EXTRA_CPP,
+         scenes: { pointers: ['30_references', 6], list: ['19_linked_list', 30], cls: ['33_class', 9] } },
+};
+
 /**
  * @param {import('playwright').Browser} browser
+ * @param {keyof SITES} siteId
  * @param {'ja'|'en'} lang
  */
-async function captureLang(browser, lang) {
-  const out = path.join(OUT_DIR, lang);
+async function captureLang(browser, siteId, lang) {
+  const site = SITES[siteId];
+  const out = path.join(ROOT, site.dir, lang);
   fs.mkdirSync(out, { recursive: true });
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -43,7 +63,7 @@ async function captureLang(browser, lang) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  const home = `http://127.0.0.1:${PORT}/c/`;
+  const home = `http://127.0.0.1:${PORT}${site.home}`;
   await page.goto(home, { waitUntil: 'networkidle' });
 
   const shot = (file) => page.screenshot({ path: path.join(out, file) });
@@ -100,14 +120,20 @@ async function captureLang(browser, lang) {
   await shotView('exprtrace', 'view-exprtrace.png');
   await shotView('lifetime', 'view-lifetime.png');
 
-  // ── ポインタ（swap の中で、p・q が main の x・y を指す） ──
-  await runSample('30_pointers_swap', 6);
+  // ── ポインタ（C：swap の中で、p・q が main の x・y を指す。C++：参照の a・b が main の x・y を指す） ──
+  await runSample(...site.scenes.pointers);
   await shotView('memory', 'view-memory.png');
 
-  // ── 連結リスト（malloc の領域を next でつないだところ。解放する前） ──
-  await runSample('19_linked_list', 40);
+  // ── 連結リスト（malloc・new の領域を next でつないだところ。解放する前） ──
+  await runSample(...site.scenes.list);
   await shotView('memory', 'view-memory-heap.png');
   await shotView('objgraph', 'view-objgraph.png');
+
+  // ── クラス（C++ だけ） ──
+  if (site.scenes.cls) {
+    await runSample(...site.scenes.cls);
+    await shotView('memory', 'view-memory-class.png');
+  }
 
   // ── エラー表示（実行時エラー：配列の範囲の外）：エディタに入力するとカッコが自動で補われるので、誤りのあるコードを読み込む ──
   await page.goto(`${home}?code=samples/manual-error.json`, { waitUntil: 'networkidle' });
@@ -130,17 +156,23 @@ async function captureLang(browser, lang) {
   if (errors.length) throw new Error(`ブラウザのエラー（${lang}）：\n  ${errors.join('\n  ')}`);
 }
 
+const only = process.argv[2];
+if (only && !SITES[only]) throw new Error(`サイトは ${Object.keys(SITES).join('・')} のどれか`);
 await build();
-for (const [id, code] of Object.entries(EXTRA)) {
-  fs.writeFileSync(path.join(WEB_DIR, `c/samples/${id}.json`), JSON.stringify({ title: id, code }));
+for (const site of Object.values(SITES)) {
+  for (const [id, code] of Object.entries(site.extra)) {
+    fs.writeFileSync(path.join(WEB_DIR, site.web, `samples/${id}.json`), JSON.stringify({ title: id, code }));
+  }
 }
 const ctx = await esbuild.context({});
 await ctx.serve({ servedir: WEB_DIR, host: '127.0.0.1', port: PORT });
 const browser = await chromium.launch({ headless: true });
 try {
-  await captureLang(browser, 'ja');
-  await captureLang(browser, 'en');
-  console.log('✅ スクリーンショットを manual/c/ja・manual/c/en に保存しました');
+  for (const id of only ? [only] : Object.keys(SITES)) {
+    await captureLang(browser, id, 'ja');
+    await captureLang(browser, id, 'en');
+    console.log(`✅ スクリーンショットを ${SITES[id].dir}/ja・en に保存しました`);
+  }
 } finally {
   await browser.close();
   await ctx.dispose();

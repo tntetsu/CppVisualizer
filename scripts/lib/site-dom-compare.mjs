@@ -32,7 +32,14 @@ console.log('ビルド（変更前・変更後）…');
 execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
 execFileSync('node', ['scripts/build.mjs'], { cwd: SITE, stdio: ['ignore', 'ignore', 'inherit'] });
 const ids = JSON.parse(execFileSync('node', ['-e', 'import("./scripts/build.mjs").then(m => console.log(JSON.stringify(m.readSamples().samples.map(s => s.id))))'], { cwd: SITE }).toString());
-const serve = async (dir, port) => (await esbuild.context({})).serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+// 配信のサーバー（esbuild）は、抜ける前に必ず止める。止めずに process.exit すると esbuild のプロセスが残り、ポートと
+// 標準出力のパイプを握ったままになる（npm run test:dom | tail が終わらない・次の実行がポートを使えない。HAR-017）
+const servers = [];
+const serve = async (dir, port) => {
+  const ctx = await esbuild.context({});
+  servers.push(ctx);
+  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+};
 const before = await serve(baseDir, PORT);
 const after = await serve(SITE, PORT + 1);
 const browser = await chromium.launch();
@@ -56,4 +63,5 @@ for (const id of ids) {
 if (unsettled) console.log(`（表示が落ち着かないまま取り込んだ場面：${unsettled}）`);
 console.log(`\n${ids.length} 本・${total} 件を比べた：${changed ? `${changed} 本で違いがある` : 'すべて同じ'}`);
 await browser.close();
+for (const ctx of servers) await ctx.dispose();
 process.exit(changed ? 1 : 0);

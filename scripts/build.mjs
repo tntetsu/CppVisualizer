@@ -12,13 +12,13 @@
  * - index.html・style.css は JSVisualizer からコピーし、画面の名前をサイトの名前にする
  * - マニュアル（manual/<サイト>/manual.html・manual.en.html と ja・en のスクリーンショット）をサイトにコピーする
  *   （画面の「?」が manual.html・manual.en.html を開く）
- * - web/index.html は、C++ 版ができるまで C 版（c/）へ案内するページ
+ * - サイトの直下（web/）は C++ 版、web/c/ は C 版
  *
- *   node scripts/build.mjs          # web/c/ にビルド
- *   node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8125/c/ で配信
+ *   node scripts/build.mjs          # web/（C++ 版）と web/c/（C 版）にビルド
+ *   node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8125/（C++ 版）・/c/（C 版）で配信
  */
 import * as esbuild from 'esbuild';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -28,8 +28,8 @@ const WEB = join(ROOT, 'web');
 /** サイト：入口・サンプルのディレクトリ・出力先・画面の名前 */
 export const SITES = [
   { id: 'c', title: 'CVisualizer', entry: 'src/app-c.js', samples: 'samples/c', ext: '.c', manual: 'manual/c', out: join(WEB, 'c') },
-  // C++ 版（Phase 5）：作っている間は web/cpp/（公開するサイトの直下には 5d で移す。直下は C 版への案内のまま）
-  { id: 'cpp', title: 'CppVisualizer', entry: 'src/app-cpp.js', samples: 'samples/cpp', ext: '.cpp', manual: null, out: join(WEB, 'cpp') },
+  // C++ 版（Phase 5d から）：サイトの直下（…/CppVisualizer/）
+  { id: 'cpp', title: 'CppVisualizer', entry: 'src/app-cpp.js', samples: 'samples/cpp', ext: '.cpp', manual: 'manual/cpp', out: WEB },
 ];
 
 /**
@@ -81,22 +81,6 @@ const plugin = (site) => ({
   },
 });
 
-/** C++ 版ができるまでの、サイトの直下のページ（C 版へ移る） */
-const ROOT_PAGE = `<!doctype html>
-<html lang="ja">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CppVisualizer</title>
-  <meta http-equiv="refresh" content="0; url=c/" />
-</head>
-<body>
-  <p>C 版（CVisualizer）は <a href="c/">c/</a> です。C++ 版は準備中です。</p>
-  <p lang="en">The C version (CVisualizer) is at <a href="c/">c/</a>. The C++ version is in preparation.</p>
-</body>
-</html>
-`;
-
 export async function build() {
   const all = {};
   for (const site of SITES) {
@@ -124,8 +108,6 @@ export async function build() {
     });
     all[site.id] = samples;
   }
-  // サイトの直下（…/CppVisualizer/）は C++ 版の場所。C++ 版（Phase 5）ができるまでは、C 版へ案内する
-  if (!existsSync(join(WEB, 'app.bundle.js'))) writeFileSync(join(WEB, 'index.html'), ROOT_PAGE);
   return all;
 }
 
@@ -135,6 +117,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv.includes('--serve')) {
     const ctx = await esbuild.context({});
     const { port } = await ctx.serve({ servedir: WEB, host: '127.0.0.1', port: 8125 });
-    console.log(`http://127.0.0.1:${port}/c/`);
+    console.log(`http://127.0.0.1:${port}/（C++ 版）  http://127.0.0.1:${port}/c/（C 版）`);
   }
 }

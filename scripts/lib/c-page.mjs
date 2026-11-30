@@ -30,8 +30,9 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
     if (code !== undefined) {
       // 書いたプログラムは、配信している web/c/samples/ に一時的な JSON として置く（web/ は git に入らない）
       json = `samples/_ui-${process.pid}-${n++}.json`;
-      mkdirSync(join(WEB, site, 'samples'), { recursive: true });
-      writeFileSync(join(WEB, site, json), JSON.stringify({ title: 'ui', code }));
+      const dir = site === 'cpp' ? WEB : join(WEB, site);   // C++ 版はサイトの直下
+      mkdirSync(join(dir, 'samples'), { recursive: true });
+      writeFileSync(join(dir, json), JSON.stringify({ title: 'ui', code }));
     }
     const page = await browser.newPage({ viewport });
     page.errors = [];
@@ -39,8 +40,8 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
     page.on('console', m => { if (m.type() === 'error') page.errors.push(m.text()); });
     // 表示の言語（'ja' | 'en'）：画面が読む localStorage の設定（JSVisualizer の i18n.js）を先に入れておく
     if (lang) await page.addInitScript((l) => localStorage.setItem('jsv-lang', l), lang);
-    // site：'c'（C 版）か 'cpp'（C++ 版。作っている間は web/cpp/）
-    await page.goto(`http://127.0.0.1:${srv.port}/${site}/?code=${json}`, { waitUntil: 'networkidle' });
+    // site：'c'（C 版。web/c/）か 'cpp'（C++ 版。サイトの直下）
+    await page.goto(`http://127.0.0.1:${srv.port}/${site === 'cpp' ? '' : `${site}/`}?code=${json}`, { waitUntil: 'networkidle' });
     if (stdin) await page.fill('textarea', stdin);
     await page.click('#btn-run');
     await page.waitForTimeout(200);

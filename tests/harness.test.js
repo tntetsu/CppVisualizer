@@ -344,3 +344,13 @@ test('セッションの始まりに、台帳から、このリポジトリに�
   assert.equal(none.status, 0);
   assert.equal(none.stdout, '');
 });
+
+// HAR-017：配信のサーバーを止めずに抜けると、esbuild のプロセスが残ってポートとパイプを握る
+test('HAR-017：esbuild.context を使うスクリプトは、どれも dispose で止める', async () => {
+  const { readdirSync } = await import('node:fs');
+  const files = ['scripts', 'scripts/lib'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
+  const users = files.filter(f => readFileSync(join(ROOT, f), 'utf8').includes('esbuild.context('));
+  assert.ok(users.includes('scripts/capture-dom.mjs'));
+  // build.mjs --serve は、手で Ctrl-C で止めるまで配信し続けるのが役目（抜けない）
+  for (const f of users.filter(x => x !== 'scripts/build.mjs')) assert.match(readFileSync(join(ROOT, f), 'utf8'), /\.dispose\(\)/, `${f} が配信のサーバーを止めていない`);
+});

@@ -12,6 +12,15 @@ import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
 import { getLang } from 'js-visualizer/src/i18n.js';
 
+/*
+ * long・long long の値は BigInt で持つ（ADR-002）。画面は、値が変わったかを JSON.stringify で比べ、JSON にできないと
+ * 「変わった」とみなす。そのため long の配列・構造体が、変わっていない時点でもいつも変わったように見えた。
+ * BigInt を数の文字列として JSON にできるようにする（ADR-009 の追記 5d）
+ */
+if (!Object.hasOwn(BigInt.prototype, 'toJSON')) {
+  Object.defineProperty(BigInt.prototype, 'toJSON', { value() { return `${this}n`; }, writable: true, configurable: true });
+}
+
 /** エラーの表示欄の文字列を表示言語に合わせる（JavaVisualizer の ADR-006 と同じ仕組み） */
 export function localizeCError(message, lang) {
   if (lang !== 'en') return message;
@@ -56,128 +65,137 @@ const unref = (v) => (isRefVal(v) ? v.value : v);
 /** 配列・構造体・vector・map を指す参照（ビューでは、箱を写して見せずに、その箱への矢印にする） */
 const isAggregateRef = (v) => isRefVal(v) && (isArr(v.value) || isStructVal(v.value) || isCppMap(v.value));
 
-/** C の値の見せ方（JSVisualizer の ValueModel） */
-export const cValueModel = {
-  kind(v) {
-    if (isAggregateRef(v)) return 'string';   // 1 つの値（矢印）
-    if (isRefVal(v)) return cValueModel.kind(v.value);
-    if (v === undefined) return 'undefined';
-    if (v === null) return 'none';
-    if (v === UNINIT) return 'other';
-    switch (typeof v) {
-      case 'boolean': return 'bool';
-      case 'number':
-      case 'bigint': return 'number';
-      case 'function': return 'native';
-    }
-    if (v instanceof CChar) return 'string';
-    if (isCppString(v)) return 'string';   // std::string は 1 つの値（"banana"。ADR-009 の追記 5a）
-    if (isCppMap(v)) return 'mapping';      // std::map：キー → 値（ADR-009 の追記 5c）
-    if (v.__type__ === 'CppException') return 'string';   // out_of_range("…")
-    if (v.__type__ === 'CStream') return 'string';   // cout・cin（式評価のビューで cout << x の値）
-    if (v.__type__ === 'JSFunction') return 'function';
-    if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
-    if (isArr(v)) return 'sequence';
-    if (isStructVal(v)) return 'object';
-    return 'other';
-  },
-  numberValue: (v) => (unref(v) instanceof CChar ? unref(v).code : Number(unref(v))),
-  literal(v) {
-    if (isAggregateRef(v)) return pointerText(v.ptr);
-    if (isRefVal(v)) return cValueModel.literal(v.value);
-    if (v === undefined) return 'void';
-    if (v === null) return 'NULL';
-    if (v === UNINIT) return '?';
-    if (typeof v === 'bigint') return v.toString();
-    if (typeof v === 'number') return Number.isInteger(v) || !Number.isFinite(v) ? String(v) : String(v);
-    if (typeof v === 'boolean') return String(v);
-    if (v instanceof CChar) return charLiteral(v.code);
-    if (isCppString(v)) return JSON.stringify(decodeBytes(v.bytes));
-    if (v.__type__ === 'CppException') return `${v.__c.ctype.name}(${JSON.stringify(decodeBytes(v.msg))})`;
-    if (v.__type__ === 'CStream') return v.name;
-    if (isPtr(v)) {
-      // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
-      const text = pointerText(v);
-      return v.paren && /^[&→]/.test(text) ? `(${text})` : text;
-    }
-    return String(v);
-  },
-  entries(v) {
-    v = unref(v);
-    if (isCppMap(v)) return v.items.map(p => [cValueModel.literal(p.fields.first), p.fields.second]);
-    if (isArr(v)) return v.map((x, i) => [i, x]);
-    if (isStructVal(v)) return Object.entries(v.fields);
-    return [];
-  },
-  length(v) {
-    v = unref(v);
-    if (isCppMap(v)) return v.items.length;
-    if (isArr(v)) return v.length;
-    if (isStructVal(v)) return Object.keys(v.fields).length;
-    return 0;
-  },
-  label(v) {
-    v = unref(v);
-    const c = v.__c;
-    if (!c) return 'Object';
-    const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : c.leaked ? ' (not freed)' : '';
-    // ヒープの箱は、確保の仕方（malloc・C++ の new・new[]。ADR-009 の追記 5a）
-    const where = c.region === 'heap' ? `${c.allocKind ?? 'malloc'} ` : { rodata: 'string literal ' }[c.region] ?? '';
-    return `${where}${typeName(c.ctype)}${freed}`;
-  },
-  shortLabel(v) {
-    return v.__c ? typeName(v.__c.ctype) : 'Object';
-  },
-  brackets(v) {
-    v = unref(v);
-    if (isArr(v)) return ['{', '}'];   // C の配列の初期化子の書き方
-    if (isStructVal(v)) return [`${typeName(v.__c.ctype)}{`, '}'];
-    return ['{', '}'];
-  },
-  padMapping: false,
-  // ── メモリ・オブジェクトのビューの C の見せ方（JSVisualizer の ValueModel の省略できる関数。Phase 1） ──
-  /** ポインタの指す先：{ target, key }（箱とその中のマス）か { variable, frame }（変数）。ポインタでなければ null */
-  pointer(v) {
-    if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
-    if (!isPtr(v)) return null;
-    if (isCppMap(v.base)) {   // map の要素（auto &p : m）：その要素のマス（キー）へ
-      const item = v.base.items[Math.floor(v.offset / v.base.__c.ctype.pair.size)];
-      return item ? { target: v.base, key: cValueModel.literal(item.fields.first) } : null;
-    }
-    const t = pointee(v);
-    if (t.target === null && t.variable === undefined) return null;
-    if (t.variable !== undefined) return { variable: t.variable, frame: t.frameId };
-    return { target: t.target, key: t.key };
-  },
-  /** 変数の配列・構造体（スタック・グローバル）は、フレームの中に描く（malloc の領域・文字列リテラルはヒープの側） */
-  inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),
-  /** 配列・構造体の中の配列・構造体（2 次元配列の行・構造体の中の配列）は、別の箱にせず中に描く（C では値として中にある） */
-  embedded: (v) => isArr(v) || isStructVal(v),
-  /**
-   * 配列のビュー（配列タブ・実行トレースの図）での見せ方（ADR-008）：ポインタが配列の箱の要素を指しているとき、
-   * その箱と要素の番号。malloc の領域（int *a = malloc(…)）と、関数に渡した配列（int arr[] の引数）を配列として見せ、
-   * 途中を指すポインタ（p = a + 2）をマス目の下の印にする。指す型が要素の型と同じときだけ（2 次元配列の行の中・
-   * 箱の中の配列は扱わない）。解放した・スコープが終わった箱、配列の外を指すポインタは null
-   */
-  arrayView(v) {
-    // 配列・vector の参照（const vector<int> &v）：その配列そのもの
-    if (isRefVal(v) && isArr(v.value) && v.value.__c?.id) return { array: v.value, index: 0 };
-    if (!isPtr(v) || !Array.isArray(v.base) || !v.base.__c?.id) return null;
-    const c = v.base.__c;
-    if (c.freed || c.dead || !isArray(c.ctype) || !sameType(c.ctype.of, v.to)) return null;
-    const size = Math.max(v.to.size, 1);
-    const index = v.offset / size;
-    if (!Number.isInteger(index) || index < 0 || index >= v.base.length) return null;
-    return { array: v.base, index };
-  },
-  /** 同じ配列の箱か（トレースの時点ごとに値を複製するので、JS のオブジェクトとしては別のことがある。箱の番号で比べる） */
-  sameArray: (a, b) => a?.__c?.id !== undefined && a.__c.id === b?.__c?.id,
-  /** 解放した・スコープが終わった箱（薄く描く） */
-  stale: (v) => !!(v?.__c?.freed || v?.__c?.dead),
-  // プログラムの終わりに、どこからも指されていないが描く箱（解放し忘れた malloc の領域）と、その見た目（ADR-006 の追記）
-  unreachable: (event) => event?.leaked ?? [],
-  leaked: (v) => !!v?.__c?.leaked,
-};
+/**
+ * C の値の見せ方（JSVisualizer の ValueModel）を作る。
+ * @param {string} nullText どこも指さないポインタの書き方（C は NULL、C++ は nullptr。ADR-009 の追記 5d）
+ */
+export function makeValueModel(nullText) {
+  const m = {
+    kind(v) {
+      if (isAggregateRef(v)) return 'string';   // 1 つの値（矢印）
+      if (isRefVal(v)) return m.kind(v.value);
+      if (v === undefined) return 'undefined';
+      if (v === null) return 'none';
+      if (v === UNINIT) return 'other';
+      switch (typeof v) {
+        case 'boolean': return 'bool';
+        case 'number':
+        case 'bigint': return 'number';
+        case 'function': return 'native';
+      }
+      if (v instanceof CChar) return 'string';
+      if (isCppString(v)) return 'string';   // std::string は 1 つの値（"banana"。ADR-009 の追記 5a）
+      if (isCppMap(v)) return 'mapping';      // std::map：キー → 値（ADR-009 の追記 5c）
+      if (v.__type__ === 'CppException') return 'string';   // out_of_range("…")
+      if (v.__type__ === 'CStream') return 'string';   // cout・cin（式評価のビューで cout << x の値）
+      if (v.__type__ === 'JSFunction') return 'function';
+      if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
+      if (isArr(v)) return 'sequence';
+      if (isStructVal(v)) return 'object';
+      return 'other';
+    },
+    numberValue: (v) => (unref(v) instanceof CChar ? unref(v).code : Number(unref(v))),
+    literal(v) {
+      if (isAggregateRef(v)) return pointerText(v.ptr);
+      if (isRefVal(v)) return m.literal(v.value);
+      if (v === undefined) return 'void';
+      if (v === null) return nullText;
+      if (v === UNINIT) return '?';
+      if (typeof v === 'bigint') return v.toString();
+      if (typeof v === 'number') return Number.isInteger(v) || !Number.isFinite(v) ? String(v) : String(v);
+      if (typeof v === 'boolean') return String(v);
+      if (v instanceof CChar) return charLiteral(v.code);
+      if (isCppString(v)) return JSON.stringify(decodeBytes(v.bytes));
+      if (v.__type__ === 'CppException') return `${v.__c.ctype.name}(${JSON.stringify(decodeBytes(v.msg))})`;
+      if (v.__type__ === 'CStream') return v.name;
+      if (isPtr(v)) {
+        // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
+        const text = pointerText(v);
+        return v.paren && /^[&→]/.test(text) ? `(${text})` : text;
+      }
+      return String(v);
+    },
+    entries(v) {
+      v = unref(v);
+      if (isCppMap(v)) return v.items.map(p => [m.literal(p.fields.first), p.fields.second]);
+      if (isArr(v)) return v.map((x, i) => [i, x]);
+      if (isStructVal(v)) return Object.entries(v.fields);
+      return [];
+    },
+    length(v) {
+      v = unref(v);
+      if (isCppMap(v)) return v.items.length;
+      if (isArr(v)) return v.length;
+      if (isStructVal(v)) return Object.keys(v.fields).length;
+      return 0;
+    },
+    label(v) {
+      v = unref(v);
+      const c = v.__c;
+      if (!c) return 'Object';
+      const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : c.leaked ? ' (not freed)' : '';
+      // ヒープの箱は、確保の仕方（malloc・C++ の new・new[]。ADR-009 の追記 5a）
+      const where = c.region === 'heap' ? `${c.allocKind ?? 'malloc'} ` : { rodata: 'string literal ' }[c.region] ?? '';
+      return `${where}${typeName(c.ctype)}${freed}`;
+    },
+    shortLabel(v) {
+      return v.__c ? typeName(v.__c.ctype) : 'Object';
+    },
+    brackets(v) {
+      v = unref(v);
+      if (isArr(v)) return ['{', '}'];   // C の配列の初期化子の書き方
+      if (isStructVal(v)) return [`${typeName(v.__c.ctype)}{`, '}'];
+      return ['{', '}'];
+    },
+    padMapping: false,
+    // ── メモリ・オブジェクトのビューの C の見せ方（JSVisualizer の ValueModel の省略できる関数。Phase 1） ──
+    /** ポインタの指す先：{ target, key }（箱とその中のマス）か { variable, frame }（変数）。ポインタでなければ null */
+    pointer(v) {
+      if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
+      if (!isPtr(v)) return null;
+      if (isCppMap(v.base)) {   // map の要素（auto &p : m）：その要素のマス（キー）へ
+        const item = v.base.items[Math.floor(v.offset / v.base.__c.ctype.pair.size)];
+        return item ? { target: v.base, key: m.literal(item.fields.first) } : null;
+      }
+      const t = pointee(v);
+      if (t.target === null && t.variable === undefined) return null;
+      if (t.variable !== undefined) return { variable: t.variable, frame: t.frameId };
+      return { target: t.target, key: t.key };
+    },
+    /** 変数の配列・構造体（スタック・グローバル）は、フレームの中に描く（malloc の領域・文字列リテラルはヒープの側） */
+    inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),
+    /** 配列・構造体の中の配列・構造体（2 次元配列の行・構造体の中の配列）は、別の箱にせず中に描く（C では値として中にある） */
+    embedded: (v) => isArr(v) || isStructVal(v),
+    /**
+     * 配列のビュー（配列タブ・実行トレースの図）での見せ方（ADR-008）：ポインタが配列の箱の要素を指しているとき、
+     * その箱と要素の番号。malloc の領域（int *a = malloc(…)）と、関数に渡した配列（int arr[] の引数）を配列として見せ、
+     * 途中を指すポインタ（p = a + 2）をマス目の下の印にする。指す型が要素の型と同じときだけ（2 次元配列の行の中・
+     * 箱の中の配列は扱わない）。解放した・スコープが終わった箱、配列の外を指すポインタは null
+     */
+    arrayView(v) {
+      // 配列・vector の参照（const vector<int> &v）：その配列そのもの
+      if (isRefVal(v) && isArr(v.value) && v.value.__c?.id) return { array: v.value, index: 0 };
+      if (!isPtr(v) || !Array.isArray(v.base) || !v.base.__c?.id) return null;
+      const c = v.base.__c;
+      if (c.freed || c.dead || !isArray(c.ctype) || !sameType(c.ctype.of, v.to)) return null;
+      const size = Math.max(v.to.size, 1);
+      const index = v.offset / size;
+      if (!Number.isInteger(index) || index < 0 || index >= v.base.length) return null;
+      return { array: v.base, index };
+    },
+    /** 同じ配列の箱か（トレースの時点ごとに値を複製するので、JS のオブジェクトとしては別のことがある。箱の番号で比べる） */
+    sameArray: (a, b) => a?.__c?.id !== undefined && a.__c.id === b?.__c?.id,
+    /** 解放した・スコープが終わった箱（薄く描く） */
+    stale: (v) => !!(v?.__c?.freed || v?.__c?.dead),
+    // プログラムの終わりに、どこからも指されていないが描く箱（解放し忘れた malloc の領域）と、その見た目（ADR-006 の追記）
+    unreachable: (event) => event?.leaked ?? [],
+    leaked: (v) => !!v?.__c?.leaked,
+  };
+  return m;
+}
+
+/** C の値の見せ方 */
+export const cValueModel = makeValueModel('NULL');
 
 /**
  * C の言語プロファイルを作る。

@@ -764,7 +764,7 @@ function newExpr(node, env, rt, d, cd) {
     if (n < 0) throw new CRuntimeError('other', `new T[n] の n が負の数（${n}）です`, node.count.loc, 'std::bad_array_new_length');
     if (n * t.size > 1 << 24) throw new CRuntimeError('other', `確保する大きさ（${n * t.size} バイト）が大きすぎます`, node.loc, 'requested allocation size exceeds maximum supported size');
   }
-  const init = node.init?.length === 1 ? convert(rv(node.init[0], env, rt, d, cd), decay(node.init[0].ctype), t, node.loc) : undefined;
+  const init = node.init?.length === 1 && !node.aggregate && !isStruct(t) ? convert(rv(node.init[0], env, rt, d, cd), decay(node.init[0].ctype), t, node.loc) : undefined;
   const type = !node.count && isStruct(t) ? t : array(t, n);
   const meta = rt.alloc.meta(type, 'heap', null);
   meta.bytes = n * t.size;
@@ -774,6 +774,11 @@ function newExpr(node, env, rt, d, cd) {
   const block = makeStorage(type, node.init && !t.cls ? 'zero' : 'uninit', meta);
   if (init !== undefined) block[0] = init;
   rt.alloc.heapBlocks.push(block);
+  if (node.aggregate) {   // new Point{1, 2}：フィールドを順に（残りは 0）
+    for (const f of t.fields) if (!isContainer(block.fields[f.name]) && !isCppString(block.fields[f.name])) block.fields[f.name] = valueOf(null, f.type, env, rt, d, cd);
+    (node.init ?? []).forEach((a, i) => store(makePtr(block, t.fields[i].offset, t.fields[i].type), t.fields[i].type, valueOf(a, t.fields[i].type, env, rt, d, cd), a.loc));
+    return makePtr(block, 0, t);
+  }
   if (isStruct(t) && t.cls) {   // new Counter("b")・new Counter[3]：コンストラクタ（ADR-009 の追記 5b）
     const ctor = node.ctor ? rt.functions.get(node.ctor) : null;
     for (let i = 0; i < n; i++) {
@@ -1477,6 +1482,9 @@ function binaryOp(op, a, at, b, bt, t, loc) {
   }
   // ポインタの演算
   if (isPointer(at) || isPointer(bt)) {
+    // ポインタと比べる整数の 0（C++ の nullptr・NULL は 0）は、ヌルポインタ
+    if (!isPointer(at) && numeric(a) == 0) a = null;
+    if (!isPointer(bt) && numeric(b) == 0) b = null;
     switch (op) {
       case '+': return isPointer(at) ? ptrAdd(a, b, loc) : ptrAdd(b, a, loc);
       case '-':

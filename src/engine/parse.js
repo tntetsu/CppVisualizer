@@ -311,11 +311,14 @@ class ExprParser {
         this.next();
         count = this.parseExpr(1);
         to = this.expect(']').to;
-      } else if (this.at('(')) {
-        this.next();
+      } else if (this.at('(') || this.at('{')) {
+        // new T(値)・new Point{1, 2}（{ } はコンストラクタのない構造体なら、フィールドを順に）
+        const open = this.next();
+        const close = open.v === '(' ? ')' : '}';
         init = [];
-        if (!this.at(')')) do init.push(this.parseExpr(2)); while (this.at(',') && this.next());
-        to = this.expect(')').to;
+        if (!this.at(close)) do init.push(this.parseExpr(2)); while (this.at(',') && this.next());
+        to = this.expect(close).to;
+        return this.node('NewExpression', tk.from, to, { allocType, count, init, brace: open.v === '{' });
       }
       return this.node('NewExpression', tk.from, to, { allocType, count, init });
     }
@@ -851,6 +854,7 @@ export function parse(source, { lang = 'c' } = {}) {
     tree = cppParser.parse(lezerSrc);
   }
 
+  if (lang === 'cpp') cppUnsupported(ctx, tree);
   const conv = new Converter(ctx);
   const body = [];
   for (const n of kids(tree.topNode)) body.push(...conv.top(n));
@@ -858,6 +862,32 @@ export function parse(source, { lang = 'c' } = {}) {
     type: 'Program', body, loc: { line: 1, column: 1 }, end: null, range: [0, source.length], source,
     includes: [...ctx.includes], structs: ctx.structs, enumConsts: ctx.enumConsts, lang, usingStd: ctx.usingStd,
   };
+}
+
+/**
+ * C++ のまだ対応していない書き方（ADR-009 の追記 5d）。`@lezer/cpp` は正しく読むが、変換の途中で別の構文エラーに見えてしまう
+ * もの（template <…> を「ここに書けません」とするなど）や、黙って読み飛ばしてしまうもの（継承の : public A）を、
+ * 変換の前に、ソースの先頭のものから「まだ対応していません」で止める
+ */
+const CPP_UNSUPPORTED = {
+  BaseClassClause: ['クラスの継承（class B : public A）', 'derived classes'],
+  virtual: ['仮想関数（virtual）', 'virtual functions'],
+  friend: ['friend', 'friend declarations'],
+  OperatorName: ['演算子の多重定義（operator+ など）', 'operator overloading'],
+  TemplateDeclaration: ['テンプレートの定義（template <…>）', 'templates'],
+  LambdaExpression: ['ラムダ式', 'lambda expressions'],
+  NamespaceDefinition: ['名前空間の定義（namespace）', 'namespace definitions'],
+};
+function cppUnsupported(ctx, tree) {
+  let found = null;
+  tree.iterate({
+    enter: (n) => {
+      if (found) return false;
+      const u = CPP_UNSUPPORTED[n.name];
+      if (u) { found = ctx.unsupported(u[0], n.from, u[1]); return false; }
+    },
+  });
+  if (found) throw found;
 }
 
 class Converter {

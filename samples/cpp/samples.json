@@ -1,48 +1,163 @@
 {
-  "default": "40_references",
+  "default": "01_fibonacci",
   "groups": [
+    {
+      "label": "─ Search ─",
+      "items": [
+        [
+          "07_linear_search",
+          "Linear Search"
+        ],
+        [
+          "08_binary_search",
+          "Binary Search"
+        ]
+      ]
+    },
+    {
+      "label": "─ Sort (basic) ─",
+      "items": [
+        [
+          "05_bubble_sort",
+          "Bubble Sort"
+        ],
+        [
+          "06_selection_sort",
+          "Selection Sort"
+        ]
+      ]
+    },
+    {
+      "label": "─ Sort (advanced) ─",
+      "items": [
+        [
+          "09_quick_sort",
+          "Quick Sort"
+        ],
+        [
+          "10_merge_sort",
+          "Merge Sort"
+        ]
+      ]
+    },
+    {
+      "label": "─ Sort (structs) ─",
+      "items": [
+        [
+          "11_sort_structs",
+          "Sort structs (numeric key)"
+        ],
+        [
+          "18_sort_by_string_key",
+          "Sort structs (string key)"
+        ]
+      ]
+    },
+    {
+      "label": "─ Math / Algorithms ─",
+      "items": [
+        [
+          "03_euclid_loop",
+          "Euclid GCD (loop)"
+        ],
+        [
+          "04_euclid_recursive",
+          "Euclid GCD (recursive)"
+        ],
+        [
+          "02_factorial",
+          "Factorial (recursive)"
+        ],
+        [
+          "01_fibonacci",
+          "Fibonacci (recursive)"
+        ],
+        [
+          "13_fibonacci_dp",
+          "Fibonacci (DP)"
+        ]
+      ]
+    },
+    {
+      "label": "─ Data Structures ─",
+      "items": [
+        [
+          "14_binary_tree",
+          "Binary Tree"
+        ],
+        [
+          "19_linked_list",
+          "Linked List"
+        ]
+      ]
+    },
     {
       "label": "─ C++ ─",
       "items": [
         [
-          "40_references",
-          "References"
+          "30_references",
+          "References & pointers"
         ],
         [
-          "41_overload",
-          "Overloading"
+          "31_strings",
+          "string"
         ],
         [
-          "42_new_delete",
+          "32_new_delete",
           "new / delete"
         ],
         [
-          "43_range_for",
-          "Range for"
-        ],
-        [
-          "44_string",
-          "std::string"
-        ],
-        [
-          "45_class",
+          "33_class",
           "Class"
         ],
         [
-          "46_lifetime",
+          "38_lifetime",
           "Constructor / destructor"
         ],
         [
-          "47_vector",
+          "39_overload",
+          "Overloading"
+        ],
+        [
+          "35_vector",
           "vector"
         ],
         [
-          "48_map",
+          "36_map",
           "map"
         ],
         [
-          "49_exceptions",
+          "37_exceptions",
           "Exceptions"
+        ],
+        [
+          "12_static_local",
+          "static & global variables"
+        ],
+        [
+          "34_cin_input",
+          "Input (cin)"
+        ]
+      ]
+    },
+    {
+      "label": "─ Study Tasks ─",
+      "items": [
+        [
+          "20_study_warmup",
+          "[Warm-up] Factorial (loop)"
+        ],
+        [
+          "21_study_task1",
+          "[Task 1] Selection Sort — find the bug"
+        ],
+        [
+          "22_study_task2",
+          "[Task 2] Fibonacci — count function calls"
+        ],
+        [
+          "23_study_task3",
+          "[Task 3] Bubble Sort — trace intermediate state"
         ]
       ]
     }

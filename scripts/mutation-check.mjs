@@ -91,6 +91,12 @@ const MUTATIONS = [
   { name: 'ポインタ：配列の要素でなく箱の全体を指す', file: 'src/engine/memory.js',
     from: '      return { target: obj, key: i, path: `${path}[${i}]` };', to: '      return { target: obj, key: null, path: `${path}[${i}]` };', test: 'tests/adr-examples.test.js' },
 
+  { name: 'C++：継承などを「まだ対応していません」で止めない（継承を黙って読み飛ばしていた。ADR-009 の追記 5d）', file: 'src/engine/parse.js',
+    from: "  if (lang === 'cpp') cppUnsupported(ctx, tree);", to: '', test: 'tests/cpp.test.js' },
+  { name: '画面：C++ 版でどこも指さないポインタを NULL と書く（ADR-009 の追記 5d）', file: 'src/lang/cpp.js',
+    from: "makeValueModel('nullptr')", to: "makeValueModel('NULL')", test: 'tests/adr-examples.test.js' },
+  { name: '画面：long の値を JSON にできない（long の配列がいつも変わったように見える。ADR-009 の追記 5d）', file: 'src/lang/c.js',
+    from: "if (!Object.hasOwn(BigInt.prototype, 'toJSON')) {", to: 'if (false) {', test: 'tests/adr-examples.test.js' },
   { name: '画面：関数の配列をフレームの中に描かない', file: 'src/lang/c.js',
     from: "  inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),",
     to: '  inFrame: () => false,', test: 'tests/ui-memory.test.js' },
@@ -105,6 +111,8 @@ const MUTATIONS = [
     from: '                r = check("coverage")\n                if not r.get("ok"):', to: '                r = check("coverage")\n                if False:', test: 'tests/harness.test.js' },
 
   // 文書の約束（2-4）
+  { name: 'test:dom：抜ける前に配信のサーバーを止めない（HAR-017）', file: 'scripts/capture-dom.mjs',
+    from: 'for (const ctx of servers) await ctx.dispose();\n', to: '', test: 'tests/harness.test.js' },
   { name: '文書：例のテストのない ADR', file: 'docs/adr/ADR-099-probe.md', from: null, to: '# ADR-099\n\n## 利用者に見える例\n', test: 'tests/docs.test.js' },
   { name: '文書：索引にない HAR', file: 'docs/harness/HAR-099-probe.md', from: null, to: '# HAR-099\n', test: 'tests/docs.test.js' },
   // 他のリポジトリに関わる課題の台帳（HAR-016）

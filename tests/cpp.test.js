@@ -26,6 +26,26 @@ test('まだ対応していない：using namespace std; のほかの using', ()
   assert.match(e.message, /using（using std::cout;） はまだ対応していません/);
 });
 
+// 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
+test('まだ対応していない：継承・virtual・friend・演算子の多重定義・テンプレート・ラムダ式・名前空間', () => {
+  const cases = [
+    ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /クラスの継承（class B : public A） はまだ対応していません/, ': public'],
+    ['class A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    A a;\n    cout << a.f() << endl;', /仮想関数（virtual） はまだ対応していません/, 'virtual'],
+    ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
+    ['struct P {\n    int x;\n};\nP operator+(P a, P b) {\n    P r = {a.x + b.x};\n    return r;\n}', '    P a = {1};\n    P c = a + a;\n    cout << c.x << endl;', /演算子の多重定義（operator\+ など） はまだ対応していません/, 'operator'],
+    ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],
+    ['', '    auto f = [](int x) { return x * 2; };\n    cout << f(3) << endl;', /ラムダ式 はまだ対応していません/, '[]'],
+    ['namespace my {\nint f() {\n    return 1;\n}\n}', '    cout << my::f() << endl;', /名前空間の定義（namespace） はまだ対応していません/, 'namespace my'],
+  ];
+  for (const [pre, body, re, mark] of cases) {
+    const src = prog(body, pre);
+    const e = unsupported(src);
+    assert.match(e.message, re);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);   // 目印の書いてある行
+    assert.match(e.gcc, /not supported yet/);
+  }
+});
+
 test('cerr：コンソールには出すが、標準出力には入れない', () => {
   const r = runC(prog('    cout << "out" << endl;\n    cerr << "err" << endl;'), { lang: 'cpp' });
   assert.equal(Buffer.from(r.stdout).toString(), 'out\n');

@@ -25,7 +25,13 @@ const PORT = Number(process.argv[4] ?? 8131);
 //   JIT の状態で実行のたびに変わる（2451 と 2446 など。HAR-015）
 const SKIP = new Set(['12-list-bug.json', '06-power-nobase.json']);
 
-const serve = async (dir, port) => (await esbuild.context({})).serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+// 配信のサーバー（esbuild）は、抜ける前に必ず止める（止めないとプロセスが残り、ポートとパイプを握る。HAR-017）
+const servers = [];
+const serve = async (dir, port) => {
+  const ctx = await esbuild.context({});
+  servers.push(ctx);
+  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+};
 const before = await serve(BEFORE, PORT);
 const after = await serve(AFTER, PORT + 1);
 const browser = await chromium.launch();
@@ -56,4 +62,5 @@ for (const { label, path, select } of targets) {
 if (unsettled) console.log(`（表示が落ち着かないまま取り込んだ場面：${unsettled}）`);
 console.log(`\n${samples.length} サンプル・${articles.length} 記事、${total} 件を比べた：${changed ? `${changed} 本で違いがある` : 'すべて同じ'}`);
 await browser.close();
+for (const ctx of servers) await ctx.dispose();
 process.exit(changed ? 1 : 0);

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CDebugger, runC } from '../src/engine/c-debugger.js';
 import { cValueModel as vm, createCProfile } from '../src/lang/c.js';
+import { createCppProfile } from '../src/lang/cpp.js';
 
 const prog = (body, pre = '') => `#include <stdio.h>\n#include <stdlib.h>\n${pre}\nint main(void) {\n${body}\n    return 0;\n}\n`;
 const stdout = (src) => Buffer.from(runC(src).stdout).toString();
@@ -444,4 +445,24 @@ test('ADR-009 例 11：例外はデストラクタを呼びながら抜け、合
   assert.equal(cppOut(src), '~G\nvector::_M_range_check: __n (which is 10) >= this->size() (which is 3)\n');
   const dbg = new CDebugger(src, { lang: 'cpp' });
   assert.ok(dbg.trace.some(e => e.nodeType === 'CatchBinding' && e.phase === 'exit'));
+});
+
+test('ADR-009 例 12：C++ 版では、どこも指さないポインタを nullptr と書く（C 版は NULL）', () => {
+  const src = cppProg('    ListNode *head = new ListNode{1, nullptr};\n    ListNode *p = nullptr;\n    delete head;', 'struct ListNode {\n    int value;\n    ListNode *next;\n};');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const ev = dbg.trace.findLast(e => e.frameEnvs.at(-1)?.p === null && e.callStack.length);
+  const cppVm = createCppProfile({ a: { label: 'a', code: '' } }).valueModel;
+  assert.equal(cppVm.literal(ev.frameEnvs.at(-1).p), 'nullptr');
+  const before = dbg.trace.find(e => e.frameEnvs.at(-1)?.head && !e.frameEnvs.at(-1).head.base?.__c?.freed);
+  const node = before.frameEnvs.at(-1).head.base;
+  assert.equal(cppVm.literal(node.fields.next), 'nullptr');
+  assert.equal(vm.literal(null), 'NULL');
+});
+
+test('ADR-009 例 14：long の配列は、変わっていない時点で「変わった」と見せない（画面は値を JSON にして比べる）', () => {
+  const dbg = new CDebugger(prog('    long a[3] = {1, 2, 3};\n    int x = 0;\n    x = 5;\n    a[1] = 7;'));
+  const at = (line) => dbg.trace.findLast(e => e.loc?.line === line && e.frameEnvs.at(-1)?.a).frameEnvs.at(-1).a;
+  const [before, same, after] = [at(6), at(7), at(8)].map(v => JSON.stringify(v));
+  assert.equal(same, before);      // x = 5 の前後：a は同じ
+  assert.notEqual(after, same);    // a[1] = 7 のあと：変わった
 });
