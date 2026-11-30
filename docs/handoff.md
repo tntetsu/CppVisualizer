@@ -9,11 +9,12 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 ### 今の状態
 
 - Phase 8 は push・公開済み（公開したサイトで `25_ref_return.cpp` を実行し、エラー 0 件を確かめた）
-- `3845b0e`（式評価で参照を返す呼び出しの行を出す。ADR-013 の追記・例 4。引継ぎの Stop の hook。HAR-020）と、そのあとのコンテキストの層のコミット（下）は push 済み。**サイトにはまだ公開していない**（式評価の行を公開するなら、利用者の確認を取ってワークフローを手動で実行する）
+- `3845b0e`（式評価で参照を返す呼び出しの行を出す。ADR-013 の追記・例 4。引継ぎの Stop の hook。HAR-020）と、そのあとのコンテキストの層のコミットは push 済み。利用者の依頼で、ワークフローを手動で実行して公開した（結果は phase8-report の追記）
 - コンテキストの層（07 章の C2・C4。利用者の依頼）：正の文書の表 [sources-of-truth.md](sources-of-truth.md)、ADR の写し 8 つの「反映済みの印」（いま ADR-013）、引継ぎの過去の節を [handoff-history.md](handoff-history.md) へ、CLAUDE.md のステータスを短く。上限と印は `tests/docs.test.js`（HAR-021）
 - agentic-coding-notes の 07 章：2 節の表に 2026-11-30 の書き添え、2.1 節（CppVisualizer の再点検）を足した
 - 利用者の依頼で、JavaVisualizer・PyVisualizer を同じ成熟度にする計画を、それぞれの `docs/harness-plan.md` に書いた（CLAUDE.md から指す）。実施は、それぞれのリポジトリで起動したセッションで（Java が先）。このリポジトリのハーネスが正で、向こうは写し（[sources-of-truth.md](sources-of-truth.md) の 1 節）
 - 4 つのリポジトリ（このリポジトリ・agentic-coding-notes・JavaVisualizer・PyVisualizer）とも、利用者の依頼で push した
+- 利用者の決定（2026-11-30）：PyVisualizer の公開を手動の実行だけにそろえる（Py のセッションで実施）。ハーネスは学期中は写し、学期後に共有の置き場を agentic-coding-notes に作る（台帳 XR-009）。両方の計画書の 5 節に書いた
 - ゲート：全テスト・`coverage:check`・`test:dom`・わざと壊す確認（mutation、65 通り）は通した
 
 ### 次のセッションの最初にやること
