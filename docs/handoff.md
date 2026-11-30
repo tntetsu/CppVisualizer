@@ -14,6 +14,7 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - agentic-coding-notes の 07 章：2 節の表に 2026-11-30 の書き添え、2.1 節（CppVisualizer の再点検）を足した
 - 利用者の依頼で、JavaVisualizer・PyVisualizer を同じ成熟度にする計画を、それぞれの `docs/harness-plan.md` に書いた（CLAUDE.md から指す）。実施は、それぞれのリポジトリで起動したセッションで（Java が先）。このリポジトリのハーネスが正で、向こうは写し（[sources-of-truth.md](sources-of-truth.md) の 1 節）
 - 4 つのリポジトリ（このリポジトリ・agentic-coding-notes・JavaVisualizer・PyVisualizer）とも、利用者の依頼で push した
+- 利用者の確認（2026-11-30）：他のリポジトリは参照は自由、更新は許可があれば可、稼働中の 3 つの main は不可、コード・テスト・CI はそのリポジトリのセッションで。正は agentic-coding-notes の `docs/projects-map.md`、要点を 11 のリポジトリの CLAUDE.md の「リポジトリ全体の地図」の節に写した（稼働中の 3 つの main には書いていない）
 - 利用者の決定（2026-11-30）：PyVisualizer の公開を手動の実行だけにそろえる（Py のセッションで実施）。ハーネスは学期中は写し、学期後に共有の置き場を agentic-coding-notes に作る（台帳 XR-009）。両方の計画書の 5 節に書いた
 - ゲート：全テスト・`coverage:check`・`test:dom`・わざと壊す確認（mutation、65 通り）は通した
 
