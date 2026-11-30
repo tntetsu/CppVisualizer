@@ -8,7 +8,7 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 
 ### 今の状態
 
-- **Phase 10（型変換の演算子・`int(x)`・`static_cast<int>(x)`。ADR-015、[phase10-report.md](phase10-report.md)）と HAR-024（画面の回帰テストのキャッシュ）は済み・コミット済み。push・公開はまだ**（利用者の確認を取ってから）
+- **Phase 10（型変換の演算子・`int(x)`・`static_cast<int>(x)`。ADR-015、[phase10-report.md](phase10-report.md)）と HAR-024（画面の回帰テストのキャッシュ）は済み・push・公開済み**（公開したサイトで `27_conversion.cpp` を実行し、エラー 0 件を確かめた）
 - HAR-024：比べる相手（HEAD）の記録を `~/.cache/cppvisualizer/test-dom/` に置いて再利用する（利用者の提案）。`npm run test:dom` が 478 秒 → 231 秒。`--no-cache` で撮り直す
 - Phase 9 までは push・公開済み
 - ゲート：全テスト・`coverage:check`・`test:dom`（59 本すべて同じ）・わざと壊す確認（mutation、70 通り）は通した
