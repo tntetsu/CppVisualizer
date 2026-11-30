@@ -96,7 +96,7 @@ node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのス
 node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o 出力.png   # 1 つの場面の撮影（ポート 8162）
 node scripts/capture-manual-screenshots.mjs [c|cpp]   # マニュアル（manual/c/・manual/cpp/）の画像を撮り直す（画面を変えたら。ポート 8163）
 npm run doctor                  # 開発環境の点検（gcc・gdb・兄弟の worktree・Chromium）
-npm run mutation:check          # わざと壊して、テストが見つけるか（テスト・hook を変えたら。約 5 分）
+npm run mutation:check          # わざと壊す確認（mutation）：わざと壊して、テストが見つけるか（テスト・hook を変えたら。約 5 分。手で選んだ壊し方で、網羅的なミューテーションテストではない。docs/harness/README.md）
 node scripts/check-siblings.mjs # 画面を変えたとき、JS 版（と関係する言語）の画面が変わらないか。--all で 3 つすべて（タグの前）
 gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解。tests/tools/gcc-oracle.js と同じオプション）
 ```

@@ -75,7 +75,7 @@ npm run doctor                   # checks the development environment (gcc, gdb,
 npm test                 # needs Node 22 or later, gcc, g++ and gdb
 npm run coverage:check   # runs the same tests measuring which lines of src/ run, and lists untested lines with no reason in tests/coverage-allowlist.json
 npm run test:dom         # screen regression test: compares every sample × every tab between the last commit and the working tree
-npm run mutation:check   # breaks the engine and the harness on purpose and checks that the tests notice
+npm run mutation:check   # mutation check: breaks the engine and the harness on purpose (hand-picked mutations) and checks that the tests notice
 ```
 
 | Test | What it checks |

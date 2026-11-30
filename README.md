@@ -76,7 +76,7 @@ npm run doctor                   # 開発環境の点検（gcc・gdb・兄弟の
 npm test                 # Node 22 以降と gcc・g++・gdb が必要
 npm run coverage:check   # 同じテストを、src/ のどの行が通ったかの計測つきで流し、理由（tests/coverage-allowlist.json）のない抜けを一覧にする
 npm run test:dom         # 画面の回帰テスト：最後のコミットと今の作業中のソースで、全サンプル × 全タブの表示を比べる
-npm run mutation:check   # わざとエンジンやハーネスを壊して、テストが見つけるかを確かめる
+npm run mutation:check   # わざと壊す確認（mutation）：わざとエンジンやハーネスを壊して、テストが見つけるかを確かめる（手で選んだ壊し方）
 ```
 
 | テスト | 内容 |

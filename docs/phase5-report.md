@@ -59,7 +59,7 @@ C 版のマニュアルにも、C++ 版へ案内する一文を足した（C++ �
 
 - **long の配列・構造体が、いつも「変わった」ように見えていた**（C 版にもあった）：画面は値が変わったかを `JSON.stringify` で比べ、JSON にできない値（long の BigInt）は変わったとみなす。言語プロファイルで BigInt を JSON にできるようにした（例 14）。C++ のサンプルのトレースの値も JSON にできることを調べるようにした（`tests/value-model.test.js`。これで見つけた）
 
-どれも、直す前のコードでテストが失敗することを確かめ、わざと壊す確認（`npm run mutation:check`）にも足した（44 通り。下の HAR-017 の 1 通りを含む）。
+どれも、直す前のコードでテストが失敗することを確かめ、わざと壊す確認（mutation。`npm run mutation:check`）にも足した（44 通り。下の HAR-017 の 1 通りを含む）。
 
 **ハーネス（HAR-017）**：test:dom を C++ 版に広げたあと、`npm run test:dom | tail` が終わらなかった。比べる処理は 3 分ほどで終わっていたが、配信のサーバー（esbuild）を止めずに抜けていたため、残った esbuild のプロセスがポートとパイプを握っていた。画面の比較の 3 つの道具（`capture-dom.mjs`・`site-dom-compare.mjs`・`js-dom-compare.mjs`）が抜ける前にサーバーを止めるようにし、`esbuild.context` を使うスクリプトが `dispose` することをテストで調べる。
 

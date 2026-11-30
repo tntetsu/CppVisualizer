@@ -1,5 +1,7 @@
 /**
- * mutation-check.mjs — テストが誤りを見つけられるかを、わざと壊して確かめる（docs/harness-plan.md 2-2、HAR-001・HAR-010）
+ * mutation-check.mjs — わざと壊す確認（mutation）：テストが誤りを見つけられるかを、わざと壊して確かめる（docs/harness-plan.md 2-2、HAR-001・HAR-010）
+ *
+ * ミューテーションテストの考え方だが、壊し方は機械的に作らず、見張り続けたい誤りを人が選んで下の表に書く（docs/harness/README.md）
  *
  *   node scripts/mutation-check.mjs [名前の一部...]   # 引数があれば、名前にそれを含むものだけ
  *

@@ -23,7 +23,7 @@ C 版だけのときに起きなかったのは、たまたま esbuild が先に
 ## 確かめ方
 
 - 直したあとの `npm run test:dom` が終わったとき、ポート 8129・8130 を使うプロセスが残っていないこと（`ss -ltnp`）
-- テストは、`capture-dom.mjs` の `dispose` を消すと失敗する（わざと壊す確認 `scripts/mutation-check.mjs` にも足した）
+- テストは、`capture-dom.mjs` の `dispose` を消すと失敗する（わざと壊す確認（mutation）`scripts/mutation-check.mjs` にも足した）
 
 ## 教訓
 
