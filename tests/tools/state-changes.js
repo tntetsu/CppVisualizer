@@ -10,8 +10,9 @@ import { CChar, UNINIT, isPtr } from '../../src/engine/memory.js';
 import { generalDigits } from '../../src/engine/format.js';
 
 /** trace_states.py の srepr と同じ書き方 */
-export function srepr(v, depth = 0) {
-  if (v?.__type__ === 'CRef') return srepr(v.value, depth);
+export function srepr(v, depth = 0, as = null) {
+  // 基底クラスの参照が派生クラスのオブジェクトに結び付いている（const Animal &a = dog）：gdb は参照の型のフィールドだけを読む（Phase 7）
+  if (v?.__type__ === 'CRef') return srepr(v.value, depth, v.to?.kind === 'struct' ? v.to : null);
   if (v?.__type__ === 'CppException') return '<exception>';   // 標準の例外（gdb の側も中身を比べない）
   if (v?.__type__ === 'CppMap') return `{${v.items.map(p => `${srepr(p.fields.first, depth + 1)}: ${srepr(p.fields.second, depth + 1)}`).join(', ')}}`;   // std::map
   if (v?.__type__ === 'CppString') return JSON.stringify(new TextDecoder().decode(Uint8Array.from(v.bytes)));   // std::string   // C++ の参照：その時点の参照先の値（gdb も参照先の値を読む）
@@ -31,7 +32,7 @@ export function srepr(v, depth = 0) {
   if (Array.isArray(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
   if (v?.__type__ === 'CStruct') {
     if (depth >= 3) return '{…}';
-    return `{${v.__c.ctype.fields.map(f => `${f.name}=${srepr(v.fields[f.name], depth + 1)}`).join(', ')}}`;
+    return `{${(as ?? v.__c.ctype).fields.map(f => `${f.name}=${srepr(v.fields[f.name], depth + 1)}`).join(', ')}}`;
   }
   return String(v);
 }

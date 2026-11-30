@@ -115,6 +115,10 @@
           "Constructor / destructor"
         ],
         [
+          "41_inheritance",
+          "Inheritance & virtual"
+        ],
+        [
           "39_overload",
           "Overloading"
         ],

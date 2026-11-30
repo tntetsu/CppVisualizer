@@ -69,6 +69,9 @@ const cppCases = [
   ['new を free で解放', cpp('    int *p = new int(1);\n    free(p);'), 'bad-free', 7],
   ['二重の delete', cpp('    int *p = new int(1);\n    delete p;\n    delete p;'), 'double-free', 8],
   ['delete したあとの使用', cpp('    int *p = new int(1);\n    delete p;\n    cout << *p << endl;'), 'use-after-free', 8],
+  // 継承・仮想関数（Phase 7。ADR-011）
+  ['仮想デストラクタのない基底クラスへのポインタで、派生クラスのオブジェクトを delete', cpp('    B *p = new D();\n    delete p;', 'class B {\npublic:\n    virtual void f() {}\n    ~B() {}\n};\nclass D : public B {\npublic:\n    ~D() {}\n};'), 'other', 15],
+  ['作っている途中のオブジェクトで純粋仮想関数を呼ぶ', cpp('    D d;', 'class B {\npublic:\n    B() {\n        init();\n    }\n    void init() {\n        f();\n    }\n    virtual void f() = 0;\n};\nclass D : public B {\npublic:\n    void f() override {}\n};'), 'other', 10],
   ['new[] の範囲の外', cpp('    int *a = new int[2];\n    a[2] = 1;\n    delete[] a;'), 'out-of-bounds', 7],
   ['new T[n] の値を入れていない要素', cpp('    int *a = new int[2];\n    cout << a[1] << endl;\n    delete[] a;'), 'uninit', 7],
   ['文字列の範囲の外', cpp('    std::string s = "abc";\n    s[5] = \'x\';'), 'out-of-bounds', 7],

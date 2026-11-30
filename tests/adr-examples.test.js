@@ -572,3 +572,64 @@ test('ADR-010 例 13：sort の比べ方の関数が <= だと、範囲の外へ
   const e = cppError(cppProg('    vector<int> v(40, 7);\n    sort(v.begin(), v.end(), [](int a, int b) {\n        return a <= b;\n    });', vecPre));
   assert.equal(e.cause.kind, 'out-of-bounds');
 });
+
+// ── ADR-011：継承・仮想関数（Phase 7） ──────────────────────────────────────────
+
+const animalPre = 'class Animal {\nprotected:\n    int legs;\npublic:\n    Animal(int l) : legs(l) {\n        cout << "Animal" << endl;\n    }\n    ~Animal() {\n        cout << "~Animal" << endl;\n    }\n    int getLegs() const {\n        return legs;\n    }\n};\nclass Dog : public Animal {\n    int tricks;\npublic:\n    Dog() : Animal(4), tricks(1) {\n        cout << "Dog" << endl;\n    }\n    ~Dog() {\n        cout << "~Dog" << endl;\n    }\n    void learn() {\n        tricks++;\n        legs = 4;\n    }\n};';
+
+test('ADR-011 例 1：派生クラスのオブジェクトは、基底クラスのフィールドの後ろに自分のフィールドが並ぶ。作るのは基底が先、壊すのは逆', () => {
+  const src = cppProg('    {\n        Dog d;\n        d.learn();\n        cout << d.getLegs() << endl;\n    }', animalPre);
+  assert.equal(cppOut(src), 'Animal\nDog\n4\n~Dog\n~Animal\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const ev = dbg.trace.find(e => e.callStack.at(-1)?.name === 'Dog::learn');
+  assert.deepEqual(ev.frameEnvs[0].d.__c.ctype.fields.map(f => f.name), ['legs', 'tricks']);
+  assert.equal(ev.callStack.at(-1).varTypes.this, 'Dog *');
+  const inGet = dbg.trace.find(e => e.callStack.at(-1)?.name === 'Animal::getLegs');
+  assert.equal(inGet.callStack.at(-1).varTypes.this, 'Animal *');   // 基底クラスのメンバー関数の this は基底クラスへのポインタ
+});
+
+test('ADR-011 例 2：基底クラスへのポインタ・参照は、派生クラスのオブジェクトの全体を指す（矢印は d の箱へ）。値で写すと基底クラスの部分だけ', () => {
+  const pre = 'struct Point {\n    int x;\n    int y;\n};\nstruct Point3 : Point {\n    int z;\n};';
+  const src = cppProg('    Point3 q;\n    q.x = 1;\n    q.y = 2;\n    q.z = 3;\n    Point *p = &q;\n    Point r = q;\n    cout << p->x << r.y << sizeof(Point3) << endl;', pre);
+  assert.equal(cppOut(src), '1212\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const last = dbg.trace.findLast(e => e.frameEnvs.at(-1)?.r);
+  const v = last.frameEnvs.at(-1);
+  assert.equal(vm.literal(v.p), '&q');
+  assert.deepEqual(Object.keys(v.r.fields), ['x', 'y']);
+});
+
+test('ADR-011 例 3：基底クラスの private は派生クラスから使えない。protected は使えるがクラスの外からは使えない（g++ と同じ文面）', () => {
+  const pre = 'class A {\n    int secret;\nprotected:\n    int prot;\npublic:\n    A() : secret(1), prot(2) {}\n};\nclass B : public A {\npublic:\n    int get() {\n        return secret;\n    }\n};';
+  assert.equal(cppError(cppProg('    B b;\n    cout << b.get() << endl;', pre)).gcc, "'int A::secret' is private within this context");
+  const pre2 = pre.replace('return secret;', 'return prot;');
+  assert.equal(cppError(cppProg('    B b;\n    cout << b.prot << endl;', pre2)).gcc, "'int A::prot' is protected within this context");
+});
+
+const shapePre = 'class Shape {\npublic:\n    Shape() {\n        cout << "make " << kind() << endl;\n    }\n    virtual ~Shape() {\n        cout << "~Shape" << endl;\n    }\n    virtual string kind() const {\n        return "shape";\n    }\n    virtual double area() const = 0;\n};\nclass Sq : public Shape {\n    double s;\npublic:\n    Sq(double x) : s(x) {}\n    ~Sq() {\n        cout << "~Sq" << endl;\n    }\n    string kind() const override {\n        return "square";\n    }\n    double area() const override {\n        return s * s;\n    }\n};';
+
+test('ADR-011 例 4：仮想関数は、ポインタ・参照を通しても実際の型の関数を呼ぶ（フレームは Sq::area）。作っている途中は基底クラスの関数', () => {
+  const src = cppProg('    Shape *p = new Sq(3);\n    cout << p->kind() << " " << p->area() << endl;\n    delete p;', `#include <string>\n${shapePre}`);
+  assert.equal(cppOut(src), 'make shape\nsquare 9\n~Sq\n~Shape\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  assert.ok(dbg.trace.some(e => e.callStack.at(-1)?.name === 'Sq::area'));
+});
+
+test('ADR-011 例 5：大きさは g++ と同じ（仮想関数のあるクラスは先頭の隠れたポインタの 8 バイト、単純でない基底クラスの詰め物の所に派生クラスのフィールド）', () => {
+  assert.equal(cppOut(cppProg('    cout << sizeof(Shape) << " " << sizeof(Sq) << endl;', `#include <string>\n${shapePre}`)), '8 16\n');
+  // 単純でない基底クラス（コンストラクタがある）の後ろの詰め物の所に、派生クラスのフィールドを置く（A は 8、E も 8。C の構造体の B を基底にした D は 12）
+  const pre = 'class A {\n    int v;\npublic:\n    char e;\n    A() : v(1), e(2) {}\n};\nclass E : public A {\n    char f;\n};\nstruct B {\n    int x;\n    char c;\n};\nstruct D : B {\n    char d;\n};';
+  assert.equal(cppOut(cppProg('    cout << sizeof(A) << " " << sizeof(E) << " " << sizeof(B) << " " << sizeof(D) << endl;', pre)), '8 8 8 12\n');
+});
+
+test('ADR-011 例 6：純粋仮想関数のある抽象クラスは変数にできない。override に合う仮想関数がなければ止める（g++ と同じ文面）', () => {
+  assert.equal(cppError(cppProg('    Shape s;', `#include <string>\n${shapePre}`)).gcc, "cannot declare variable 's' to be of abstract type 'Shape'");
+  const pre = `#include <string>\n${shapePre}\nclass Bad : public Sq {\npublic:\n    Bad() : Sq(1) {}\n    int sides() override {\n        return 4;\n    }\n};`;
+  assert.equal(cppError(cppProg('    Bad b;', pre)).gcc, "'int Bad::sides()' marked 'override', but does not override");
+});
+
+test('ADR-011 例 7：デストラクタが virtual でない基底クラスへのポインタで、派生クラスのオブジェクトを delete すると止める', () => {
+  const pre = 'class B {\npublic:\n    virtual void f() {}\n    ~B() {}\n};\nclass D : public B {\npublic:\n    ~D() {}\n};';
+  const e = cppError(cppProg('    B *p = new D();\n    delete p;', pre));
+  assert.match(e.message, /B のデストラクタが virtual でないので、D の部分が壊されません/);
+});

@@ -11,7 +11,7 @@
  */
 import { CCompileError } from './errors.js';
 import {
-  T, ptr, func, closure, isClosure, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
+  T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
@@ -66,7 +66,8 @@ class Checker {
     if (owner) {
       const f = owner.fields.find(x => x.name === name);
       if (f) return { kind: 'field', field: f, type: f.type };
-      if (owner.cls.ovs.has(name) && name !== owner.tag) return { kind: 'method', owner, name };
+      const mo = this.methodOwner(owner, name);
+      if (mo) return { kind: 'method', owner: mo, name };
     }
     return this.globals.get(name) ?? null;
   }
@@ -138,6 +139,19 @@ class Checker {
     return e.ctype;
   }
 
+  /** メンバー関数 name を持つクラス（自分になければ基底クラスへたどる。コンストラクタ・デストラクタは継がない。Phase 7） */
+  methodOwner(st, name) {
+    for (let t = st; t; t = t.base) if (t.cls?.ovs?.has(name) && name !== t.tag && !name.startsWith('~')) return t;
+    return null;
+  }
+
+  /** メンバーを使えるか（private：宣言したクラスの中だけ。protected：そのクラスと派生クラスの中だけ） */
+  accessible(owner, access) {
+    if (!access || access === 'public') return true;
+    const here = this.fn?.owner ?? null;
+    return here === owner || (access === 'protected' && isBaseOf(owner, here));
+  }
+
   declare(name, info, node) {
     const scope = this.scopes.at(-1) ?? this.globals;
     const prev = scope.get(name);
@@ -195,26 +209,54 @@ class Checker {
       const cls = st.cls;
       if (!cls) continue;
       cls.ovs = new Map();
-      const add = (name, type, params, node, defined) => {
+      const add = (name, type, params, node, defined, flags = {}) => {
         if (!cls.ovs.has(name)) cls.ovs.set(name, []);
         const list = cls.ovs.get(name);
         const same = list.find(ov => ov.type.params.length === type.params.length && ov.type.params.every((p, i) => sameType(p, type.params[i])));
         if (same) {
           if (defined && same.defined) throw this.error(`メンバー関数 ${cls.name}::${name} の定義が 2 つあります`, node, `redefinition of '${gppTypeName(type.ret)} ${cls.name}::${name}(${type.params.map(gppTypeName).join(', ')})'`);
           if (defined) { same.defined = true; same.node = node; same.params = params; }
+          same.virtual ||= !!flags.virtual; same.pure ||= !!flags.pure; same.override ||= !!flags.override;
           if (node) same.nodes.push(node);
           return;
         }
-        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public' });
+        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override });
       };
-      for (const p of cls.protos) add(p.name, p.ctype, p.params, null, false);
-      for (const m of cls.methods) add(m.methodName, m.ctype, m.params, m, true);
+      for (const p of cls.protos) add(p.name, p.ctype, p.params, null, false, p);
+      for (const m of cls.methods) add(m.methodName, m.ctype, m.params, m, true, m);
       for (const [name, list] of cls.ovs) {
         for (const ov of list) {
           ov.key = list.length > 1 ? `${cls.name}::${name}(${ov.type.params.map(p => typeName(p)).join(', ')})` : `${cls.name}::${name}`;
           for (const n of ov.nodes) n.key = ov.key;
         }
       }
+    }
+    // 仮想関数の表（Phase 7）：関数の形（名前と引数の型）→ 呼ぶ関数の鍵。基底クラスの表を受け継ぎ、上書きした所を差し替える。
+    // 基底クラスは派生クラスより先に定義されている（定義の順に作る）
+    for (const st of this.ast.structs.values()) {
+      if (!st.cls) continue;
+      const vt = new Map(st.base?.vtable ?? []);
+      const pure = new Set(st.base?.pureSigs ?? []);
+      for (const [name, list] of st.cls.ovs) {
+        if (name === st.tag) continue;
+        for (const ov of list) {
+          const sig = name.startsWith('~') ? '~' : vsig(name, ov.type);
+          const inherited = vt.has(sig);
+          if (ov.override && !inherited) {
+            const at = ov.node ?? st.cls.protos.find(p => p.name === name) ?? { loc: null };
+            throw this.error(`${st.tag}::${name} に override と書きましたが、基底クラスに同じ形の仮想関数がありません`, at,
+              `'${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' marked 'override', but does not override`);
+          }
+          if (!ov.virtual && !inherited) continue;
+          ov.virtual = true;
+          vt.set(sig, ov.key);
+          if (ov.pure) pure.add(sig); else pure.delete(sig);
+        }
+      }
+      st.vtable = vt;
+      st.pureSigs = pure;
+      st.abstract = pure.size > 0;
+      st.virtualDtor = vt.has('~');
     }
   }
 
@@ -226,7 +268,7 @@ class Checker {
   /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
   needsDtor(st) {
     if (!isStruct(st) || !st.cls) return false;
-    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => isStruct(f.type) && this.needsDtor(f.type));
+    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => isStruct(f.type) && this.needsDtor(f.type)) || this.needsDtor(st.base);
   }
 
   /**
@@ -305,12 +347,14 @@ class Checker {
   methodCall(e, st, obj, arrow, name) {
     const ovs = st.cls.ovs.get(name);
     const ov = this.pickOverload(e.arguments, ovs, `${st.tag}::${name}`, e);
-    if (ov.access === 'private' && this.fn?.owner !== st) {
-      throw this.error(`${st.tag}::${name} は private なので、クラスの外からは呼べません`, e,
-        `'${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' is private within this context`);
+    if (!this.accessible(st, ov.access)) {
+      throw this.error(`${st.tag}::${name} は ${ov.access} なので、${ov.access === 'private' ? 'クラスの外' : 'クラスとその派生クラスの外'}からは呼べません`, e,
+        `'${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' is ${ov.access} within this context`);
     }
     e.defaultArgs = this.checkArgs(e.arguments, ov.type, ov.params, `${st.tag}::${name}`);
     e.method = { key: ov.key, obj, arrow, owner: st };
+    // 仮想関数：呼ぶ関数は、実行するときにオブジェクトの実際の型の表から選ぶ（Animal::speak() と書いたら選ばない。Phase 7）
+    if (ov.virtual && !e.callee.qualifier) e.method.vsig = vsig(name, ov.type);
     if (isStruct(ov.type.ret) && this.needsDtor(ov.type.ret)) e.tempDtor = true;
     return ov.type.ret;
   }
@@ -321,6 +365,7 @@ class Checker {
    */
   classVar(d) {
     const st = d.ctype;
+    if (st.abstract) throw this.error(`${st.tag} は純粋仮想関数（= 0）のある抽象クラスなので、変数にできません（派生クラスの変数にするか、ポインタ・参照で使います）`, d, `cannot declare variable '${d.id.name}' to be of abstract type '${st.tag}'`);
     if (d.init?.type === 'ConstructExpression' && d.init.ctype === st) { d.ctorArgs = d.init.args; d.ctorAt = d.init; d.init = null; }
     if (d.ctorArgs && d.brace && !this.ctorsOf(st)) {
       d.init = { type: 'ArrayExpression', initList: true, elements: d.ctorArgs, loc: d.loc, range: d.range };
@@ -339,10 +384,17 @@ class Checker {
   /** コンストラクタの初期化リスト（: count(0), name(n)・: Counter("anon")。ADR-009 の追記 5b） */
   initList(fn) {
     const st = fn.owner;
+    // 基底クラスの初期化を書いていなければ、基底クラスの既定のコンストラクタ（引数なしで呼べるもの）が要る
+    if (st.base && !fn.initList.some(it => it.name === st.base.tag || it.name === st.tag) && this.ctorsOf(st.base)) {
+      const ok = this.ctorsOf(st.base).some(o => (o.params ?? []).every(p => p.defaultArg));
+      if (!ok) throw this.error(`基底クラス ${st.base.tag} のコンストラクタに渡す値がありません（: ${st.base.tag}(…) と書きます）`, fn, `no matching function for call to '${st.base.tag}::${st.base.tag}()'`);
+    }
     for (const it of fn.initList) {
       if (it.name === st.tag) { it.delegate = this.resolveCtor(st, it.args, it); continue; }
-      const f = st.fields.find(x => x.name === it.name);
-      if (!f) throw this.error(`${st.tag} にフィールド ${it.name} はありません`, it, `class '${st.tag}' does not have any field named '${it.name}'`);
+      // 基底クラスのコンストラクタ（: Animal(4)。Phase 7）
+      if (st.base && it.name === st.base.tag) { it.baseInit = true; it.ctor = this.resolveCtor(st.base, it.args, it); continue; }
+      const f = st.fields.find(x => x.name === it.name && (x.owner ?? st) === st);
+      if (!f) throw this.error(`${st.tag} にフィールド ${it.name} はありません${st.fields.some(x => x.name === it.name) ? '（基底クラスのフィールドは、基底クラスのコンストラクタで初期化します）' : ''}`, it, `class '${st.tag}' does not have any field named '${it.name}'`);
       it.field = f;
       if (isStruct(f.type) && f.type.cls) { it.ctor = this.resolveCtor(f.type, it.args, it); continue; }
       if (it.args.length > 1) throw this.error(`フィールド ${it.name} の初期化の値は 1 つです`, it, `expression list treated as compound expression in mem-initializer`);
@@ -741,9 +793,10 @@ class Checker {
     }
     if (isArith(to) && isArith(from)) return;
     if (isPointer(to) && isPointer(from) && (isVoid(to.to) || sameType(to, from))) return;
+    if (isPointer(to) && isPointer(from) && isStruct(to.to) && isBaseOf(to.to, from.to)) return;   // 派生クラスへのポインタ → 基底クラスへのポインタ（Phase 7）
     if (isPointer(to) && isInteger(from) && isNullConstant(e)) return;
     if (to === T.bool && isPointer(from)) return;
-    if (isStruct(to) && from === to) return;
+    if (isStruct(to) && (from === to || isBaseOf(to, from))) return;   // 派生クラスの値 → 基底クラス（基底クラスの部分だけを写す。Phase 7）
     const g = (t) => `'${gccTypeName(t)}'`;
     const verb = { init: '初期化', return: 'return', arg: '引数に渡すこと', assign: '代入' }[what];
     const head = { init: `initialization of ${g(to)} from`, assign: `assignment to ${g(to)} from` }[what];
@@ -819,7 +872,16 @@ class Checker {
           throw this.error(`${e.name} はラムダ式の外の変数です。使うには [${e.name}] か [&${e.name}] でキャプチャします`, e, `'${e.name}' is not captured`);
         }
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
-        if (info.kind === 'field') { e.thisField = info.field; e.lvalue = true; return isRef(info.type) ? info.type.to : info.type; }
+        if (info.kind === 'field') {
+          // 基底クラスの private のフィールドは、派生クラスのメンバー関数からも使えない（Phase 7）
+          const fo = info.field.owner ?? this.fn.owner;
+          const acc = fo.cls?.access.get(info.field.name);
+          if (fo.cls && !this.accessible(fo, acc)) {
+            throw this.error(`${fo.tag} の ${info.field.name} は ${acc} なので、派生クラスの中からも使えません（protected にすると使えます）`, e,
+              `'${gppTypeName(info.field.type)} ${fo.tag}::${info.field.name}' is ${acc} within this context`);
+          }
+          e.thisField = info.field; e.lvalue = true; return isRef(info.type) ? info.type.to : info.type;
+        }
         if (info.kind === 'method') throw this.error(`${e.name} はメンバー関数です。${e.name}() のように呼び出します`, e, 'invalid use of non-static member function');
         if (info.kind === 'func') {
           e.funcName = e.name;
@@ -878,15 +940,19 @@ class Checker {
           throw this.error('. は構造体に付けます', e, `request for member '${e.property.name}' in something not a structure or union`);
         }
         if (!st.fields) throw this.error(`${typeName(st)} の中身が定義されていません`, e, `invalid use of undefined type '${typeName(st)}'`);
-        if (st.cls?.ovs?.has(e.property.name)) {
-          const ov = st.cls.ovs.get(e.property.name)[0];
+        const mOwner = this.methodOwner(st, e.property.name);
+        if (mOwner) {
+          const ov = mOwner.cls.ovs.get(e.property.name)[0];
           throw this.error(`${e.property.name} はメンバー関数です。${e.property.name}() のように呼び出します`, e,
             `invalid use of non-static member function '${gppTypeName(ov.type.ret)} ${st.tag}::${e.property.name}(${ov.type.params.map(gppTypeName).join(', ')})'`);
         }
         const f = st.fields.find(x => x.name === e.property.name);
         if (!f) throw this.error(`${typeName(st)} にフィールド ${e.property.name} はありません`, e.property, `'${typeName(st)}' has no member named '${e.property.name}'`);
-        if (st.cls && st.cls.access.get(f.name) === 'private' && this.fn?.owner !== st) {
-          throw this.error(`${st.tag} の ${f.name} は private なので、クラスの外からは使えません`, e, `'${gppTypeName(f.type)} ${st.tag}::${f.name}' is private within this context`);
+        const fOwner = f.owner ?? st;
+        const fAccess = fOwner.cls?.access.get(f.name);
+        if (fOwner.cls && !this.accessible(fOwner, fAccess)) {
+          throw this.error(`${fOwner.tag} の ${f.name} は ${fAccess} なので、${fAccess === 'private' ? 'クラスの外' : 'クラスとその派生クラスの外'}からは使えません`, e,
+            `'${gppTypeName(f.type)} ${fOwner.tag}::${f.name}' is ${fAccess} within this context`);
         }
         e.field = f;
         e.lvalue = e.arrow || e.object.lvalue;
@@ -898,6 +964,7 @@ class Checker {
         if (!this.fn?.owner) throw this.error('this はメンバー関数の中でだけ使えます', e, "invalid use of 'this' in non-member function");
         return ptr(this.fn.owner);
       case 'ConstructExpression': {
+        if (isStruct(e.ctype) && e.ctype.abstract) throw this.error(`${e.ctype.tag} は純粋仮想関数（= 0）のある抽象クラスなので、オブジェクトを作れません`, e, `cannot allocate an object of abstract type '${e.ctype.tag}'`);
         if (isExc(e.ctype)) {   // runtime_error("メッセージ")・exception()
           const want = e.ctype.base ? 1 : 0;
           if (e.args.length !== want) throw this.error(`${e.ctype.name} の ( ) には${want ? 'メッセージ（文字列）を 1 つ' : '何も'}書きます`, e, `no matching function for call to 'std::${e.ctype.name}::${e.ctype.name}(${e.args.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
@@ -917,6 +984,7 @@ class Checker {
         // new T・new T(値)・new T[n]（ADR-009 の追記 5a）
         const t = e.allocType;
         if (isVoid(t)) throw this.error('void の領域は new で作れません', e, "invalid use of 'void'");
+        if (isStruct(t) && t.abstract) throw this.error(`${t.tag} は純粋仮想関数（= 0）のある抽象クラスなので、new で作れません（派生クラスを作ります）`, e, `invalid new-expression of abstract class type '${t.tag}'`);
         if (e.count) {
           const ct = this.rvalue(e.count);
           if (!isInteger(ct)) throw this.error('new T[n] の n には整数を書きます', e.count, `size in array new must have integral type`);
@@ -1078,7 +1146,7 @@ class Checker {
     if (e.ctype === undefined) this.expr(e);
     this.sequence(e);
     const to = rt.to, from = e.ctype;
-    if (e.lvalue && !isArray(from) && sameType(from, to)) return 'lvalue';
+    if (e.lvalue && !isArray(from) && (sameType(from, to) || (isStruct(to) && isBaseOf(to, from)))) return 'lvalue';   // 派生クラスの変数も基底クラスの参照に（Phase 7）
     const g = (t) => gppTypeName(t);
     if (!rt.isConst) {
       throw this.error(e.lvalue
@@ -1392,7 +1460,18 @@ class Checker {
         return ptr(T.char);
       }
       const st = e.callee.arrow ? (isPointer(decay(ot)) ? decay(ot).to : null) : ot;
-      if (st?.cls?.ovs?.has(e.callee.property.name)) return this.methodCall(e, st, e.callee.object, e.callee.arrow, e.callee.property.name);
+      const mo = st && this.methodOwner(st, e.callee.property.name);
+      if (mo) return this.methodCall(e, mo, e.callee.object, e.callee.arrow, e.callee.property.name);
+    }
+    if (e.callee.type === 'Identifier' && e.callee.qualifier) {
+      // Animal::describe()：基底クラス（か自分）のメンバー関数を、クラスの名前を付けて呼ぶ（仮想関数でも選ばない。Phase 7）
+      const q = e.callee.qualifier, here = this.fn?.owner;
+      const mo = this.methodOwner(q, e.callee.name);
+      if (!mo) throw this.error(`${q.tag} にメンバー関数 ${e.callee.name} はありません`, e, `'${e.callee.name}' is not a member of '${q.tag}'`);
+      if (!here || !(here === q || isBaseOf(q, here))) {
+        throw this.error(`${q.tag}::${e.callee.name}() は、${q.tag} かその派生クラスのメンバー関数の中で呼びます`, e, `cannot call member function without object`);
+      }
+      return this.methodCall(e, mo, null, false, e.callee.name);
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp') {
       const info = this.lookup(e.callee.name);
@@ -1464,6 +1543,9 @@ class Checker {
   }
 }
 
+/** 仮想関数の形（表の鍵）：名前と引数の型 */
+const vsig = (name, ft) => `${name}(${ft.params.map(p => typeName(p)).join(', ')})`;
+
 /** 同じ式か（v.begin(), v.end() の v。名前の変数だけ） */
 const sameNode = (a, b) => a.type === 'Identifier' && b.type === 'Identifier' && a.name === b.name;
 
@@ -1511,11 +1593,14 @@ function convRank(a, p) {
   const at = a.ctype;
   if (isRef(p)) {
     if (a.lvalue && !isArray(at) && sameType(at, p.to)) return 0;
+    if (a.lvalue && isStruct(p.to) && isBaseOf(p.to, at)) return 2;   // 派生クラスの変数 → 基底クラスの参照（変換。Phase 7）
     if (!p.isConst) return Infinity;
     return convRank({ ...a, lvalue: false }, p.to);
   }
   const from = decay(at);
   if (sameType(from, p)) return 0;
+  if (isStruct(p) && isBaseOf(p, from)) return 2;   // 派生クラスの値 → 基底クラス（Phase 7）
+  if (isPointer(p) && isPointer(from) && isStruct(p.to) && isBaseOf(p.to, from.to)) return 2;
   if (isStringType(p)) return strLike(from) ? 2.5 : Infinity;   // char * → std::string（コンストラクタによる変換。標準の変換より後）
   if (isArith(from) && isArith(p)) {
     if (p === T.int && isInteger(from) && from.rank < T.int.rank) return 1;   // bool・char・short → int

@@ -105,7 +105,7 @@ def srepr(v, depth=0):
     if code == gdb.TYPE_CODE_STRUCT:
         if depth >= 3:
             return '{…}'
-        return '{' + ', '.join(f'{f.name}={srepr(v[f.name], depth + 1)}' for f in t.fields() if not f.is_base_class) + '}'
+        return '{' + ', '.join(f'{n}={srepr(x, depth + 1)}' for n, x in flat_fields(v)) + '}'
     if is_pattern(v):
         return '?'
     if code == gdb.TYPE_CODE_PTR:
@@ -115,6 +115,18 @@ def srepr(v, depth=0):
     if code in (gdb.TYPE_CODE_INT, gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_BOOL, gdb.TYPE_CODE_ENUM):
         return str(int(v))
     return str(v)
+
+
+def flat_fields(v):
+    """構造体のフィールドを、基底クラスのフィールドから順に平らに並べる（エンジンと同じ。継承。Phase 7）。
+    仮想関数の表へのポインタ（_vptr.Animal）は、ソースに書いたものではないので外す"""
+    out = []
+    for f in v.type.strip_typedefs().fields():
+        if f.is_base_class:
+            out.extend(flat_fields(v[f]))
+        elif f.name is not None and not f.name.startswith('_vptr') and hasattr(f, 'bitpos'):
+            out.append((f.name, v[f.name]))
+    return out
 
 
 def fname(frame):

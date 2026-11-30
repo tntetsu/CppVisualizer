@@ -160,9 +160,9 @@ export function struct(tag) {
 }
 
 /** 構造体のフィールドを決め、各フィールドの位置（パディングを含む）と大きさを計算する */
-export function defineStruct(st, fields) {
-  let off = 0;
-  let align = 1;
+export function defineStruct(st, fields, start = 0) {
+  let off = start;   // start：仮想関数の表へのポインタ（8 バイト）の後ろから（Phase 7）
+  let align = start ? 8 : 1;
   st.fields = fields.map(({ name, type }) => {
     off = alignUp(off, type.align);
     const f = { name, type, offset: off };
@@ -176,6 +176,36 @@ export function defineStruct(st, fields) {
 }
 
 const alignUp = (n, a) => Math.ceil(n / a) * a;
+
+/**
+ * 派生クラス（継承。Phase 7）：基底クラスのフィールドを先頭に同じ位置のまま並べ、自分のフィールドをその後ろに置く（g++ と同じ）。
+ * 基底クラスが C の構造体と同じ単純なもの（podBase）なら sizeof の後ろから、そうでなければ詰め物の前（データの終わり）から置く。
+ * フィールドのない基底クラスは場所を取らない。owner：フィールドを宣言したクラス（private・protected の確かめに使う）
+ */
+export function defineDerived(st, base, fields, podBase) {
+  const inherited = base.fields.map(f => ({ ...f }));
+  const dataEnd = Math.max(base.polymorphic ? 8 : 0, ...base.fields.map(f => f.offset + f.type.size));
+  let off = base.fields.length === 0 && !base.polymorphic ? 0 : podBase ? base.size : dataEnd;
+  let align = base.align;
+  const own = fields.map(({ name, type }) => {
+    off = alignUp(off, type.align);
+    const f = { name, type, offset: off, owner: st };
+    off += type.size;
+    align = Math.max(align, type.align);
+    return f;
+  });
+  st.fields = [...inherited, ...own];
+  st.align = align;
+  st.size = Math.max(alignUp(off, align), base.size, 1);
+  st.base = base;
+  return st;
+}
+
+/** b が a の基底クラス（a 自身を含まない） */
+export function isBaseOf(b, a) {
+  for (let t = a?.base; t; t = t.base) if (t === b) return true;
+  return false;
+}
 
 export const isInteger = (t) => !!t?.integer;
 export const isFloating = (t) => !!t?.floating;

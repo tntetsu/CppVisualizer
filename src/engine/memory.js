@@ -22,7 +22,7 @@
  * CVarRef { __type__: 'CVarRef', scope, name } を箱にしたポインタ。配列・構造体の変数は、束縛に箱そのものを置く。
  */
 import { CRuntimeError } from './errors.js';
-import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap } from './types.js';
+import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap, isBaseOf } from './types.js';
 
 /** まだ値を入れていない（初期化していない）印。画面では ? */
 class Uninit {
@@ -156,7 +156,9 @@ export function assignAggregate(dst, src) {
     }
     return;
   }
+  // 派生クラスの値を基底クラスへ写す（基底クラスのフィールドだけ）・基底クラスの値を派生クラスの基底の部分へ写す（Phase 7）
   for (const k of Object.keys(dst.fields)) {
+    if (!(k in src.fields)) continue;
     if (isContainer(dst.fields[k])) assignAggregate(dst.fields[k], src.fields[k]); else dst.fields[k] = copyValue(src.fields[k]);
   }
 }
@@ -224,6 +226,7 @@ function checkAlive(base, loc, writing) {
 /** 同じ大きさの整数どうし（int と unsigned int）は、同じ場所を読み書きしてよい */
 function compatible(have, want) {
   if (sameType(have, want)) return true;
+  if (isStruct(have) && isStruct(want) && isBaseOf(want, have)) return true;   // 派生クラスのオブジェクトを、基底クラスとして読み書きする（Phase 7）
   if (isInteger(have) && isInteger(want) && have.size === want.size) return true;
   if (isPointer(have) && isPointer(want)) return true;
   return false;
@@ -369,7 +372,8 @@ export function pointee(p) {
   }
   let obj = base, type = base.__c.ctype, off = p.offset, path = '';
   for (;;) {
-    if (off === 0 && sameType(type, p.to)) return { target: obj, key: null, path };
+    // 基底クラスへのポインタが派生クラスのオブジェクトを指す（Animal *p = &dog。Phase 7）：オブジェクト全体を指す
+    if (off === 0 && (sameType(type, p.to) || (isStruct(type) && isBaseOf(p.to, type)))) return { target: obj, key: null, path };
     if (isArray(type)) {
       const es = Math.max(type.of.size, 1);
       const i = Math.floor(off / es);

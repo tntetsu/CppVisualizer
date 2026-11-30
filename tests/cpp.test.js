@@ -27,10 +27,11 @@ test('まだ対応していない：using namespace std; のほかの using', ()
 });
 
 // 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
-test('まだ対応していない：継承・virtual・friend・演算子の多重定義・テンプレート・名前空間', () => {
+test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・演算子の多重定義・テンプレート・名前空間', () => {
   const cases = [
-    ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /クラスの継承（class B : public A） はまだ対応していません/, ': public'],
-    ['class A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    A a;\n    cout << a.f() << endl;', /仮想関数（virtual） はまだ対応していません/, 'virtual'],
+    ['class A {\npublic:\n    int x;\n};\nclass C {\npublic:\n    int z;\n};\nclass B : public A, public C {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /多重継承（基底クラスを 2 つ以上書くこと） はまだ対応していません/, ': public'],
+    ['class A {\npublic:\n    int x;\n};\nclass B : private A {\npublic:\n    int y;\n};', '    B b;\n    b.y = 1;\n    cout << b.y << endl;', /private の継承（public で継承します） はまだ対応していません/, ': private'],
+    ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    B b;\n    cout << b.f() << endl;', /仮想関数のないクラスを基底にして、派生クラスで仮想関数を足すこと/, 'class B'],
     ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
     ['struct P {\n    int x;\n};\nP operator+(P a, P b) {\n    P r = {a.x + b.x};\n    return r;\n}', '    P a = {1};\n    P c = a + a;\n    cout << c.x << endl;', /演算子の多重定義（operator\+ など） はまだ対応していません/, 'operator'],
     ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],

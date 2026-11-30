@@ -177,7 +177,7 @@
       <p>開いた直後は、サンプルのコード（フィボナッチ数列）が入っています。</p>
 
       <h3>サンプルから選ぶ</h3>
-      <p>編集モードのとき、画面上部の<strong>サンプル選択</strong>（プルダウン）から、31種類のサンプルコードを選べます。</p>
+      <p>編集モードのとき、画面上部の<strong>サンプル選択</strong>（プルダウン）から、32種類のサンプルコードを選べます。</p>
       <figure>
         <img src="manual/ja/screen-edit.png" alt="編集モードの画面。上部に編集・実行ボタンとサンプル選択、左にバブルソートのコード" width="1280" height="800" loading="lazy" />
         <figcaption>編集モード（サンプル「Bubble Sort」を選んだところ）</figcaption>
@@ -191,7 +191,7 @@
           <tr><td>ソート（構造体）</td><td>数値のキーでソート、文字列のキーでソート</td></tr>
           <tr><td>数学・アルゴリズム</td><td>ユークリッドの互除法（ループ／再帰）、階乗、フィボナッチ数列（再帰／動的計画法）</td></tr>
           <tr><td>データ構造</td><td>二分木、連結リスト（どちらも <code>new</code> と構造体へのポインタで作ります）</td></tr>
-          <tr><td>C++</td><td>参照とポインタ、<code>string</code>、<code>new</code>／<code>delete</code>、クラス、コンストラクタとデストラクタ、多重定義、<code>sort</code> とラムダ式、<code>vector</code>、<code>map</code>、例外、<code>static</code> の変数とグローバル変数、入力（<code>cin</code>）</td></tr>
+          <tr><td>C++</td><td>参照とポインタ、<code>string</code>、<code>new</code>／<code>delete</code>、クラス、コンストラクタとデストラクタ、継承と仮想関数、多重定義、<code>sort</code> とラムダ式、<code>vector</code>、<code>map</code>、例外、<code>static</code> の変数とグローバル変数、入力（<code>cin</code>）</td></tr>
           <tr><td>Study Tasks</td><td>練習用の課題（バグ探し・呼び出し回数・途中状態のトレースなど）</td></tr>
         </tbody>
       </table>
@@ -212,9 +212,9 @@
           <tr><td>文</td><td>C の文（<code>if</code>・<code>while</code>・<code>for</code>・<code>switch</code> など）、範囲 <code>for</code>（<code>for (int x : v)</code>・<code>for (auto &amp;p : m)</code>）、<code>try</code>／<code>catch</code>（<code>catch (...)</code> も）、<code>throw</code></td></tr>
           <tr><td>式</td><td>C の式、<code>new</code>／<code>delete</code>（<code>new int[n]</code>・<code>delete[]</code>・<code>new Node{1, nullptr}</code>）、<code>nullptr</code>、<code>true</code>／<code>false</code>、<code>cout &lt;&lt; …</code>・<code>cin &gt;&gt; …</code>、<code>this</code>、<strong>ラムダ式</strong>（<code>[](int a, int b) { … }</code>・<code>-&gt; 型</code>・キャプチャ <code>[x]</code>・<code>[&amp;x]</code>・<code>[=]</code>・<code>[&amp;]</code>）</td></tr>
           <tr><td>関数</td><td>値渡し・ポインタ渡し・<strong>参照渡し</strong>、多重定義（同じ名前で引数の型が違う関数）、引数の既定値、再帰、関数へのポインタ（<code>qsort</code> の比べ方の関数も。多重定義した関数は、入れる先の型で選ばれます）、関数の中の <code>static</code> の変数、グローバル変数</td></tr>
-          <tr><td>クラス</td><td><code>class</code>・<code>struct</code>、<code>public</code>／<code>private</code>、メンバー関数（クラスの外での定義 <code>int A::f()</code>、<code>const</code> のメンバー関数も）、コンストラクタ（初期化子の並び <code>: x(1)</code>・既定値・委譲も）、デストラクタ。デストラクタは本物と同じ時期（ブロックの終わり・<code>delete</code>・一時的なオブジェクトは文の終わり）に呼ばれます</td></tr>
+          <tr><td>クラス</td><td><code>class</code>・<code>struct</code>、<code>public</code>／<code>private</code>、メンバー関数（クラスの外での定義 <code>int A::f()</code>、<code>const</code> のメンバー関数も）、コンストラクタ（初期化子の並び <code>: x(1)</code>・既定値・委譲も）、デストラクタ。デストラクタは本物と同じ時期（ブロックの終わり・<code>delete</code>・一時的なオブジェクトは文の終わり）に呼ばれます。<strong>継承</strong>（<code>class Dog : public Animal</code>・<code>protected</code>・<code>: Animal(…)</code> の初期化・<code>Animal::speak()</code>）と<strong>仮想関数</strong>（<code>virtual</code>・<code>override</code>・純粋仮想関数 <code>= 0</code>・仮想デストラクタ）。基底クラスへのポインタ・参照を通した呼び出しは、オブジェクトの実際の型の関数を呼びます</td></tr>
           <tr><td>標準ライブラリ</td><td><code>cout</code>・<code>cin</code>・<code>cerr</code>・<code>endl</code>・<code>getline</code><br><code>string</code>：<code>+</code>・<code>+=</code>・比較・<code>[]</code>・<code>size</code>・<code>length</code>・<code>empty</code>・<code>substr</code>・<code>find</code>・<code>at</code>・<code>front</code>・<code>back</code>・<code>push_back</code>・<code>pop_back</code>・<code>append</code>・<code>clear</code>・<code>c_str</code>、<code>to_string</code>・<code>stoi</code>・<code>stod</code><br><code>vector</code>：<code>[]</code>・<code>push_back</code>・<code>pop_back</code>・<code>size</code>・<code>empty</code>・<code>clear</code>・<code>front</code>・<code>back</code>・<code>at</code>・<code>resize</code>・<code>begin</code>／<code>end</code><br><code>map</code>：<code>[]</code>・<code>at</code>・<code>count</code>・<code>erase</code>・<code>size</code>・<code>empty</code>・<code>clear</code><br><code>&lt;algorithm&gt;</code>：<code>sort</code>（3 つ目に比べ方の関数・ラムダ式を渡せます。本物と同じ順に呼びます）・<code>reverse</code>（<code>v.begin(), v.end()</code> か <code>a, a + n</code>）・<code>max</code>・<code>min</code>・<code>swap</code><br>例外：<code>exception</code>・<code>runtime_error</code>・<code>logic_error</code>・<code>out_of_range</code>・<code>invalid_argument</code> など標準の例外と <code>what()</code><br>C の標準ライブラリ（<code>printf</code>・<code>malloc</code>・<code>strlen</code>・<code>sqrt</code> など。C 版と同じもの）</td></tr>
-          <tr><td>まだ使えないもの</td><td>クラスの継承・<code>virtual</code>・<code>friend</code>、演算子の多重定義（<code>operator+</code>）、テンプレートの定義（<code>template &lt;…&gt;</code>）、名前空間の定義、<code>static</code> のメンバー、参照を返す関数、<code>set</code> などほかのコンテナ、イテレータを使う書き方（<code>v.insert(…)</code>・<code>m.find(…)</code>）、<code>mutable</code>・<code>auto</code> の引数のラムダ式、メンバー関数の中のラムダ式、クラスの中のメンバーの初期値（<code>int v = 1;</code>）、自分の例外のクラス、ファイルの読み書き。使うと「〜はまだ対応していません」というエラーになります</td></tr>
+          <tr><td>まだ使えないもの</td><td>多重継承・<code>private</code> の継承・<code>friend</code>、演算子の多重定義（<code>operator+</code>）、テンプレートの定義（<code>template &lt;…&gt;</code>）、名前空間の定義、<code>static</code> のメンバー、参照を返す関数、<code>set</code> などほかのコンテナ、イテレータを使う書き方（<code>v.insert(…)</code>・<code>m.find(…)</code>）、<code>mutable</code>・<code>auto</code> の引数のラムダ式、メンバー関数の中のラムダ式、クラスの中のメンバーの初期値（<code>int v = 1;</code>）、自分の例外のクラス、ファイルの読み書き。使うと「〜はまだ対応していません」というエラーになります</td></tr>
         </tbody>
       </table>
       <p>本物の C++ と表示が違うところがあります。</p>

@@ -17,7 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, EXCEPTIONS, struct, defineStruct, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, mapType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -393,6 +393,12 @@ class ExprParser {
           // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
           if (this.at('(') && this.peek(1)?.v === '*') {
             throw this.ctx.unsupported('かっこの付いた宣言（配列へのポインタ int (*p)[3]・関数へのポインタ）', tk.from, 'parenthesized declarators');
+          }
+          // Animal::describe()（基底クラスのメンバー関数を、クラスの名前を付けて呼ぶ。Phase 7）
+          if (this.ctx.lang === 'cpp' && this.ctx.typedefs.get(tk.v)?.cls && this.at('::') && this.peek(1)?.t === 'id') {
+            this.next();
+            const name = this.next();
+            return this.node('Identifier', tk.from, name.to, { name: name.v, qualifier: this.ctx.typedefs.get(tk.v) });
           }
           throw this.ctx.syntaxError(`型の名前 ${tk.v} は、ここには書けません`, tk.from, `expected expression before '${tk.v}'`);
         }
@@ -879,13 +885,26 @@ export function parse(source, { lang = 'c' } = {}) {
 }
 
 /**
+ * 配置のうえで C の構造体と同じ単純なクラスか（g++ の「レイアウトのための POD」）：基底クラス・仮想関数・コンストラクタ・
+ * デストラクタを持たず、フィールドがすべて public で、フィールドのクラスも単純なもの。そうでないクラスを基底にすると、
+ * 派生クラスのフィールドは基底クラスの後ろの詰め物の所から置かれる（Phase 7）
+ */
+function isPodLayout(st) {
+  const cls = st.cls;
+  if (!cls) return true;
+  if (st.base || st.polymorphic) return false;
+  const special = (n) => n === st.tag || n === `~${st.tag}`;
+  if (cls.methods.some(m => special(m.methodName)) || cls.protos.some(p => special(p.name))) return false;
+  return st.fields.every(f => (cls.access.get(f.name) ?? 'public') === 'public' && (!isStructType(f.type) || isPodLayout(f.type)));
+}
+const isStructType = (t) => t?.kind === 'struct';
+
+/**
  * C++ のまだ対応していない書き方（ADR-009 の追記 5d）。`@lezer/cpp` は正しく読むが、変換の途中で別の構文エラーに見えてしまう
  * もの（template <…> を「ここに書けません」とするなど）や、黙って読み飛ばしてしまうもの（継承の : public A）を、
  * 変換の前に、ソースの先頭のものから「まだ対応していません」で止める
  */
 const CPP_UNSUPPORTED = {
-  BaseClassClause: ['クラスの継承（class B : public A）', 'derived classes'],
-  virtual: ['仮想関数（virtual）', 'virtual functions'],
   friend: ['friend', 'friend declarations'],
   OperatorName: ['演算子の多重定義（operator+ など）', 'operator overloading'],
   TemplateDeclaration: ['テンプレートの定義（template <…>）', 'templates'],
@@ -1083,6 +1102,24 @@ class Converter {
     } else {
       st = struct(null);
     }
+    // 継承（class Dog : public Animal。Phase 7）：public の単一継承だけ
+    const baseClause = kids(s).find(k => k.name === 'BaseClassClause');
+    let base = null;
+    if (baseClause) {
+      const bk = kids(baseClause);
+      const names = bk.filter(k => k.name === 'TypeIdentifier' || k.name === 'ScopedTypeIdentifier');
+      if (names.length !== 1) throw ctx.unsupported('多重継承（基底クラスを 2 つ以上書くこと）', baseClause.from, 'multiple inheritance');
+      if (bk.some(k => text(ctx, k) === 'virtual')) throw ctx.unsupported('仮想継承（virtual の基底クラス）', baseClause.from, 'virtual base classes');
+      const acc = bk.find(k => k.name === 'Access');
+      const access = acc ? text(ctx, acc) : isClass ? 'private' : 'public';
+      if (access !== 'public') throw ctx.unsupported(`${access} の継承（public で継承します）`, (acc ?? baseClause).from, `${access} inheritance`);
+      const bname = text(ctx, names[0]);
+      base = ctx.typedefs.get(bname);
+      if (!base?.fields) {
+        throw ctx.syntaxError(base ? `クラス ${bname} は、まだ中身が定義されていません（基底クラスは先に定義します）` : `基底クラス ${bname} がありません`, names[0].from,
+          base ? `invalid use of incomplete type 'struct ${bname}'` : `expected class-name before '{' token`);
+      }
+    }
     if (list) {
       if (st.fields) throw ctx.syntaxError(`struct ${st.tag} の定義が 2 つあります`, s.from, `redefinition of 'struct ${st.tag}'`);
       const fields = [];
@@ -1104,9 +1141,15 @@ class Converter {
           // メンバー関数の宣言（本体はクラスの外）
           const fk = kids(fd);
           const di = fk.findIndex(k => k.name === 'FunctionDeclarator');
-          const ret = di === 0 ? T.void : this.baseType(fk.slice(0, di));
+          // virtual（仮想関数）・override・= 0（純粋仮想関数。Phase 7）
+          const specs = fk.slice(0, di).filter(k => k.name !== 'virtual');
+          const ret = specs.length === 0 ? T.void : this.baseType(specs);
           const d = this.declarator(fk[di], ret);
-          cls.protos.push({ name: d.name, ctype: d.type, params: d.params, access, loc: ctx.pm.loc(fd.from) });
+          const pure = /=\s*0\s*;\s*$/.test(text(ctx, fd));   // = 0（の = は木の節にならない）
+          cls.protos.push({
+            name: d.name, ctype: d.type, params: d.params, access, loc: ctx.pm.loc(fd.from),
+            virtual: fk.some(k => k.name === 'virtual') || pure, pure, override: /\b(override|final)\b/.test(text(ctx, fk[di])),
+          });
           cls.access.set(d.name, access);
           continue;
         }
@@ -1124,8 +1167,22 @@ class Converter {
           if (cls) cls.access.set(name, access);
         }
       }
-      defineStruct(st, fields);
-      if (cls && !fields.length) st.size = 1;   // C++ の空のクラスの大きさは 1（別々のオブジェクトが別の場所になるように）
+      // 仮想関数のあるクラス（Phase 7）：先頭に仮想関数の表へのポインタ（8 バイト）がある
+      st.polymorphic = !!cls && (cls.methods.some(m => m.virtual) || cls.protos.some(p => p.virtual) || !!base?.polymorphic);
+      if (st.polymorphic && base && !base.polymorphic) {
+        throw ctx.unsupported('仮想関数のないクラスを基底にして、派生クラスで仮想関数を足すこと（基底クラスにも virtual の関数を書きます）', s.from, 'adding virtual functions to a class with a non-polymorphic base');
+      }
+      if (base) {
+        for (const f of fields) {
+          if (base.fields.some(b => b.name === f.name)) throw ctx.unsupported(`基底クラスと同じ名前のフィールド（${f.name}）`, list.from, 'a field with the same name as a base class field');
+        }
+        cls.base = base;
+        defineDerived(st, base, fields, isPodLayout(base));
+      } else {
+        defineStruct(st, fields, st.polymorphic ? 8 : 0);
+        for (const f of st.fields) f.owner = st;
+        if (cls && !fields.length && !st.polymorphic) st.size = 1;   // C++ の空のクラスの大きさは 1（別々のオブジェクトが別の場所になるように）
+      }
       if (cls) this.pendingMethods.push(...cls.methods);
     }
     return st;
@@ -1141,11 +1198,14 @@ class Converter {
     const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator', 'ReferenceDeclarator'].includes(k.name));
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
-    const ret = di === 0 ? T.void : this.baseType(ks.slice(0, di));
+    const specs = ks.slice(0, di).filter(k => k.name !== 'virtual');   // virtual は型ではない（仮想関数。Phase 7）
+    const ret = specs.length === 0 ? T.void : this.baseType(specs);
     const d = this.declarator(ks[di], ret);
     const name = d.name;
     const isCtor = name === owner.tag, isDtor = name === `~${owner.tag}`;
-    if (di === 0 && !isCtor && !isDtor) throw ctx.syntaxError('関数の戻り値の型がありません', n.from, `ISO C++ forbids declaration of '${name}' with no type`);
+    const virt = ks.slice(0, di).some(k => k.name === 'virtual');
+    const override = /\b(override|final)\b/.test(text(ctx, ks[di]));
+    if (specs.length === 0 && !isCtor && !isDtor) throw ctx.syntaxError('関数の戻り値の型がありません', n.from, `ISO C++ forbids declaration of '${name}' with no type`);
     // 初期化リスト（: count(0), name(n)）
     const initList = [];
     const fil = ks.find(k => k.name === 'FieldInitializerList');
@@ -1162,7 +1222,7 @@ class Converter {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
       params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
       ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
-      owner, methodName: name, isCtor, isDtor, initList, access,
+      owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override,
       body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
     });
   }

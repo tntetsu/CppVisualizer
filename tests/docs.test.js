@@ -107,3 +107,8 @@ test('文書が参照する台帳の番号（XR-NNN）は、台帳にある', { 
   for (const f of docs) for (const [id] of read(f).matchAll(/XR-\d{3}/g)) if (!have.has(id)) missing.add(`${f}: ${id}`);
   assert.deepEqual([...missing], []);
 });
+
+test('台帳の一覧（README.md）が、項目のファイルと合っている（古ければ node cross-repo/index.mjs で作り直す）', { skip: !existsSync(join(LEDGER, 'index.mjs')) && '台帳が手元にない（CI・ほかの PC）' }, async () => {
+  const { updatedReadme } = await import(join(LEDGER, 'index.mjs'));
+  assert.equal(readFileSync(join(LEDGER, 'README.md'), 'utf8'), updatedReadme(LEDGER), '../agentic-coding-notes で node cross-repo/index.mjs を流す');
+});

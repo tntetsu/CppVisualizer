@@ -8,7 +8,7 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS,
+  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -835,6 +835,18 @@ function deleteExpr(node, p, rt, d = 0, cd = 0) {
     throw new CRuntimeError('bad-free', `${how} で確保した領域を ${op} しようとしました（${fix}）`, node.loc,
       `alloc-dealloc-mismatch (${kind === 'malloc' ? 'malloc' : `operator ${kind}`} vs operator ${op})`);
   }
+  // 基底クラスへのポインタで派生クラスのオブジェクトを delete（Phase 7）：デストラクタが virtual なら実際の型から壊す。
+  // virtual でなければ、派生クラスの部分が壊されない（未定義動作）
+  const actual = b.__c.ctype;
+  if (!node.isArray && isStruct(p.to) && isStruct(actual) && actual !== p.to && isBaseOf(p.to, actual)) {
+    if (!p.to.virtualDtor) {
+      throw new CRuntimeError('other', `基底クラス ${p.to.tag} へのポインタで、${actual.tag} のオブジェクトを delete しました。${p.to.tag} のデストラクタが virtual でないので、${actual.tag} の部分が壊されません（virtual ~${p.to.tag}() と書きます）`, node.loc,
+        `deleting object of polymorphic class type '${p.to.tag}' which has non-virtual destructor might cause undefined behavior`);
+    }
+    destroy(makePtr(b, 0, actual), actual, rt, d, cd);
+    b.__c.freed = true;
+    return undefined;
+  }
   if (node.dtorType) {   // デストラクタ（new[] なら後ろの要素から）
     const t = node.dtorType;
     const n = node.isArray ? b.length : 1;
@@ -1285,7 +1297,35 @@ function thisOf(env) {
 
 /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
 function hasDtor(st) {
-  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type)));
+  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type)) || hasDtor(st.base));
+}
+
+/** オブジェクトの実際の型（仮想関数の呼び分け。作っている途中・壊している途中は、動いているコンストラクタ・デストラクタのクラス） */
+const dynamicType = (obj) => obj.__c.dyn ?? obj.__c.ctype;
+
+/** 仮想関数の呼び分けに使う型を決める（コンストラクタ・デストラクタの始まり、基底クラスを作り終えた所。Phase 7） */
+function setDynamic(p, st) {
+  if (!st.polymorphic) return;
+  const obj = locate(makePtr(p.base, p.offset, st), st, null).get();
+  if (obj?.__c) obj.__c.dyn = st;
+}
+
+/** 既定のコンストラクタ（引数なしで呼べるもの）。なければ null */
+const defaultCtor = (st) => st?.cls?.ovs.get(st.tag)?.find(ov => (ov.params ?? []).every(p => p.defaultArg)) ?? null;
+
+/**
+ * 基底クラスの部分を作る（Phase 7）：既定のコンストラクタがあれば呼ぶ（site：コンパイラが作るコンストラクタの中からなら implicit）。
+ * コンストラクタのない基底クラスは、そのフィールドのクラスのオブジェクトだけを作る
+ */
+function constructBase(thisPtr, st, rt, d, cd, site) {
+  const bp = makePtr(thisPtr.base, thisPtr.offset, st.base);
+  const def = defaultCtor(st.base);
+  if (def) {
+    const fn = rt.functions.get(def.key);
+    callFunction(fn, argValues([], fn, (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd), rt, d, cd, null, null, bp, site);
+  } else {
+    initMembersDefault(locate(makePtr(thisPtr.base, thisPtr.offset, thisPtr.to), thisPtr.to, null).get(), st.base, rt, d, cd, site === 'implicit', thisPtr.offset);
+  }
 }
 
 /** 引数の値（参照の引数・変換・省いた引数の既定値） */
@@ -1312,12 +1352,15 @@ function unconstructStrings(box, st) {
  * コンストラクタのないクラス：フィールドのクラスのオブジェクトだけ、既定のコンストラクタで作る。
  * implicit：コンパイラが作るコンストラクタの中からの呼び出し（フレームに印。gdb はその中に入らないので、比べるときに外す）
  */
-function initMembersDefault(box, st, rt, d, cd, implicit = true) {
+function initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
+  if (st.base) constructBase(makePtr(box, baseOff, st), st, rt, d, cd, implicit ? 'implicit' : null);
+  setDynamic(makePtr(box, baseOff, st), st);
   for (const f of st.fields) {
+    if ((f.owner ?? st) !== st) continue;   // 基底クラスのフィールドは、基底クラスが作る
     if (!isStruct(f.type) || !f.type.cls) continue;
     const ctors = f.type.cls.ovs.get(f.type.tag);
     const def = ctors?.find(ov => (ov.params ?? []).every(p => p.defaultArg));
-    const p = makePtr(box, f.offset, f.type);
+    const p = makePtr(box, baseOff + f.offset, f.type);
     const fbox = locate(p, f.type, null).get();
     if (def) callFunction(rt.functions.get(def.key), argValues([], rt.functions.get(def.key), (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd), rt, d, cd, null, null, p, implicit ? 'implicit' : null);
     else initMembersDefault(fbox, f.type, rt, d, cd, implicit);
@@ -1337,7 +1380,17 @@ function initMembers(fn, fenv, thisPtr, rt, d, cd) {
     callFunction(ctor, argValues(del.args, ctor, del.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, del.loc, null, thisPtr);
     return;
   }
+  // 基底クラスを先に作る（: Animal(4) と書いたらそのコンストラクタ、書かなければ既定のコンストラクタ。Phase 7）
+  if (st.base) {
+    const bi = fn.initList.find(x => x.baseInit);
+    if (bi?.ctor) {
+      const ctor = rt.functions.get(bi.ctor);
+      callFunction(ctor, argValues(bi.args, ctor, bi.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, bi.loc, null, makePtr(thisPtr.base, thisPtr.offset, st.base));
+    } else constructBase(thisPtr, st, rt, d, cd, null);
+    setDynamic(thisPtr, st);   // 基底クラスを作り終えた：ここからは自分のクラスの仮想関数を呼ぶ
+  }
   for (const f of st.fields) {
+    if ((f.owner ?? st) !== st) continue;   // 基底クラスのフィールドは、基底クラスのコンストラクタが初期化した
     const it = fn.initList.find(x => x.field === f);
     const p = makePtr(thisPtr.base, thisPtr.offset + f.offset, f.type);
     if (isStruct(f.type) && f.type.cls) {
@@ -1372,8 +1425,11 @@ function destroy(p, st, rt, d, cd, site = null) {
 /** デストラクタの本体のあと：フィールドのオブジェクトを、宣言の逆の順に壊す */
 function destroyMembers(p, st, rt, d, cd, implicit = false) {
   for (const f of [...st.fields].reverse()) {
+    if ((f.owner ?? st) !== st) continue;
     if (hasDtor(f.type)) destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null);
   }
+  // 最後に基底クラスの部分を壊す（作った逆の順。Phase 7）
+  if (hasDtor(st.base)) destroy(makePtr(p.base, p.offset, st.base), st.base, rt, d, cd, implicit ? 'implicit' : null);
 }
 
 /** スコープの終わり：作ったオブジェクトを、作った逆の順に壊す（return で写さずに返したものは除く） */
@@ -1428,7 +1484,7 @@ function construct(node, env, rt, d, cd) {
 /** obj.f()・p->f()・メンバー関数の中の f() */
 function methodCallRt(node, env, rt, d, cd) {
   const m = node.method;
-  const fn = rt.functions.get(m.key);
+  let fn = rt.functions.get(m.key);
   let thisPtr;
   if (!m.obj) thisPtr = thisOf(env);
   else if (m.arrow) {
@@ -1439,7 +1495,17 @@ function methodCallRt(node, env, rt, d, cd) {
     const v = rv(m.obj, env, rt, d, cd);
     thisPtr = makePtr(v, 0, m.owner);
   }
-  rt.recorder.record(node.callee, env, d, cd, () => fnValue(m.key, rt));
+  // 仮想関数：オブジェクトの実際の型（作っている途中・壊している途中なら、そのコンストラクタ・デストラクタのクラス）の表から選ぶ（Phase 7）
+  let key = m.key;
+  if (m.vsig) {
+    const obj = locate(thisPtr, m.owner, node.loc).get();
+    key = dynamicType(obj).vtable?.get(m.vsig);
+    fn = key && rt.functions.get(key);
+    if (!fn) throw new CRuntimeError('other', '純粋仮想関数（= 0）を呼び出しました（作っている途中か、壊している途中のオブジェクトです）', node.loc, 'pure virtual method called');
+  }
+  // 基底クラスのメンバー関数：this はそのクラスへのポインタ（Phase 7）
+  if (thisPtr && isPtr(thisPtr) && thisPtr.to !== fn.owner) thisPtr = makePtr(thisPtr.base, thisPtr.offset, fn.owner);
+  rt.recorder.record(node.callee, env, d, cd, () => fnValue(key, rt));
   const args = argValues(node.arguments, fn, node.defaultArgs ?? [], env, rt, d, cd);
   const r = callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
   if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
@@ -1893,6 +1959,7 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   // 一時的なオブジェクトの一覧は呼び出しごと（呼んだ側の文の一時的なオブジェクトを、呼ばれた側の文の終わりで壊さない）
   const savedTemps = rt.temps;
   rt.temps = [];
+  if ((fn.isCtor || fn.isDtor) && thisPtr) setDynamic(thisPtr, fn.owner);   // 作っている・壊しているクラス（Phase 7）
   try {
     if (fn.isCtor) initMembers(fn, fenv, thisPtr, rt, depth + 1, callDepth + 1);
     try {

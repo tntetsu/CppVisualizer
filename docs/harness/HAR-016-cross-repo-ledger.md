@@ -29,3 +29,7 @@
 - `tests/harness.test.js`：一時ディレクトリの台帳で、関係する `open` の項目だけが出ること、台帳がなければ何も出ないこと。heredoc のメッセージの「test:dom」で通り、ないと止まること
 - `tests/docs.test.js`：番号を書き足す前の報告書・ADR で失敗した（6 行）
 - `npm run mutation:check`
+
+## 追記（2026-11-30）：一覧
+
+利用者から、台帳に一覧が欲しいと言われた。手で書く一覧は古くなるので、各項目のファイルの先頭（`id`・`title`・`owner`・`status`・`found`）から作るスクリプト `../agentic-coding-notes/cross-repo/index.mjs` を置き、台帳の README.md の印の間に書き込むようにした（まだの項目を先に）。項目を足した・閉じたら `node cross-repo/index.mjs` を流す。`tests/docs.test.js` が、一覧が項目のファイルと合っているかを調べる（台帳が手元にあるときだけ）。項目の状態を書き換えると失敗することを確かめた。
