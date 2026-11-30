@@ -8,11 +8,11 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 
 ### 今の状態
 
-- **Phase 9（`operator()`。ADR-014、[phase9-report.md](phase9-report.md)）は済み・コミット済み。push・公開はまだ**（利用者の確認を取ってから。エンジンの変更なので、公開するならワークフローを手動で実行する）
-- 途中で直したこと：g++ の文面の `bool`（`_Bool` と書いていた）、HAR-022（文書だけのコミット `336f4c1` で CI が失敗していた。文書を変えたコミットの前に hook が文書のテストを流す。**push すると CI が直る**）、HAR-023（道具のポートがふさがっていたら次のポートを使う。利用者の指摘）
+- **Phase 9（`operator()`。ADR-014、[phase9-report.md](phase9-report.md)）は済み・push・公開済み**（公開したサイトで `26_functor.cpp` を実行し、エラー 0 件を確かめた）
+- 途中で直したこと：g++ の文面の `bool`（`_Bool` と書いていた）、HAR-022（文書だけのコミット `336f4c1` で CI が失敗していた。文書を変えたコミットの前に hook が文書のテストを流す。Phase 9 の push で CI は直った）、HAR-023（道具のポートがふさがっていたら次のポートを使う。利用者の指摘）
 - ゲート：全テスト・`coverage:check`・`test:dom`（59 本すべて同じ）・わざと壊す確認（mutation、68 通り）は通した
 - **JavaVisualizer のセッションが同時に作業中**（ハーネスを写している）。向こうのリポジトリは書き換えない。ポートのぶつかりは台帳 XR-010（こちらの側は直した。向こうも `serve-free.mjs` を写せば直る）
-- agentic-coding-notes：台帳 XR-010 をコミット済み、push はまだ
+- agentic-coding-notes：台帳 XR-010 も push 済み
 
 ### 次のセッションの最初にやること
 
