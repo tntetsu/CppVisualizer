@@ -57,7 +57,9 @@ Not supported yet: casts to pointer-to-function types, pointers to arrays, varia
 
 **C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort` (also with a comparison function or lambda, called in the same order as libstdc++), `reverse`, `max`, `min` and `swap` from `<algorithm>`, lambda expressions (captures `[x]`, `[&x]`, `[=]`, `[&]`), classes (`public`/`private`/`protected`, member functions, constructors, destructors), inheritance and virtual functions (`virtual`, `override`, pure virtual functions, virtual destructors), operator overloading (`+`, `==`, `<`, `+=`, `cout << obj` and so on), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
 
-Not supported yet: multiple inheritance, overloading `operator[]` and `operator=`, functions returning references, template definitions, `mutable` lambdas and lambdas with `auto` parameters, code that uses iterators, other containers such as `set`.
+Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[]`, `operator=`, `++`) are also supported.
+
+Not supported yet: multiple inheritance, overloading `operator()`, template definitions, `mutable` lambdas and lambdas with `auto` parameters, code that uses iterators, other containers such as `set`.
 
 ## Running locally
 

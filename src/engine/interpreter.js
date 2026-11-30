@@ -431,6 +431,8 @@ function store(p, type, v, loc) {
 /** 左辺値の式の場所（ポインタ）。中の式（添字など）は評価して記録する */
 function addrOf(node, env, rt, d, cd) {
   const ev = (n) => rv(n, env, rt, d, cd);
+  // 参照を返す関数の呼び出し（first(v) = 5・v[i] = 5・(a += b)。Phase 8）：返した参照の場所
+  if (node.refReturn) return (node.opCall ? callOperator(node, env, rt, d, cd) : call(node, env, rt, d, cd)).ptr;
   switch (node.type) {
     case 'Identifier': {
       if (node.thisField) {   // メンバー関数の中のフィールド（this->count）
@@ -661,6 +663,12 @@ function _eval(node, env, rt, depth, callDepth) {
     case 'ReturnStatement': {
       const fn = env.fn;
       if (!node.argument) return new ReturnSignal(undefined);
+      // 参照を返す関数（Phase 8）：値でなく、変数の場所（参照）を返す
+      if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {
+        const ref = refTo(node.argument, fn.returnType, env, rt, d, callDepth);
+        destroyTemps(rt, d, callDepth);
+        return new ReturnSignal(ref);
+      }
       const v = val(node.argument);
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
       // 関数のローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
@@ -693,7 +701,7 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'MemberExpression':
     case 'UnaryExpression':
-      if (node.opCall) return callOperator(node, env, rt, d, callDepth);   // -v（operator-。Phase 7c）
+      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // -v（operator-。Phase 7c）・v[i]（Phase 8）
       if (node.type === 'UnaryExpression' && node.operator === '*' && isFunc(node.ctype)) return fnTarget(val(node.argument), node.loc);   // (*f)：指す関数
       if (node.type === 'MemberExpression' || node.operator === '*') {
         return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);
@@ -701,7 +709,7 @@ function _eval(node, env, rt, depth, callDepth) {
       return unary(node, env, rt, d, callDepth);
 
     case 'BinaryExpression':
-      if (node.opCall) return callOperator(node, env, rt, d, callDepth);   // a + b・cout << v（演算子の多重定義。Phase 7c）
+      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // a + b・cout << v（演算子の多重定義。Phase 7c）
       if (node.stream) return streamOp(node, env, rt, d, callDepth);
       return binary(node, val(node.left), val(node.right), node.loc);
 
@@ -717,7 +725,7 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'AssignmentExpression': {
-      if (node.opCall) return callOperator(node, env, rt, d, callDepth);   // a += b（operator+=。Phase 7c）
+      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // a += b（operator+=。Phase 7c）・a = b（Phase 8）
       const p = addrOf(node.left, env, rt, d, callDepth);
       const lt = node.left.ctype;
       if (node.operator === '=') {
@@ -733,6 +741,7 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'UpdateExpression': {
+      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // ++v・v++（operator++。Phase 8）
       const p = addrOf(node.argument, env, rt, d, callDepth);
       const t = node.argument.ctype;
       const old = load(p, t, node.loc);
@@ -759,7 +768,7 @@ function _eval(node, env, rt, depth, callDepth) {
       return v;
     }
 
-    case 'CallExpression': return call(node, env, rt, d, callDepth);
+    case 'CallExpression': return refValue(node, call(node, env, rt, d, callDepth));
     case 'NewExpression': return newExpr(node, env, rt, d, callDepth);
     case 'DeleteExpression': return deleteExpr(node, val(node.argument), rt, d, callDepth);
   }
@@ -1318,6 +1327,11 @@ function setDynamic(p, st) {
   if (!st.polymorphic) return;
   const obj = locate(makePtr(p.base, p.offset, st), st, null).get();
   if (obj?.__c) obj.__c.dyn = st;
+}
+
+/** 参照を返す関数の呼び出しの値：参照の先の値（Phase 8） */
+function refValue(node, r) {
+  return node.refReturn && r?.__type__ === 'CRef' ? load(r.ptr, r.to, node.loc) : r;
 }
 
 /** fn の中の式の評価を、トレースに記録しない（コンパイラが作るコードの中。値だけを求める） */
@@ -2013,6 +2027,7 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
     }
   }
   fn.params.forEach((p, i) => {
+    if (!p.name) return;   // 名前のない引数（operator++(int) の int。C++）：変数にしない
     declareVar(fenv, p.name, p.ctype, rt, 'uninit');
     if (isStruct(p.ctype) || isVector(p.ctype) || isMap(p.ctype)) assignAggregate(fenv.bindings.get(p.name), args[i]);
     else fenv.bindings.set(p.name, args[i]);

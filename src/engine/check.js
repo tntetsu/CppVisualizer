@@ -187,7 +187,7 @@ class Checker {
     this.checkArgs(args, pick.type, pick.params, name);   // 演算子の関数には既定値の引数を書けない（C++ の決まり）
     e.opCall = { key: pick.key ?? name, owner, obj: owner ? operands[0] : null, args };
     if (isStruct(pick.type.ret) && this.needsDtor(pick.type.ret)) e.tempDtor = true;
-    return isRef(pick.type.ret) ? pick.type.ret.to : pick.type.ret;
+    return this.callResult(e, pick.type.ret);
   }
 
   /** メンバーを使えるか（private：宣言したクラスの中だけ。protected：そのクラスと派生クラスの中だけ） */
@@ -424,7 +424,7 @@ class Checker {
     // 仮想関数：呼ぶ関数は、実行するときにオブジェクトの実際の型の表から選ぶ（Animal::speak() と書いたら選ばない。Phase 7）
     if (ov.virtual && !e.callee.qualifier) e.method.vsig = vsig(name, ov.type);
     if (isStruct(ov.type.ret) && this.needsDtor(ov.type.ret)) e.tempDtor = true;
-    return ov.type.ret;
+    return this.callResult(e, ov.type.ret);
   }
 
   /**
@@ -504,11 +504,6 @@ class Checker {
   }
 
   functionDef(fn) {
-    if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {   // ostream& は返せる（operator<<。Phase 7c）
-      const err = this.error('参照を返す関数は、まだ対応していません', fn, 'functions returning references are not supported yet');
-      err.unsupported = true;
-      throw err;
-    }
     this.fn = fn;
     this.scopes.push(new Map());
     for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam }, p);
@@ -680,6 +675,20 @@ class Checker {
           return;
         }
         const ret = this.fn.returnType;
+        if (isRef(ret) && !isStream(ret.to)) {   // 参照を返す関数（Phase 8）：return のあとは、関数が終わっても残る変数
+          if (!s.argument) throw this.error(`関数 ${this.fn.id.name} は参照を返す関数です（return のあとに変数を書きます）`, s, "'return' with no value, in function returning non-void");
+          if (s.argument.ctype === undefined) this.expr(s.argument);
+          const b = s.argument.binding;
+          if (s.argument.type === 'Identifier' && b?.local && !b.isStatic && !isRef(b.type)) {
+            throw this.error(`関数の中の変数 ${s.argument.name} への参照を返しています。関数が終わると ${s.argument.name} はなくなります（値で返すか、関数の外の変数を返します）`, s.argument,
+              `reference to local variable '${s.argument.name}' returned`);
+          }
+          s.argument.refBind = this.bindRef(s.argument, ret, s.argument);
+          if (s.argument.refBind === 'temp') {
+            throw this.error('一時的な値への参照を返しています。関数が終わるとその値はなくなります（値で返します）', s.argument, 'returning reference to temporary');
+          }
+          return;
+        }
         if (s.argument && isRef(ret) && isStream(ret.to)) {   // return os;（ostream& を返す。Phase 7c）
           if (!isStream(this.rvalue(s.argument))) throw this.error('ostream & を返す関数は、ストリーム（os・cout）を返します', s, `invalid initialization of reference of type 'std::ostream&'`);
           return;
@@ -972,6 +981,10 @@ class Checker {
         e.object.postfixOperand = true;   // 値を見せるときにかっこを付ける（ADR-006。interpreter.js の CRecorder）
         if (e.computed) {
           let a = this.rvalue(e.object);
+          if (isStruct(a) && a.cls && this.ast.lang === 'cpp') {   // v[i]（operator[]。Phase 8）
+            this.rvalue(e.property);
+            return this.operatorCall(e, '[]', [e.object, e.property]);
+          }
           if (isMap(a)) {   // m[k]（キーがなければ足す。ADR-009 の追記 5c）
             this.initializer(e.property, a.key, e);
             e.mapIndex = true;
@@ -1116,13 +1129,17 @@ class Checker {
       case 'UpdateExpression': {
         if (!e.prefix) e.argument.postfixOperand = true;
         const t = this.lvalue(e.argument, e.operator);
+        if (isStruct(t) && t.cls && this.ast.lang === 'cpp') {   // ++v・v++（operator++()・operator++(int)。Phase 8）
+          const dummy = { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range };
+          return this.operatorCall(e, e.operator, e.prefix ? [e.argument] : [e.argument, dummy]);
+        }
         if (!isArith(t) && !isPointer(t)) throw this.error(`${e.operator} は数かポインタの変数に付けます`, e, `wrong type argument to ${e.operator === '++' ? 'increment' : 'decrement'}`);
         return t;
       }
       case 'AssignmentExpression': {
         const lt = this.lvalue(e.left, e.operator);
         const rt = this.rvalue(e.right);
-        if (e.operator !== '=' && this.ast.lang === 'cpp') {   // a += b（operator+=。Phase 7c）
+        if (this.ast.lang === 'cpp' && (e.operator !== '=' || (isStruct(lt) && lt.cls && this.methodOwner(lt, 'operator=')))) {   // a += b（operator+=。Phase 7c）・a = b（operator=。Phase 8）
           const oc = this.operatorCall(e, e.operator, [e.left, e.right]);
           if (oc) return oc;
         }
@@ -1312,9 +1329,18 @@ class Checker {
     e.compare.params = ft.params;
   }
 
+  /**
+   * 呼び出しの結果の型（Phase 8。参照を返す関数）：参照を返すなら、呼び出しは参照の先の変数（左辺値）になる。
+   * ostream & を返す関数（operator<<）は、これまでどおりストリームの値
+   */
+  callResult(e, ret) {
+    if (isRef(ret) && !isStream(ret.to)) { e.refReturn = true; e.lvalue = true; return ret.to; }
+    return isRef(ret) ? ret.to : ret;
+  }
+
   /** sort で並べるクラス：コピーのコンストラクタ・デストラクタを書いたクラスは、ライブラリが作るコピーの呼び出しを本物どおりに見せられない */
   sortableClass(e, elem) {
-    if (isStruct(elem) && (this.needsDtor(elem) || this.ctorsOf(elem)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, elem)))) {
+    if (isStruct(elem) && (this.needsDtor(elem) || this.methodOwner(elem, 'operator=') || this.ctorsOf(elem)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, elem)))) {
       const err = this.error(`コピーのコンストラクタ・デストラクタのあるクラス（${typeName(elem)}）の sort は、まだ対応していません`, e, `std::sort of a class with a user-declared copy constructor or destructor is not supported yet`);
       err.unsupported = true;
       throw err;
@@ -1621,7 +1647,7 @@ class Checker {
         e.defaultArgs = this.checkArgs(e.arguments, ft, ov.params, e.callee.name);
         this.callAt = null;
         if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
-        return ft.ret;
+        return this.callResult(e, ft.ret);
       }
     }
     if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
@@ -1653,7 +1679,7 @@ class Checker {
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
     const ff = FORMAT_FUNCS[e.callee.builtin];
     if (ff && e.arguments[ff.fmt]?.isString) this.formatArgs(e, ff);
-    return ft.ret;
+    return this.callResult(e, ft.ret);
   }
 }
 

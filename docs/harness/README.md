@@ -54,6 +54,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [016](HAR-016-cross-repo-ledger.md) | 他のリポジトリに回した課題が報告書の一文で終わっていた。hook が heredoc のコミットのメッセージを読んでいなかった | 台帳（`../agentic-coding-notes/cross-repo/`）・SessionStart の hook `cross-repo-ledger.py`・`tests/docs.test.js` の決まり、`commit-gate.py` の修正 | 済み |
 | [017](HAR-017-esbuild-server-left-running.md) | 画面の回帰テストが終わったあとも esbuild の配信のサーバーが残り、ポートとパイプを握って `npm run test:dom \| tail` が終わらなかった | `capture-dom.mjs`・`site-dom-compare.mjs`・`js-dom-compare.mjs` が抜ける前にサーバーを止める、`tests/harness.test.js` | 済み |
 | [018](HAR-018-unsequenced-calls-in-cases.md) | 本物と比べるケースに、引数の中で 2 つの関数を呼ぶ式（評価の順が未規定）を 2 度書き、gdb との比較が失敗した | `tests/eval-order.test.js`（比べるプログラムの構文木を調べる） | 済み |
+| [019](HAR-019-manual-language-drift.md) | マニュアルの日本語版だけ、「まだ使えないもの」の直し漏れが残ったまま公開した | `tests/manual.test.js`（使える範囲の表の各行のコードが日本語版と英語版で同じ） | 済み |
 
 ## エージェントが使う道具
 

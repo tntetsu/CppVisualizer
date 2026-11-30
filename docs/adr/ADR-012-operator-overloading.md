@@ -36,4 +36,4 @@ cout << 1 << endl;          // 例 5：式評価で endl を endl と書く（�
 
 ## 影響
 
-- 参照を返す関数（`Vec &operator+=`・`int &operator[]`）は、まだ使えない（このリポジトリで直す）。`operator+=` は `void` か値を返す形で書く
+- 参照を返す関数（`Vec &operator+=`・`int &operator[]`）は、まだ使えない（このリポジトリで直す。ADR-013 で済み）

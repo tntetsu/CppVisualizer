@@ -884,9 +884,10 @@ export function parse(source, { lang = 'c' } = {}) {
   };
 }
 
-/** 多重定義できる演算子（Phase 7c。ADR-012）。[]・()・=・++ などは、参照を返す関数がまだ使えないので扱わない */
+/** 多重定義できる演算子（Phase 7c・8。ADR-012）。() は関数オブジェクト（gdb の道具がラムダ式と見分けられない）、型変換はまだ */
 export const OVERLOADABLE = new Set(['operator+', 'operator-', 'operator*', 'operator/', 'operator%', 'operator==', 'operator!=', 'operator<', 'operator>',
-  'operator<=', 'operator>=', 'operator+=', 'operator-=', 'operator*=', 'operator/=', 'operator<<', 'operator!']);
+  'operator<=', 'operator>=', 'operator+=', 'operator-=', 'operator*=', 'operator/=', 'operator<<', 'operator!',
+  'operator[]', 'operator=', 'operator++', 'operator--']);   // [] = ++ --：参照を返す関数（Phase 8）
 
 /**
  * 配置のうえで C の構造体と同じ単純なクラスか（g++ の「レイアウトのための POD」）：基底クラス・仮想関数・コンストラクタ・

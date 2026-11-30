@@ -694,3 +694,24 @@ test('ADR-011 例 11：C の構造体のフィールドに初期値を書くと�
   assert.match(e.message, /C の構造体のフィールドには初期値を書けません/);
   assert.equal(e.gcc, "expected ':', ',', ';', '}' or '__attribute__' before '=' token");
 });
+
+// ── ADR-013：参照を返す関数（Phase 8） ────────────────────────────────────────
+
+test('ADR-013 例 1：参照を返す関数の呼び出しは、返した変数そのもの（first(v) = 10 で v[0] が変わる。int &r = larger(a, b) は a か b を指す）', () => {
+  const pre = '#include <vector>\nint &first(vector<int> &v) {\n    return v[0];\n}\nint &larger(int &a, int &b) {\n    if (a > b) {\n        return a;\n    }\n    return b;\n}';
+  const src = cppProg('    vector<int> v = {1, 2};\n    first(v) = 10;\n    int a = 3;\n    int b = 7;\n    int &r = larger(a, b);\n    r = 100;\n    cout << v[0] << " " << b << endl;', pre);
+  assert.equal(cppOut(src), '10 100\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const last = dbg.trace.findLast(e => e.frameEnvs.at(-1)?.r);
+  assert.equal(vm.pointer(last.frameEnvs.at(-1).r).variable, 'b');
+});
+
+test('ADR-013 例 2：Vec &operator+=（return *this）・int &operator[]・operator=・++ を書ける', () => {
+  const pre = 'class Vec {\n    int x;\npublic:\n    Vec(int a) : x(a) {}\n    Vec &operator+=(const Vec &o) {\n        x += o.x;\n        return *this;\n    }\n    int &operator[](int i) {\n        return x;\n    }\n    Vec &operator++() {\n        x++;\n        return *this;\n    }\n};';
+  assert.equal(cppOut(cppProg('    Vec p(1);\n    Vec q(10);\n    (p += q) += q;\n    p[0] = p[0] * 2;\n    ++++p;\n    cout << p[0] << endl;', pre)), '44\n');
+});
+
+test('ADR-013 例 3：関数の中の変数・一時的な値への参照を返すと止める（g++ は警告。使うと結果が決まらない）', () => {
+  assert.equal(cppError(cppProg('    int y = bad();', 'int &bad() {\n    int x = 1;\n    return x;\n}')).gcc, "reference to local variable 'x' returned");
+  assert.equal(cppError(cppProg('    int y = tmp(1);', 'const int &tmp(int a) {\n    return a + 1;\n}')).gcc, 'returning reference to temporary');
+});

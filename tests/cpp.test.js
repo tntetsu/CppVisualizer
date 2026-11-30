@@ -16,9 +16,9 @@ const unsupported = (src) => {
   assert.fail('止まらなかった');
 };
 
-test('まだ対応していない：参照を返す関数', () => {
-  const e = unsupported(prog('    int x = 1;\n    first(x) = 2;\n    cout << x << endl;', 'int &first(int &a) {\n    return a;\n}'));
-  assert.match(e.message, /参照を返す関数は、まだ対応していません/);
+test('参照を返す関数（Phase 8 で対応）：呼び出しに代入すると、参照の先の変数が変わる', () => {
+  const r = runC(prog('    int x = 1;\n    first(x) = 2;\n    cout << x << endl;', 'int &first(int &a) {\n    return a;\n}'), { lang: 'cpp' });
+  assert.equal(Buffer.from(r.stdout).toString(), '2\n');
 });
 
 test('まだ対応していない：using namespace std; のほかの using', () => {
@@ -27,13 +27,13 @@ test('まだ対応していない：using namespace std; のほかの using', ()
 });
 
 // 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
-test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・operator[]・テンプレート・名前空間', () => {
+test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・operator()・テンプレート・名前空間', () => {
   const cases = [
     ['class A {\npublic:\n    int x;\n};\nclass C {\npublic:\n    int z;\n};\nclass B : public A, public C {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /多重継承（基底クラスを 2 つ以上書くこと） はまだ対応していません/, ': public'],
     ['class A {\npublic:\n    int x;\n};\nclass B : private A {\npublic:\n    int y;\n};', '    B b;\n    b.y = 1;\n    cout << b.y << endl;', /private の継承（public で継承します） はまだ対応していません/, ': private'],
     ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    B b;\n    cout << b.f() << endl;', /仮想関数のないクラスを基底にして、派生クラスで仮想関数を足すこと/, 'class B'],
     ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
-    ['struct A {\n    int v[3];\n    int operator[](int i) const {\n        return v[i];\n    }\n};', '    A a = {{1, 2, 3}};\n    cout << a[1] << endl;', /演算子 operator\[\] の多重定義 はまだ対応していません/, 'operator['],
+    ['struct F {\n    int operator()(int x) const {\n        return x;\n    }\n};', '    F f;\n    cout << f(1) << endl;', /演算子 operator\(\) の多重定義 はまだ対応していません/, 'operator('],
     ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],
 
     ['namespace my {\nint f() {\n    return 1;\n}\n}', '    cout << my::f() << endl;', /名前空間の定義（namespace） はまだ対応していません/, 'namespace my'],
@@ -125,4 +125,16 @@ test('演算子の多重定義の誤り：private の演算子の関数・cout �
   const pre = 'class V {\n    int x;\n    V operator+(const V &o) const {\n        return o;\n    }\npublic:\n    V() : x(1) {}\n};';
   assert.equal(err(prog('    V a;\n    V b = a + a;', pre)).gcc, "'V V::operator+(const V&) const' is private within this context");
   assert.match(err(prog('    vector<int> v = {1};\n    cout << v << endl;', '#include <vector>')).message, /vector<int> の値は cout に書けません/);
+});
+
+test('参照を返す関数の誤り：関数の中の変数・一時的な値への参照（g++ は警告。使うと結果が決まらないので止める。Phase 8）', () => {
+  const err = (src) => { assert.equal(runGpp(src).compileError, null, 'g++ が通さない'); try { runC(src, { lang: 'cpp' }); } catch (e) { return e; } assert.fail('止まらなかった'); };
+  const e1 = err(prog('    int y = bad();\n    cout << y << endl;', 'int &bad() {\n    int x = 1;\n    return x;\n}'));
+  assert.equal(e1.gcc, "reference to local variable 'x' returned");
+  assert.equal(e1.loc.line, 5);
+  const e2 = err(prog('    cout << tmp(2) << endl;', 'const int &tmp(int a) {\n    return a + 1;\n}'));
+  assert.equal(e2.gcc, 'returning reference to temporary');
+  // 名前でない形（配列の要素）：使った所で、終わった関数の変数として止める
+  const e3 = err(prog('    int y = bad();\n    cout << y << endl;', 'int &bad() {\n    int a[2] = {1, 2};\n    return a[0];\n}'));
+  assert.equal(e3.cause?.kind, 'dangling');
 });

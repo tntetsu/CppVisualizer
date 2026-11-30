@@ -63,6 +63,15 @@ for (const site of SITES.filter(s => s.manual)) {
     assert.deepEqual(images(en).map(s => s.split('/').pop()), images(ja).map(s => s.split('/').pop()));
   });
 
+  // 片方の版だけ直し忘れる（HAR-019）：表の行ごとに、書いたコード（<code>…</code>）の並びが同じ
+  test(`マニュアル（${site.id}）：日本語版と英語版で、使える範囲の表の各行に書いたコードが同じ`, () => {
+    const rows = (html) => {
+      const i = html.indexOf('<section id="code">'), j = html.indexOf('</section>', i);
+      return [...html.slice(i, j).matchAll(/<tr><td>(?:(?!<\/tr>)[\s\S])*?<\/tr>/g)].map(m => [...m[0].matchAll(/<code>(.*?)<\/code>/g)].map(c => c[1]).join(' '));
+    };
+    assert.deepEqual(rows(read('en')), rows(read('ja')));
+  });
+
   test(`マニュアル（${site.id}）：サンプルの数が samples.json と合っている`, () => {
     const n = readSamples(site).samples.length;
     assert.match(read('ja'), new RegExp(`${n}種類のサンプルコード`));

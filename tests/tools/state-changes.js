@@ -38,6 +38,19 @@ export function srepr(v, depth = 0, as = null) {
   return String(v);
 }
 
+/** i（呼んだ先から戻った最初のイベント）のあと、同じフレームが別の行へ移る前に、同じ行から次の関数を呼ぶか */
+function callsAgainOnLine(trace, i) {
+  const ev = trace[i], depth = ev.callDepth, line = ev.loc.line, id = ev.callStack.at(-1)?.callId;
+  for (let k = i + 1; k < trace.length; k++) {
+    const t = trace[k];
+    if (t.callDepth < depth) return false;
+    if (t.callDepth > depth) return t.callStack[depth]?.loc?.line === line;   // 呼んだ先の呼び出しの場所の行
+    if (t.callStack.at(-1)?.callId !== id) return false;
+    if (t.phase === 'enter' && t.loc.line !== line) return false;
+  }
+  return false;
+}
+
 /** CDebugger のトレースから、変数の状態の変化の列を作る */
 export function stateChanges(trace) {
   const changes = [];
@@ -71,7 +84,9 @@ export function stateChanges(trace) {
     if (last) lastLeft = { site: frame.site, name: frame.name, key };
     const newLine = ev.phase === 'enter' && lastLine.get(key) !== ev.loc.line;
     if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);
-    if (i > 0 && trace[i - 1].callDepth > ev.callDepth) returnedTo.add(key);
+    // 呼んだ先から戻った所：gdb は、同じ行の中で次の関数を呼ぶなら止まらずにその中まで進む（(p += q) += q; の 1 つ目の
+    // operator+= から戻った所では p の途中の値を見せない。Phase 8）。行の最後なら次の行の始まりで止まる
+    if (i > 0 && trace[i - 1].callDepth > ev.callDepth && !callsAgainOnLine(trace, i)) returnedTo.add(key);
     const returned = returnedTo.has(key);
     if (returned) returnedTo.delete(key);
     if (!(first || leaving || newLine || returned)) continue;
