@@ -53,6 +53,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [015](HAR-015-faster-screen-compare.md) | 兄弟の画面の比較に 1 時間かかっていた（場面ごとに決まった 600 ms 待ち・同じ処理を 3 つの道具に写していた） | `scripts/lib/dom-capture.mjs`（表示が落ち着くまで待つ）・`js-dom-compare.mjs`・`sibling-select.mjs`（比べる言語を選ぶ） | 済み |
 | [016](HAR-016-cross-repo-ledger.md) | 他のリポジトリに回した課題が報告書の一文で終わっていた。hook が heredoc のコミットのメッセージを読んでいなかった | 台帳（`../agentic-coding-notes/cross-repo/`）・SessionStart の hook `cross-repo-ledger.py`・`tests/docs.test.js` の決まり、`commit-gate.py` の修正 | 済み |
 | [017](HAR-017-esbuild-server-left-running.md) | 画面の回帰テストが終わったあとも esbuild の配信のサーバーが残り、ポートとパイプを握って `npm run test:dom \| tail` が終わらなかった | `capture-dom.mjs`・`site-dom-compare.mjs`・`js-dom-compare.mjs` が抜ける前にサーバーを止める、`tests/harness.test.js` | 済み |
+| [018](HAR-018-unsequenced-calls-in-cases.md) | 本物と比べるケースに、引数の中で 2 つの関数を呼ぶ式（評価の順が未規定）を 2 度書き、gdb との比較が失敗した | `tests/eval-order.test.js`（比べるプログラムの構文木を調べる） | 済み |
 
 ## エージェントが使う道具
 

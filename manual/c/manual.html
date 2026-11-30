@@ -177,7 +177,7 @@
       <p>開いた直後は、サンプルのコード（フィボナッチ数列）が入っています。</p>
 
       <h3>サンプルから選ぶ</h3>
-      <p>編集モードのとき、画面上部の<strong>サンプル選択</strong>（プルダウン）から、25種類のサンプルコードを選べます。</p>
+      <p>編集モードのとき、画面上部の<strong>サンプル選択</strong>（プルダウン）から、26種類のサンプルコードを選べます。</p>
       <figure>
         <img src="manual/ja/screen-edit.png" alt="編集モードの画面。上部に編集・実行ボタンとサンプル選択、左にバブルソートのコード" width="1280" height="800" loading="lazy" />
         <figcaption>編集モード（サンプル「Bubble Sort」を選んだところ）</figcaption>
@@ -191,7 +191,7 @@
           <tr><td>ソート（構造体）</td><td>数値のキーでソート、文字列のキーでソート</td></tr>
           <tr><td>数学・アルゴリズム</td><td>ユークリッドの互除法（ループ／再帰）、階乗、フィボナッチ数列（再帰／動的計画法）</td></tr>
           <tr><td>データ構造</td><td>二分木、連結リスト（どちらも <code>malloc</code> と構造体へのポインタで作ります）</td></tr>
-          <tr><td>C</td><td>ポインタ（<code>swap</code>・配列とポインタ）、文字列（<code>char</code> の配列と <code>'\0'</code>）、<code>malloc</code> で確保した配列、構造体、<code>static</code> の変数とグローバル変数、入力（<code>scanf</code>）</td></tr>
+          <tr><td>C</td><td>ポインタ（<code>swap</code>・配列とポインタ）、文字列（<code>char</code> の配列と <code>'\0'</code>）、<code>malloc</code> で確保した配列、構造体、<code>qsort</code> と関数へのポインタ、<code>static</code> の変数とグローバル変数、入力（<code>scanf</code>）</td></tr>
           <tr><td>Study Tasks</td><td>練習用の課題（バグ探し・呼び出し回数・途中状態のトレースなど）</td></tr>
         </tbody>
       </table>
@@ -211,9 +211,9 @@
           <tr><td>型</td><td><code>int</code>・<code>long</code>・<code>short</code>・<code>char</code>・<code>unsigned</code>・<code>double</code>・<code>float</code>・<code>bool</code>、配列（1 次元・2 次元）、ポインタ（ポインタのポインタも）、構造体（<code>struct</code>・<code>typedef</code>）、<code>enum</code>、<code>const</code>。大きさは本物（64 ビットの Linux の <code>gcc</code>）と同じです（<code>int</code> は 4 バイト、<code>long</code> とポインタは 8 バイト）</td></tr>
           <tr><td>文</td><td>変数の宣言と代入（<code>+=</code>・<code>++</code> などを含む）、<code>if</code>／<code>else</code>、<code>while</code>、<code>do</code>／<code>while</code>、<code>for</code>、<code>switch</code>、<code>break</code>／<code>continue</code>、<code>return</code></td></tr>
           <tr><td>式</td><td>算術（整数の割り算・<code>unsigned</code> の折り返しも本物の C と同じ）、比較、<code>&amp;&amp;</code>／<code>||</code>／<code>!</code>、ビット演算・シフト、条件演算子 <code>? :</code>、キャスト、<code>sizeof</code>、<code>&amp;</code>・<code>*</code>・<code>-&gt;</code>・ポインタの足し算と引き算、配列の名前を先頭の要素へのポインタとして使うこと</td></tr>
-          <tr><td>関数</td><td>値渡し・ポインタ渡し、配列を受け取る関数、構造体を受け取る・返す関数、再帰、関数の宣言（プロトタイプ）、関数の中の <code>static</code> の変数、グローバル変数</td></tr>
-          <tr><td>標準ライブラリ</td><td><code>&lt;stdio.h&gt;</code>：<code>printf</code>・<code>puts</code>・<code>putchar</code>・<code>scanf</code>・<code>getchar</code>・<code>fgets</code>（<code>stdin</code> から）・<code>sprintf</code>・<code>snprintf</code><br><code>&lt;stdlib.h&gt;</code>：<code>malloc</code>・<code>calloc</code>・<code>realloc</code>・<code>free</code>・<code>exit</code>・<code>abs</code>・<code>labs</code>・<code>rand</code>・<code>srand</code>・<code>atoi</code>・<code>atof</code><br><code>&lt;string.h&gt;</code>：<code>strlen</code>・<code>strcpy</code>・<code>strncpy</code>・<code>strcat</code>・<code>strcmp</code>・<code>strncmp</code>・<code>strchr</code>・<code>strrchr</code>・<code>strstr</code>・<code>memset</code>・<code>memcpy</code>・<code>memmove</code><br><code>&lt;math.h&gt;</code>：<code>sqrt</code>・<code>pow</code>・<code>fabs</code>・<code>floor</code>・<code>ceil</code>・<code>round</code>・<code>fmod</code>・<code>sin</code>・<code>cos</code>・<code>tan</code>・<code>atan2</code>・<code>exp</code>・<code>log</code>・<code>log10</code><br><code>&lt;ctype.h&gt;</code>：<code>isdigit</code>・<code>isalpha</code>・<code>isalnum</code>・<code>isspace</code>・<code>isupper</code>・<code>islower</code>・<code>toupper</code>・<code>tolower</code><br><code>&lt;time.h&gt;</code>：<code>time</code></td></tr>
-          <tr><td>まだ使えないもの</td><td>関数へのポインタ（<code>qsort</code> など）、配列へのポインタ（<code>int (*p)[3]</code>）、可変長の配列（<code>int a[n]</code>）、<code>union</code>、ビットフィールド、<code>goto</code>、<code>long double</code>、<code>#ifdef</code>・関数の中の <code>#define</code>、<code>#include "…"</code>（自分のヘッダー）、上の表にない標準ライブラリの関数（<code>strtok</code> など）、ファイルの読み書き。使うと「〜はまだ対応していません」というエラーになります</td></tr>
+          <tr><td>関数</td><td>値渡し・ポインタ渡し、配列を受け取る関数、構造体を受け取る・返す関数、再帰、関数の宣言（プロトタイプ）、関数の中の <code>static</code> の変数、グローバル変数、<strong>関数へのポインタ</strong>（<code>int (*f)(int, int) = add;</code>・関数へのポインタの配列・構造体のフィールド・<code>typedef</code>・引数として渡す）</td></tr>
+          <tr><td>標準ライブラリ</td><td><code>&lt;stdio.h&gt;</code>：<code>printf</code>・<code>puts</code>・<code>putchar</code>・<code>scanf</code>・<code>getchar</code>・<code>fgets</code>（<code>stdin</code> から）・<code>sprintf</code>・<code>snprintf</code><br><code>&lt;stdlib.h&gt;</code>：<code>qsort</code>・<code>bsearch</code>・<code>malloc</code>・<code>calloc</code>・<code>realloc</code>・<code>free</code>・<code>exit</code>・<code>abs</code>・<code>labs</code>・<code>rand</code>・<code>srand</code>・<code>atoi</code>・<code>atof</code><br><code>&lt;string.h&gt;</code>：<code>strlen</code>・<code>strcpy</code>・<code>strncpy</code>・<code>strcat</code>・<code>strcmp</code>・<code>strncmp</code>・<code>strchr</code>・<code>strrchr</code>・<code>strstr</code>・<code>memset</code>・<code>memcpy</code>・<code>memmove</code><br><code>&lt;math.h&gt;</code>：<code>sqrt</code>・<code>pow</code>・<code>fabs</code>・<code>floor</code>・<code>ceil</code>・<code>round</code>・<code>fmod</code>・<code>sin</code>・<code>cos</code>・<code>tan</code>・<code>atan2</code>・<code>exp</code>・<code>log</code>・<code>log10</code><br><code>&lt;ctype.h&gt;</code>：<code>isdigit</code>・<code>isalpha</code>・<code>isalnum</code>・<code>isspace</code>・<code>isupper</code>・<code>islower</code>・<code>toupper</code>・<code>tolower</code><br><code>&lt;time.h&gt;</code>：<code>time</code></td></tr>
+          <tr><td>まだ使えないもの</td><td>関数へのポインタの型へのキャスト（<code>(int (*)(int))p</code>）、配列へのポインタ（<code>int (*p)[3]</code>）、可変長の配列（<code>int a[n]</code>）、<code>union</code>、ビットフィールド、<code>goto</code>、<code>long double</code>、<code>#ifdef</code>・関数の中の <code>#define</code>、<code>#include "…"</code>（自分のヘッダー）、上の表にない標準ライブラリの関数（<code>strtok</code> など）、ファイルの読み書き。使うと「〜はまだ対応していません」というエラーになります</td></tr>
         </tbody>
       </table>
       <p>本物の C と表示が違うところがあります。</p>
@@ -488,7 +488,7 @@
           <tr><td>キーボードでステップ実行できない</td><td>コードの編集欄などの入力欄にカーソルがあると、キー入力はそちらに入ります。実行モードで画面のほかの場所を一度クリックしてから操作してください</td></tr>
           <tr><td>本物の C では動くのに、「範囲の外」「値を入れていない」などのエラーになる</td><td>本物の C では結果が決まらない誤り（未定義動作）です。本物でたまたま動いて見えても、別のコンピュータや別のときには違う結果になることがあります。エラーの行を直してください</td></tr>
           <tr><td><code>scanf</code> で読んだはずの変数が <code>?</code> のまま</td><td>入力の欄に値が足りません。ソースの下の「入力」の欄に、読む値を書いてください（<a href="#input">scanf を使うとき</a>）</td></tr>
-          <tr><td>「〜はまだ対応していません」と表示される</td><td>CVisualizer がまだ対応していない C の書き方です（<a href="#code">2. コードを用意する</a>の表）。対応している書き方に書き換えてください（例：<code>qsort</code> の代わりに自分でソートの関数を書く）</td></tr>
+          <tr><td>「〜はまだ対応していません」と表示される</td><td>CVisualizer がまだ対応していない C の書き方です（<a href="#code">2. コードを用意する</a>の表）。対応している書き方に書き換えてください（例：<code>strtok</code> の代わりに、自分で文字を 1 つずつ調べる）</td></tr>
           <tr><td>実行していない場所でエラーになる</td><td>コンパイルエラーは、本物の C と同じく、実行する前にプログラム全体を調べて見つけます。エラーの行を直してください</td></tr>
           <tr><td>タブがグレーで選べない</td><td>そのコードでは使えないビューです（main のほかに関数を呼んでいないコードの「置換」など）</td></tr>
           <tr><td>画面が正しく表示されない</td><td>パソコンの最新のブラウザを使ってください。ページを再読み込みすると直ることがあります（スマートフォンでの利用は想定していません）</td></tr>

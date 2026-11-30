@@ -38,6 +38,11 @@ const cases = [
   ['無限の再帰', prog('    f(1);', 'int f(int n) { return f(n + 1); }'), 'stack-overflow', null],
   ['memset で配列の範囲の外まで書く', prog('    int a[3];\n    memset(a, 0, 4 * sizeof(int));'), 'out-of-bounds', 7],
   ['memcpy で読む側の範囲の外', prog('    int a[2] = {1, 2};\n    int b[4];\n    memcpy(b, a, sizeof(b));'), 'out-of-bounds', 8],
+  // 関数へのポインタ（Phase 6a。ADR-010）
+  ['NULL の関数へのポインタの呼び出し', prog('    int (*f)(int) = NULL;\n    f(1);'), 'null', 7],
+  ['値を入れていない関数へのポインタの呼び出し', prog('    int (*f)(int);\n    f(1);'), 'uninit', 7],
+  ['qsort で配列の範囲の外まで並べ替える', prog('    int a[3] = {3, 1, 2};\n    qsort(a, 4, sizeof(int), cmp);', 'int cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }'), 'out-of-bounds', 7],
+  ['bsearch で配列の範囲の外を探す', prog('    int a[3] = {1, 2, 3};\n    int k = 9;\n    bsearch(&k, a, 5, sizeof(int), cmp);', 'int cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }'), 'out-of-bounds', 8],
   ['memcpy の写す元と先が重なる', prog('    int a[4] = {1, 2, 3, 4};\n    memcpy(a + 1, a, 3 * sizeof(int));'), 'other', 7],
   ['NULL に memset', prog('    int *p = NULL;\n    memset(p, 0, sizeof(int));'), 'null', 7],
   ['free したあとに memset', prog('    int *p = malloc(sizeof(int));\n    free(p);\n    memset(p, 0, sizeof(int));'), 'use-after-free', 8],

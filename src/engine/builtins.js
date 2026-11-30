@@ -5,7 +5,7 @@
  * (args, ctx) で呼ばれる。args は引数の値（memory.js の値の持ち方。引数の型に変換済み）、
  * ctx は { rt, loc, node, argTypes, load, store }。
  */
-import { T, ptr, isPointer, isFloating, isInteger, isWide, isCharType, typeName, sameType } from './types.js';
+import { T, ptr, func, isPointer, isFloating, isInteger, isWide, isCharType, typeName, sameType } from './types.js';
 import { CChar, UNINIT, makePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate, scalarRange, rangesOverlap, repeatedByte } from './memory.js';
 import { CRuntimeError, ExitSignal } from './errors.js';
 import { formatFloat, pad } from './format.js';
@@ -25,6 +25,9 @@ export const BUILTIN_SIGS = {
   sprintf: sig('stdio.h', T.int, [cstr, cstr], true),
   snprintf: sig('stdio.h', T.int, [cstr, T.ulong, cstr], true),
   malloc: sig('stdlib.h', vptr, [T.ulong]),
+  // 比べ方の関数を受け取る（Phase 6a）。呼び出しは評価器（interpreter.js の librarySearch）が行う
+  qsort: sig('stdlib.h', T.void, [vptr, T.ulong, T.ulong, ptr(func(T.int, [vptr, vptr]))]),
+  bsearch: sig('stdlib.h', vptr, [vptr, vptr, T.ulong, T.ulong, ptr(func(T.int, [vptr, vptr]))]),
   calloc: sig('stdlib.h', vptr, [T.ulong, T.ulong]),
   realloc: sig('stdlib.h', vptr, [vptr, T.ulong]),
   free: sig('stdlib.h', T.void, [vptr]),
@@ -365,6 +368,9 @@ function allocate(ctx, size, fill) {
 }
 
 export const BUILTINS = {
+  // qsort・bsearch は比べ方の関数（ユーザーの関数）を呼ぶので、評価器が行う（interpreter.js）。ここは画面に見せる呼び出し先
+  qsort() { throw new Error('qsort は評価器が行う'); },
+  bsearch() { throw new Error('bsearch は評価器が行う'); },
   printf(args, ctx) {
     const fmt = readCString(args[0], ctx.loc);
     checkFormat('printf', fmt, ctx.argTypes.slice(1), ctx);

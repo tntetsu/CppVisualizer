@@ -115,6 +115,10 @@
     {
       "code": "continue;",
       "why": "同上"
+    },
+    {
+      "code": "throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, d)}）`, d.from, `expected declaration specifiers before '${text(ctx, d)}'`);",
+      "why": "@lezer/cpp が作る名前のない宣言子は、上の 4 つの case だけ（守りの行。ADR-010）"
     }
   ],
   "src/engine/iostream.js": [

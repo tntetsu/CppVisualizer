@@ -51,11 +51,13 @@ Stepping (four granularities — Expr, Human, Stmt, Func — forward and back) a
 **C** (C17):
 `int`, `long`, `short`, `char`, `unsigned`, `double`, `float`, `bool`, arrays (1-D and 2-D), pointers (including pointers to pointers), structs (`typedef`), `enum`, `const`, `if`, `while`, `do`/`while`, `for`, `switch`, functions (pass by value and by pointer, arrays and structs as arguments, recursion, prototypes, `static` variables), global variables, `#include <…>` and `#define`. Library: `printf`, `scanf`, `puts`, `fgets`, `sprintf`; `malloc`, `calloc`, `realloc`, `free`; the main functions of `string.h`, `math.h` and `ctype.h`; `rand` (same sequence as real glibc).
 
-Not supported yet: pointers to functions (`qsort`), pointers to arrays, variable-length arrays, `union`, bit-fields, `goto`, file input/output.
+Pointers to functions, `qsort` and `bsearch` (the comparison function is called in the same order as real glibc) are also supported.
+
+Not supported yet: casts to pointer-to-function types, pointers to arrays, variable-length arrays, `union`, bit-fields, `goto`, file input/output.
 
 **C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort`, `reverse`, `max`, `min` and `swap` from `<algorithm>`, classes (`public`/`private`, member functions, constructors, destructors), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
 
-Not supported yet: inheritance and `virtual`, operator overloading, template definitions, lambda expressions, code that uses iterators, other containers such as `set`.
+Not supported yet: inheritance and `virtual`, operator overloading, template definitions, lambda expressions and comparison functions for `sort`, code that uses iterators, other containers such as `set`.
 
 ## Running locally
 

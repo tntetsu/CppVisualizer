@@ -380,6 +380,8 @@ export function pointee(p) {
         continue;
       }
       if (i < 0 || i >= type.length) return { target: base, key: null, path: `${path}[${i}]`, outside: true };
+      // void *（qsort が比べ方の関数に渡す要素の場所。Phase 6a）：要素の始まりなら、要素の中へ下りずに要素を指す（&s[0]。&s[0].name[0] でなく）
+      if (p.to.kind === 'void' && off === i * es) return { target: obj, key: i, path: `${path}[${i}]` };
       if (isArray(type.of) || isStruct(type.of)) {
         obj = obj[i]; type = type.of; off -= i * es; path += `[${i}]`;
         continue;

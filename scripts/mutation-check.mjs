@@ -99,6 +99,10 @@ const MUTATIONS = [
     from: "makeValueModel('nullptr')", to: "makeValueModel('NULL')", test: 'tests/adr-examples.test.js' },
   { name: '画面：long の値を JSON にできない（long の配列がいつも変わったように見える。ADR-009 の追記 5d）', file: 'src/lang/c.js',
     from: "if (!Object.hasOwn(BigInt.prototype, 'toJSON')) {", to: 'if (false) {', test: 'tests/adr-examples.test.js' },
+  { name: 'qsort：左半分を n / 2 個でなく、多いほうにする（glibc と比べる順が変わる。ADR-010）', file: 'src/engine/interpreter.js',
+    from: '    let n1 = Math.floor(cnt / 2), n2 = cnt - n1;\n    msort(lo, n1);', to: '    let n1 = Math.ceil(cnt / 2), n2 = cnt - n1;\n    msort(lo, n1);', test: 'tests/adr-examples.test.js' },
+  { name: '見せ方：void * を要素の所で止めない（&s[0].name[0] と書く。ADR-010）', file: 'src/engine/memory.js',
+    from: "      if (p.to.kind === 'void' && off === i * es) return { target: obj, key: i, path: `${path}[${i}]` };\n", to: '', test: 'tests/adr-examples.test.js' },
   { name: '画面：関数の配列をフレームの中に描かない', file: 'src/lang/c.js',
     from: "  inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),",
     to: '  inFrame: () => false,', test: 'tests/ui-memory.test.js' },
@@ -115,6 +119,8 @@ const MUTATIONS = [
   // 文書の約束（2-4）
   { name: 'test:dom：抜ける前に配信のサーバーを止めない（HAR-017）', file: 'scripts/capture-dom.mjs',
     from: 'for (const ctx of servers) await ctx.dispose();\n', to: '', test: 'tests/harness.test.js' },
+  { name: 'テストのデータ：引数の中の 2 つの関数の呼び出しを見逃す（HAR-018）', file: 'tests/eval-order.test.js',
+    from: 'if (parts.filter(callsUser).length >= 2)', to: 'if (parts.filter(callsUser).length >= 3)', test: 'tests/eval-order.test.js' },
   { name: '文書：例のテストのない ADR', file: 'docs/adr/ADR-099-probe.md', from: null, to: '# ADR-099\n\n## 利用者に見える例\n', test: 'tests/docs.test.js' },
   { name: '文書：索引にない HAR', file: 'docs/harness/HAR-099-probe.md', from: null, to: '# HAR-099\n', test: 'tests/docs.test.js' },
   // 他のリポジトリに関わる課題の台帳（HAR-016）

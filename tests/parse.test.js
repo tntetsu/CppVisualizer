@@ -67,7 +67,8 @@ test('マクロ（引数あり・なし）を字句で展開する', () => {
 test('まだ対応していない構文は「まだ対応していません」', () => {
   assert.throws(() => parse('int main(void) { goto x; }'), /goto はまだ対応していません/);
   assert.throws(() => parse('union U { int a; };'), /共用体（union） はまだ対応していません/);
-  assert.throws(() => parse('int main(void) { int (*f)(int); }'), /まだ対応していません/);
+  // 配列へのポインタはまだ（関数へのポインタは Phase 6a で対応。ADR-010）
+  assert.throws(() => parse('int main(void) { int a[3]; int (*p)[3] = &a; }'), /まだ対応していません/);
 });
 
 test('for のかっこの閉じ忘れは、文の形から読んで gcc と同じ場所・文面で知らせる（structure.js）', () => {

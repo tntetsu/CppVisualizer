@@ -12,7 +12,7 @@ import {
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
-  ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue,
+  ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay } from './check.js';
@@ -99,6 +99,7 @@ export function createRuntime(recorder, ast, { stdin = '' } = {}) {
     global: new CScope(null, 'global'),
     functions: new Map(),
     fnValues: new Map(),
+    fnPointers: new Map(),   // 関数へのポインタの値（Phase 6a）
     alloc: new Allocator(),
     rand: createRand(),
     input: new InputBuffer(stdin),
@@ -140,8 +141,30 @@ function truthy(v, loc) {
   if (v instanceof CChar) return v.code !== 0;
   if (typeof v === 'bigint') return v !== 0n;
   if (v === null) return false;
-  if (isPtr(v)) return true;
+  if (isPtr(v) || isFnValue(v)) return true;
   return v !== 0;
+}
+
+/**
+ * 関数を指す値（関数の名前・関数へのポインタ。Phase 6a。ADR-010）。呼び出し先の値（JSFunction。画面は変数の列に載せない）と
+ * 別の形にして、変数のビューに出す。名前ごとに 1 つ（== で比べられる）
+ */
+const isFnValue = (v) => v?.__type__ === 'CFnPtr';
+function fnPointer(key, rt, loc = null) {
+  let v = rt.fnPointers.get(key);
+  if (!v) {
+    const fn = rt.functions.get(key);
+    if (!fn) {
+      // 多重定義した関数の名前を、型の決まらない所で値として使った（静的な検査が選べなかった。g++ もエラーにする）
+      if ([...rt.functions.keys()].some(k => k.startsWith(`${key}(`))) {
+        throw new CCompileError(`多重定義した関数 ${key} を値として使うときは、関数へのポインタの型の変数に入れて、どれを使うかを決めます`, loc, `unable to resolve overloaded function '${key}'`);
+      }
+      throw new CCompileError(`関数 ${key} は宣言だけで、定義（本体）がありません`, loc, `undefined reference to \`${key}'`);
+    }
+    v = { __type__: 'CFnPtr', name: fn?.id.name ?? key, key };
+    rt.fnPointers.set(key, v);
+  }
+  return v;
 }
 
 /** 値 v（型 from）を型 to に変換する */
@@ -177,6 +200,7 @@ export function convert(v, from, to, loc) {
   }
   if (isPointer(to)) {
     if (v === null) return null;
+    if (isFnValue(v)) return v;   // 関数へのポインタ
     if (isPtr(v)) return v.to === to.to ? v : makePtr(v.base, v.offset, to.to);
     if (numeric(v) == 0) return null;   // 0 はヌルポインタ（0n も）
     throw new CRuntimeError('other', '整数をポインタに変換することは、まだ対応していません', loc, 'conversion from integer to pointer is not supported');
@@ -655,7 +679,7 @@ function _eval(node, env, rt, depth, callDepth) {
       if (node.thisField) return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);   // this-> を省いたフィールド
       if (node.stream) return rt.streams[node.stream];
       if (node.enumValue !== undefined) return node.enumValue;
-      if (node.funcName) return fnValue(node.funcName, rt);
+      if (node.funcName) return fnPointer(node.fnKey ?? node.funcName, rt, node.loc);   // 関数の名前を値として使う：関数へのポインタ
       const s = scopeOf(node.name, env);
       // 自分の初期化子の中の自分（int x = x;）：まだ値がない
       if (!s) throw uninitError(node.name, node.loc);
@@ -667,6 +691,7 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'MemberExpression':
     case 'UnaryExpression':
+      if (node.type === 'UnaryExpression' && node.operator === '*' && isFunc(node.ctype)) return fnTarget(val(node.argument), node.loc);   // (*f)：指す関数
       if (node.type === 'MemberExpression' || node.operator === '*') {
         return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);
       }
@@ -1437,6 +1462,7 @@ function streamOp(node, env, rt, d, cd) {
 
 function unary(node, env, rt, d, cd) {
   const op = node.operator;
+  if (op === '&' && isFunc(node.argument.ctype)) return rv(node.argument, env, rt, d, cd);   // &add：関数へのポインタ（add と同じ）
   if (op === '&') return addrOf(node.argument, env, rt, d, cd);
   const v = rv(node.argument, env, rt, d, cd);
   const from = decay(node.argument.ctype);
@@ -1577,6 +1603,94 @@ function fnValue(name, rt) {
   return v;
 }
 
+/**
+ * qsort・bsearch（Phase 6a。ADR-010）：比べ方の関数を、本物（glibc 2.39）と同じ順に呼び、要素を同じ時期に動かす
+ * （比べ方の関数の中で止まると、呼び出し元の配列の並べ替えの途中が見える。gdb との比較もそれを読む）。
+ * - qsort：上から分けるマージソート（左半分は n / 2 個）。比べて 0 以下なら左を取る。併合した列は、併合が終わってから配列へ書き戻す。
+ *   要素が 32 バイトより大きいときは、要素を指すポインタを並べ替え、最後にまとめて動かす（比べている間は配列が変わらない）
+ * - bsearch：(key, 要素) の順に比べる二分探索
+ */
+function librarySearch(name, args, node, rt, d, cd) {
+  const fname = name;
+  const elemPtr = (base, i, size) => makePtr(base.base, base.offset + i * size, T.void);
+  const read = (p, size) => scalarRange(p, size, node.loc, { writing: false, fn: fname }).map(x => x.ref.get());
+  const write = (p, size, vals) => scalarRange(p, size, node.loc, { writing: true, fn: fname }).forEach((x, k) => x.ref.set(vals[k]));
+  const cmpFn = (v) => {
+    const fn = rt.functions.get(fnTarget(v, node.loc).key);
+    if (!fn) throw new CCompileError(`関数 ${v.name} は宣言だけで、定義（本体）がありません`, node.loc, `undefined reference to \`${v.name}'`);
+    return fn;
+  };
+  // 比べ方の関数を呼ぶ（呼び出し元は qsort・bsearch の式。返す値を使う）
+  const compare = (fn, a, b) => Number(numeric(callFunction(fn, [a, b], rt, d, cd, node.loc, { discarded: false })));
+  if (name === 'bsearch') {
+    const [key, base] = args;
+    const n = Number(args[2]), size = Number(args[3]);
+    if (n === 0) return null;
+    const fn = cmpFn(args[4]);
+    let l = 0, u = n;
+    while (l < u) {
+      const idx = Math.floor((l + u) / 2);
+      const p = elemPtr(base, idx, size);
+      read(p, size);   // 配列の範囲の外・解放後などを、比べる前に知らせる
+      const c = compare(fn, key, p);
+      if (c < 0) u = idx;
+      else if (c > 0) l = idx + 1;
+      else return p;
+    }
+    return null;
+  }
+  const base = args[0];
+  const n = Number(args[1]), size = Number(args[2]);
+  if (n <= 1) return undefined;
+  const fn = cmpFn(args[3]);
+  for (let i = 0; i < n; i++) read(elemPtr(base, i, size), size);   // 範囲の外を先に知らせる（本物は壊れたまま進む）
+  if (size > 32) {
+    // 間接の並べ替え：要素の位置の列を並べ替える
+    const msortIdx = (t, lo, cnt) => {
+      if (cnt <= 1) return;
+      let n1 = Math.floor(cnt / 2), n2 = cnt - n1;
+      msortIdx(t, lo, n1);
+      msortIdx(t, lo + n1, n2);
+      let i1 = lo, i2 = lo + n1;
+      const tmp = [];
+      while (n1 > 0 && n2 > 0) {
+        if (compare(fn, elemPtr(base, t[i1], size), elemPtr(base, t[i2], size)) <= 0) { tmp.push(t[i1++]); n1--; }
+        else { tmp.push(t[i2++]); n2--; }
+      }
+      while (n1-- > 0) tmp.push(t[i1++]);
+      tmp.forEach((x, k) => { t[lo + k] = x; });
+    };
+    const order = Array.from({ length: n }, (_, i) => i);
+    msortIdx(order, 0, n);
+    const vals = order.map(i => read(elemPtr(base, i, size), size));
+    vals.forEach((v, i) => write(elemPtr(base, i, size), size, v));
+    return undefined;
+  }
+  const msort = (lo, cnt) => {
+    if (cnt <= 1) return;
+    let n1 = Math.floor(cnt / 2), n2 = cnt - n1;
+    msort(lo, n1);
+    msort(lo + n1, n2);
+    let i1 = lo, i2 = lo + n1;
+    const tmp = [];
+    while (n1 > 0 && n2 > 0) {
+      if (compare(fn, elemPtr(base, i1, size), elemPtr(base, i2, size)) <= 0) { tmp.push(read(elemPtr(base, i1, size), size)); i1++; n1--; }
+      else { tmp.push(read(elemPtr(base, i2, size), size)); i2++; n2--; }
+    }
+    while (n1-- > 0) tmp.push(read(elemPtr(base, i1++, size), size));
+    tmp.forEach((v, k) => write(elemPtr(base, lo + k, size), size, v));   // 併合した分を書き戻す（残りの右側はもとの場所にある）
+  };
+  msort(0, n);
+  return undefined;
+}
+
+/** 関数へのポインタの指す関数（ヌル・値のないポインタは、本物では落ちる。未定義動作として止める） */
+function fnTarget(v, loc) {
+  if (v === UNINIT) throw uninitError(null, loc);
+  if (v === null) throw new CRuntimeError('null', 'NULL の関数へのポインタを呼び出そうとしました', loc, 'SEGV on unknown address 0x000000000000 (pc 0x000000000000)');
+  return v;
+}
+
 /** 可変長引数に渡すときの型（float → double、int より小さい整数 → int） */
 function defaultPromotion(t) {
   if (t === T.float) return T.double;
@@ -1600,11 +1714,13 @@ function call(node, env, rt, d, cd) {
   if (node.stringMethod) return stringCall(node, env, rt, d, cd);
   if (node.callee.cppFunc) return cppFuncCall(node, env, rt, d, cd);
   const callee = node.callee;
-  const name = callee.fnKey ?? callee.name;
+  let name = callee.fnKey ?? callee.name;
   const builtin = callee.builtin;
-  const ft = callee.ctype;
+  // 関数へのポインタを通した呼び出し：呼び出し先の式を評価して（その値が記録される）、指す関数を呼ぶ（Phase 6a）
+  const ft = node.indirect ? (isPointer(callee.ctype) ? callee.ctype.to : callee.ctype) : callee.ctype;
+  if (node.indirect) name = fnTarget(rv(callee, env, rt, d, cd), node.loc).key;
   // 呼び出し先を、引数より先に呼び出しの最初の子として記録する（JavaVisualizer の ADR-003 追記）
-  rt.recorder.record(callee, env, d, cd, () => (builtin ? BUILTINS[builtin] : fnValue(name, rt)));
+  else rt.recorder.record(callee, env, d, cd, () => (builtin ? BUILTINS[builtin] : fnValue(name, rt)));
   const argTypes = node.arguments.map((a, i) => (i < ft.params.length ? ft.params[i] : defaultPromotion(decay(a.ctype))));
   const args = node.arguments.map((a, i) => {
     if (isRef(argTypes[i])) return refTo(a, argTypes[i], env, rt, d, cd);   // 参照の引数：呼び出し元の場所に結び付ける
@@ -1616,6 +1732,7 @@ function call(node, env, rt, d, cd) {
     const t = ft.params[node.arguments.length + k];
     args.push(isRef(t) ? refTo(e, t, env, rt, d, cd) : convert(rv(e, env, rt, d, cd), decay(e.ctype), t, e.loc));
   });
+  if (builtin === 'qsort' || builtin === 'bsearch') return librarySearch(builtin, args, node, rt, d, cd);
   if (builtin) {
     const ctx = {
       rt, loc: node.loc, node, argTypes,

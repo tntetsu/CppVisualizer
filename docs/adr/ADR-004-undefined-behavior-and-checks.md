@@ -132,7 +132,7 @@ int a[n];            // 「可変長の配列（大きさが定数でない配�
 
 ### 利用者に見える例
 
-テストは `tests/adr-examples.test.js`（ADR-004 例 11）・`tests/unsupported/library_qsort.c`・`library_strtok.c`。
+テストは `tests/adr-examples.test.js`（ADR-004 例 11）・`tests/unsupported/library_strtok.c`。（2026-11-30：`qsort`・`bsearch` は Phase 6a で対応した（ADR-010）。例 11 のテストは `atexit` で確かめる）
 
 ```c
 #include <stdlib.h>

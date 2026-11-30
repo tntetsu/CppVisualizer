@@ -75,3 +75,16 @@ test('vector・sort の使い方の誤り：日本語の説明で止める（g++
   assert.match(err(v('    vector<int> a(1, 2, 3);')).message, /要素の数（と、入れる値）を書きます/);
   assert.match(err(v('    vector<int> a;\n    a.push_back();')).message, /a\.push_back の引数の数が合いません|v\.push_back の引数の数が合いません/);
 });
+
+// 関数を値として使う所の守り（ADR-010）：型の決まらない所の多重定義した関数の名前、宣言だけの関数
+test('関数の名前を値として使う：型の決まらない多重定義は止める。宣言だけの関数は「定義がありません」', () => {
+  const ov = 'int twice(int x) {\n    return x * 2;\n}\ndouble twice(double x) {\n    return x * 2;\n}';
+  let e = null;
+  try { runC(prog('    if (twice != nullptr) {\n        cout << "x" << endl;\n    }', ov), { lang: 'cpp' }); } catch (x) { e = x; }
+  assert.match(e.message, /多重定義した関数 twice を値として使うときは/);
+  assert.equal(e.loc.line, 10);
+  e = null;
+  try { runC('int f(int x);\nint main(void) {\n    int (*p)(int) = f;\n    return p(1);\n}\n'); } catch (x) { e = x; }
+  assert.match(e.message, /関数 f は宣言だけで、定義（本体）がありません/);
+  assert.equal(e.gcc, "undefined reference to `f'");
+});

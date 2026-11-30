@@ -1,6 +1,16 @@
 # 引継ぎ
 
-## 0. 最新（2026-11-30。Phase 5 を終えたとき）
+## 0. 最新（2026-11-30。Phase 6a を終えたとき）
+
+**Phase 6（関数を値として渡す）を始めた**。6a（C）は済み（ADR-010）、次は 6b（C++）。
+
+- 6a：関数へのポインタ（宣言・`typedef`・配列・フィールド・引数・戻り値・`(*f)(…)`）、`qsort`・`bsearch`（glibc 2.39 と同じ順・同じ時期に要素を動かす）、名前のない引数のプロトタイプ（`int f(int *);`）、C++ の多重定義した関数の名前を型で選ぶ。サンプル `samples/c/35_qsort.c`
+- 値の形：関数へのポインタの値は `CFnPtr`（呼び出し先の値 `JSFunction` と別。画面が `JSFunction` を変数の列から外すため）
+- gdb の道具：値として使われる関数にブレークポイントを置き、ライブラリの中から呼ばれた所で止まって新しい呼び出しとして数える（`trace_states.py`）
+- ハーネス：本物と比べるケースに、引数の中で 2 つの関数を呼ぶ式を 2 度書いた → `tests/eval-order.test.js`（HAR-018）。test:dom が C++ 版も比べるようになった
+- **6b でやること**：`sort(v.begin(), v.end(), cmp)`（関数の名前）とラムダ式（キャプチャなし・`[=]`・`[&]`・`[x]`・`[&x]`、`auto f = [](int x) { … }`）。libstdc++ 13 の `std::sort`（introsort：`__introsort_loop`・3 つの中央の軸・`__unguarded_partition`・16 個以下の `__insertion_sort`・`__final_insertion_sort`・深さの限度で `__partial_sort`）を写す。比べ方の関数の中で止まったとき、vector の途中の中身（`__unguarded_linear_insert` の「穴」を含む）が本物と同じになるように。gdb ではラムダ式の関数の名前（`main()::{lambda(int, int)#1}::operator()`）を合わせる必要がある
+
+## 0'. Phase 5 を終えたとき（2026-11-30）
 
 **Phase 5（C++）は済み**（[phase5-report.md](phase5-report.md)、ADR-009 とその追記 5a〜5d）。C++ 版のサイトはサイトの直下（`web/`）、C 版は `web/c/`。
 

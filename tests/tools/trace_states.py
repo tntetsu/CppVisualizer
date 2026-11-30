@@ -21,6 +21,9 @@
 #
 # この環境の libc には行の情報があり、step で printf・malloc の中に入る。main.c の外で止まったら finish で戻り、
 # 戻った所が行の途中なら記録せずに次の行へ進める（エンジンの組み込みの関数はフレームを作らない）。
+# ライブラリの中から呼ばれるユーザーの関数（qsort・bsearch の比べ方の関数。Phase 6a）は、finish では飛ばしてしまうので、
+# 値として使われる関数（ソースで後ろに「(」の付かない名前）にブレークポイントを置き、そこで止まったら新しい呼び出しとして数える
+# （同じ所から続けて呼ばれるので、戻り先では見分けられない）。
 import gdb
 import json
 import os
@@ -206,9 +209,39 @@ def visible_vars(frame, line, visited):
     return result
 
 
+def value_functions():
+    """値として使われる関数の名前（qsort(a, n, s, cmp) の cmp・f = add の add。呼び出しの「名前(」でない所に出る、ソースの関数）"""
+    with open(os.environ['TRACE_SRC']) as fh:
+        text = fh.read()
+    text = re.sub(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*', '', text)   # 文字列・注釈の中の名前は数えない
+    out = []
+    for name in sorted(set(re.findall(r'\b[A-Za-z_]\w*\b', text))):
+        if name == 'main' or not re.search(r'\b' + name + r'\b(?!\s*\()', text):
+            continue
+        sym = gdb.lookup_global_symbol(name) or gdb.lookup_static_symbol(name)
+        if sym is not None and sym.type is not None and sym.type.code == gdb.TYPE_CODE_FUNC and sym.symtab is not None \
+                and os.path.basename(sym.symtab.filename) == SRC:
+            out.append(name)
+    return out
+
+
 def main():
     global error
     gdb.execute('break main', to_string=True)
+    # 値として使われる関数のブレークポイント。ライブラリの中の finish がそこで止まったら、新しい呼び出しの印を立てる
+    callback_bps = set()
+    for name in value_functions():
+        try:
+            callback_bps.add(gdb.Breakpoint(name, internal=True).number)
+        except gdb.error:
+            pass
+    hit = {'callback': False}
+
+    def on_stop(event):
+        if isinstance(event, gdb.BreakpointEvent) and any(b.number in callback_bps for b in event.breakpoints):
+            hit['callback'] = True
+    gdb.events.stop.connect(on_stop)
+    new_call = False
     if SRC.endswith('.cpp'):
         # C++ の例外：throw から finish で抜けようとしても戻らない。捕まえた所（__cxa_begin_catch）で止まるようにする
         gdb.execute('catch catch', to_string=True)
@@ -225,8 +258,12 @@ def main():
         if not frames or not is_user(gdb.newest_frame()):
             # ライブラリの中：呼んだ所へ戻り、次の行へ進める
             try:
+                hit['callback'] = False
                 gdb.execute('finish', to_string=True)
                 f = gdb.newest_frame()
+                if hit['callback'] and is_user(f):
+                    new_call = True   # ライブラリから呼ばれた比べ方の関数の入口
+                    continue
                 sal = f.find_sal()
                 # 行の途中に戻ったら次の行へ進める。行の始まりに戻ったら（呼び出しが行の最後だった）、そこで記録する
                 if sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and sal.pc != f.pc():
@@ -239,6 +276,9 @@ def main():
             except (gdb.error, AttributeError):
                 break
         depth = len(frames)
+        if new_call:
+            del stack[depth - 1:]   # 前の呼び出し（同じ深さ・同じ戻り先）と別の呼び出しにする
+            new_call = False
         while len(stack) > depth:
             stack.pop()
         if len(stack) < depth:

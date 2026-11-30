@@ -180,8 +180,9 @@ test('ADR-004 例 10：大きさが定数でない配列（int a[n]）は「ま�
 });
 
 test('ADR-004 例 11：まだ対応していない標準ライブラリの関数は「宣言されていません」でなく「まだ対応していません」', () => {
-  const e = runError('#include <stdlib.h>\nint cmp(const void *a, const void *b) {\n    return 0;\n}\nint main(void) {\n    int a[2] = {2, 1};\n    qsort(a, 2, sizeof(int), cmp);\n    return 0;\n}\n');
-  assert.equal(e.message, 'コンパイルエラー（7行目）: 標準ライブラリの関数 qsort は、まだ対応していません');
+  // qsort は Phase 6a で対応した（ADR-010）。同じく関数へのポインタを受け取る atexit で確かめる
+  const e = runError('#include <stdlib.h>\nvoid bye(void) {\n}\nint main(void) {\n    atexit(bye);\n    return 0;\n}\n');
+  assert.equal(e.message, 'コンパイルエラー（5行目）: 標準ライブラリの関数 atexit は、まだ対応していません');
   assert.equal(e.unsupported, true);
 });
 
@@ -465,4 +466,58 @@ test('ADR-009 例 14：long の配列は、変わっていない時点で「変�
   const [before, same, after] = [at(6), at(7), at(8)].map(v => JSON.stringify(v));
   assert.equal(same, before);      // x = 5 の前後：a は同じ
   assert.notEqual(after, same);    // a[1] = 7 のあと：変わった
+});
+
+// ── ADR-010：関数へのポインタ・qsort・bsearch（Phase 6a） ─────────────────────────────
+
+const fpPre = 'int add(int a, int b) {\n    return a + b;\n}\nint sub(int a, int b) {\n    return a - b;\n}';
+
+test('ADR-010 例 1：関数へのポインタの変数は、指す関数の名前で見え、変数の列にも出る', () => {
+  const dbg = new CDebugger(prog('    int (*f)(int, int) = add;\n    f = &sub;\n    int r = (*f)(7, 2);', fpPre));
+  const after = dbg.trace.filter(e => e.callStack.length === 1 && e.frameEnvs.at(-1)?.f);
+  assert.deepEqual([...new Set(after.map(e => vm.literal(e.frameEnvs.at(-1).f)))], ['add', 'sub']);
+  assert.equal(vm.kind(after[0].frameEnvs.at(-1).f), 'string');   // 呼び出し先の値（JSFunction）でない：変数の列から外されない
+  assert.equal(after[0].callStack[0].varTypes.f, 'int (*)(int, int)');
+  assert.equal(stdout(prog('    int (*f)(int, int) = add;\n    f = &sub;\n    printf("%d\\n", (*f)(7, 2));', fpPre)), '5\n');
+});
+
+test('ADR-010 例 2：qsort は比べ方の関数を本物（glibc）と同じ順に呼び、その中では引数が配列の要素を指す', () => {
+  const pre = 'int cmp(const void *a, const void *b) {\n    printf("%d,%d ", *(const int *)a, *(const int *)b);\n    return *(const int *)a - *(const int *)b;\n}';
+  const src = prog('    int a[5] = {5, 3, 8, 1, 9};\n    qsort(a, 5, sizeof(int), cmp);', pre);
+  assert.equal(stdout(src), '5,3 1,9 8,1 8,9 3,1 3,8 5,8 ');
+  const dbg = new CDebugger(src);
+  const inCmp = dbg.trace.find(e => e.callStack.at(-1)?.name === 'cmp');
+  assert.equal(vm.literal(inCmp.frameEnvs.at(-1).a), '&a[0]');
+  assert.equal(vm.literal(inCmp.frameEnvs.at(-1).b), '&a[1]');
+});
+
+test('ADR-010 例 3：void * が構造体の配列の要素を指すときは、要素と書く（&s[0]。&s[0].name[0] でなく）', () => {
+  const pre = 'struct S {\n    char name[4];\n    int v;\n};\nint cmp(const void *a, const void *b) {\n    return ((const struct S *)a)->v - ((const struct S *)b)->v;\n}';
+  const dbg = new CDebugger(prog('    struct S s[2] = {{"b", 2}, {"a", 1}};\n    qsort(s, 2, sizeof(struct S), cmp);', pre));
+  const inCmp = dbg.trace.find(e => e.callStack.at(-1)?.name === 'cmp');
+  assert.equal(vm.literal(inCmp.frameEnvs.at(-1).a), '&s[0]');
+  assert.deepEqual(vm.pointer(inCmp.frameEnvs.at(-1).a).key, 0);
+});
+
+test('ADR-010 例 4：bsearch は (key, 要素) の順に比べ、見つからなければ NULL', () => {
+  const pre = 'int cmp(const void *a, const void *b) {\n    printf("%d ", *(const int *)b);\n    return *(const int *)a - *(const int *)b;\n}';
+  const src = prog('    int a[5] = {1, 3, 5, 7, 9};\n    int k = 7;\n    int *p = bsearch(&k, a, 5, sizeof(int), cmp);\n    k = 4;\n    printf("| %d %d\\n", (int)(p - a), bsearch(&k, a, 5, sizeof(int), cmp) == NULL);', pre);
+  assert.equal(stdout(src), '5 9 7 5 3 | 3 1\n');   // 7 を探す：5 → 9 → 7。4 を探す：5 → 3 で見つからない
+});
+
+test('ADR-010 例 5：NULL の関数へのポインタを呼ぶと止める。比べ方の関数の型が違えば、書き方を添えて止める', () => {
+  assert.equal(runError(prog('    int (*f)(int) = NULL;\n    f(1);')).cause.kind, 'null');
+  const e = runError(prog('    int a[2] = {2, 1};\n    qsort(a, 2, sizeof(int), cmp);', 'int cmp(const int *a, const int *b) {\n    return *a - *b;\n}'));
+  assert.match(e.message, /関数の型が合いません.*int 名前\(const void \*a, const void \*b\)/);
+  assert.equal(e.gcc, "passing argument 4 of 'qsort' from incompatible pointer type");
+});
+
+test('ADR-010 例 6：名前のない引数のプロトタイプ（int f(int *);）を読む', () => {
+  assert.equal(stdout('#include <stdio.h>\nint f(int *);\nint main(void) {\n    int x = 4;\n    printf("%d\\n", f(&x));\n    return 0;\n}\nint f(int *p) {\n    return *p;\n}\n'), '4\n');
+});
+
+test('ADR-010 例 7：C++ で多重定義した関数の名前は、入れる先の関数へのポインタの型で選ぶ', () => {
+  const pre = 'int twice(int x) {\n    return x * 2;\n}\ndouble twice(double x) {\n    return x * 2;\n}';
+  assert.equal(cppOut(cppProg('    int (*g)(int) = twice;\n    double (*h)(double) = twice;\n    cout << g(3) << " " << h(1.25) << endl;', pre)), '6 2.5\n');
+  assert.equal(cppError(cppProg('    auto f = twice;', pre)).gcc, "unable to deduce 'auto' from 'twice'");
 });

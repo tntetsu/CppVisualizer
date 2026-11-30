@@ -569,6 +569,10 @@ class ExprParser {
       while (this.peek()?.v === 'const' || this.peek()?.v === 'volatile') this.next();
       type = ptr(type);
     }
+    // 関数へのポインタ・配列へのポインタの型名（(int (*)(int))p・sizeof(int (*)[3])）：まだ（ADR-010）
+    if (this.at('(') && this.peek(1)?.v === '*') {
+      throw this.ctx.unsupported('かっこの付いた型名（関数へのポインタの型へのキャスト・sizeof など）', this.posHere(), 'parenthesized type names');
+    }
     const dims = [];
     while (!noArray && this.at('[')) {
       this.next();
@@ -1204,11 +1208,18 @@ class Converter {
         const plist = ks.find(k => k.name === 'ParameterList');
         const { params, variadic } = this.params(plist);
         const inner = ks[0];
-        if (inner.name === 'ParenthesizedDeclarator') throw ctx.unsupported('関数へのポインタ', d.from, 'function pointers');
         const r = this.declarator(inner, func(base, params.map(p => p.type), variadic));
+        // 関数へのポインタ（int (*f)(int, int)。Phase 6a）：名前の型は関数でなくポインタ。引数の名前は関数の定義のものではない。
+        // 関数へのポインタを返す関数（int (*pick(void))(int, int)）：引数は内側の pick(void) のもの（外側は返す型の引数）
+        if (!isFunc(r.type) || r.params) return r;
         return { ...r, params, variadic, plist };
       }
-      case 'ParenthesizedDeclarator': throw ctx.unsupported('かっこの付いた宣言子（関数へのポインタなど）', d.from, 'parenthesized declarators');
+      case 'ParenthesizedDeclarator': {
+        // かっこの付いた宣言子：関数へのポインタ（(*f)(…)。外側が関数の宣言子のとき）だけ扱う。配列へのポインタ（int (*p)[3]）はまだ
+        const inner = kids(d).find(k => this.isDeclarator(k));
+        if (!isFunc(base) || !inner) throw ctx.unsupported('かっこの付いた宣言子（配列へのポインタ int (*p)[3] など）', d.from, 'parenthesized declarators');
+        return this.declarator(inner, base);
+      }
       case 'ReferenceDeclarator': {
         if (ctx.lang !== 'cpp') throw ctx.syntaxError('C では参照（&）は使えません', d.from, "expected identifier or '(' before '&' token");
         if (isRef(base)) throw ctx.syntaxError('参照の参照は作れません', d.from, 'cannot declare reference to reference');
@@ -1222,6 +1233,38 @@ class Converter {
     throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected identifier or '(' before '${text(ctx, d)}'`);
   }
 
+  /**
+   * 名前のない宣言子（引数の int *・char **・int[]・int (*)(int)）：型 base から、宣言子の形に沿って型を作る（Phase 6a）。
+   * 名前のある宣言子（declarator）と同じく、外側の形から先に当てる
+   */
+  abstractDeclarator(d, base) {
+    const ctx = this.ctx;
+    const inner = kids(d).find(k => k.name.startsWith('Abstract'));
+    switch (d.name) {
+      case 'AbstractPointerDeclarator': return inner ? this.abstractDeclarator(inner, ptr(base)) : ptr(base);
+      case 'AbstractArrayDeclarator': {
+        const lb = kids(d).find(k => k.name === '['), rb = kids(d).findLast(k => k.name === ']');
+        let length = null;
+        if (lb && rb && rb.from > lb.to && ctx.tokens(lb.to, rb.from).length) {
+          const v = constValue(ctx, new ExprParser(ctx, ctx.tokens(lb.to, rb.from), rb.from).parseAll());
+          if (v === null) throw ctx.unsupported('可変長の配列（大きさが定数でない配列。int a[n] など）', lb.to, 'variable length arrays');
+          length = Number(v);
+        }
+        const t = array(base, length);
+        return inner ? this.abstractDeclarator(inner, t) : t;
+      }
+      case 'AbstractFunctionDeclarator': {
+        const { params, variadic } = this.params(kids(d).find(k => k.name === 'ParameterList'));
+        const t = func(base, params.map(p => p.type), variadic);
+        return inner ? this.abstractDeclarator(inner, t) : t;
+      }
+      case 'AbstractParenthesizedDeclarator':
+        if (!isFunc(base) || !inner) throw ctx.unsupported('かっこの付いた宣言子（配列へのポインタ int (*p)[3] など）', d.from, 'parenthesized declarators');
+        return this.abstractDeclarator(inner, base);
+    }
+    throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, d)}）`, d.from, `expected declaration specifiers before '${text(ctx, d)}'`);
+  }
+
   params(plist) {
     const ctx = this.ctx;
     const params = [];
@@ -1233,16 +1276,22 @@ class Converter {
       if (p.name !== 'ParameterDeclaration' && !optional) throw ctx.syntaxError('引数の宣言が正しくありません', p.from, 'expected declaration specifiers');
       const pk = optional ? kids(p).slice(0, -1) : kids(p);
       const di = pk.findIndex(k => this.isDeclarator(k) && !(k.name === 'TypeIdentifier' && pk.indexOf(k) === 0));
-      const base = this.baseType(di < 0 ? pk : pk.slice(0, di));
+      // 名前のない引数の型（int *・char **・int[]・const void *・int (*)(int)。プロトタイプ・関数へのポインタの型）
+      const ai = di < 0 ? pk.findIndex(k => k.name.startsWith('Abstract')) : -1;
+      const base = this.baseType(di >= 0 ? pk.slice(0, di) : ai >= 0 ? pk.slice(0, ai) : pk);
       if (di < 0) {
-        if (base === T.void && ps.length === 1) break;   // (void)
-        params.push({ name: null, type: base, loc: ctx.pm.loc(p.from) });
+        if (base === T.void && ps.length === 1 && ai < 0) break;   // (void)
+        let type = ai >= 0 ? this.abstractDeclarator(pk[ai], base) : base;
+        if (isArray(type)) type = ptr(type.of);
+        if (isFunc(type)) type = ptr(type);
+        params.push({ name: null, type, loc: ctx.pm.loc(p.from) });
         continue;
       }
       let { name, type } = this.declarator(pk[di], base);
       // 配列の引数はポインタ（int a[] → int *a、int m[][3] → int (*m)[3]）
       const arrayParam = isArray(type);   // int a[] と書いた（sizeof(a) の注意に使う）
       if (arrayParam) type = ptr(type.of);
+      if (isFunc(type)) type = ptr(type);   // 関数の型の引数は、関数へのポインタ（int g(int) → int (*g)(int)）
       const defaultArg = optional ? this.exprIn(ctx.src.indexOf('=', pk[di].to) + 1, p.to) : null;
       params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam, defaultArg });
     }

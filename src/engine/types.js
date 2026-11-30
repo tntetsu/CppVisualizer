@@ -215,6 +215,8 @@ export function sameType(a, b) {
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
   if (a.kind === 'vector') return sameType(a.of, b.of);
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val);
+  // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
+  if (a.kind === 'func') return sameType(a.ret, b.ret) && a.variadic === b.variadic && a.params.length === b.params.length && a.params.every((p, i) => sameType(p, b.params[i]));
   return false;
 }
 
@@ -251,6 +253,8 @@ export function gccTypeName(t, name = '') {
     return gccTypeName(t.to, n).replace(/ \*/, ' *');
   }
   if (t.kind === 'array') return gccTypeName(t.of, `${name}[${t.length ?? ''}]`);
+  // 関数の型：gcc（C）は引数を「,  」（空白 2 つ）でつなぎ、引数のない関数を (void) と書く（Phase 6a）
+  if (t.kind === 'func') return gccTypeName(t.ret, `${name}(${t.params.length ? t.params.map(p => gccTypeName(p)).join(',  ') : 'void'}${t.variadic ? ',  ...' : ''})`);
   if (GCC_INT_NAMES[t.kind]) return `${GCC_INT_NAMES[t.kind]}${name ? ` ${name}` : ''}`;
   return typeName(t, name);
 }

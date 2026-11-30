@@ -16,6 +16,7 @@ export function srepr(v, depth = 0) {
   if (v?.__type__ === 'CppMap') return `{${v.items.map(p => `${srepr(p.fields.first, depth + 1)}: ${srepr(p.fields.second, depth + 1)}`).join(', ')}}`;   // std::map
   if (v?.__type__ === 'CppString') return JSON.stringify(new TextDecoder().decode(Uint8Array.from(v.bytes)));   // std::string   // C++ の参照：その時点の参照先の値（gdb も参照先の値を読む）
   if (v === UNINIT) return '?';
+  if (v?.__type__ === 'CFnPtr') return '<ptr>';   // 関数へのポインタ（Phase 6a。gdb の側もアドレスを比べない）
   if (v === null) return 'NULL';
   if (isPtr(v)) return '<ptr>';
   if (v instanceof CChar) return String(v.code);

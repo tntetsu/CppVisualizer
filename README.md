@@ -52,11 +52,13 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 `int`・`long`・`short`・`char`・`unsigned`・`double`・`float`・`bool`、配列（1 次元・2 次元）、ポインタ（ポインタのポインタも）、構造体（`typedef`）、`enum`、`const`、`if`・`while`・`do`／`while`・`for`・`switch`、関数（値渡し・ポインタ渡し・配列の受け渡し・構造体の受け渡し・再帰・プロトタイプ・`static` の変数）、グローバル変数、`#include <…>`・`#define`。ライブラリは `printf`・`scanf`・`puts`・`fgets`・`sprintf`、`malloc`・`calloc`・`realloc`・`free`、`string.h`・`math.h`・`ctype.h` の主な関数、`rand`（本物と同じ列）。
 
-まだ使えないもの：関数へのポインタ（`qsort`）、配列へのポインタ、可変長の配列、`union`、ビットフィールド、`goto`、ファイルの読み書き。
+関数へのポインタと `qsort`・`bsearch`（比べ方の関数を本物の glibc と同じ順に呼ぶ）も使えます。
+
+まだ使えないもの：関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、`goto`、ファイルの読み書き。
 
 **C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`、`string`、`vector`、`map`、`<algorithm>` の `sort`・`reverse`・`max`・`min`・`swap`、クラス（`public`／`private`・メンバー関数・コンストラクタ・デストラクタ）、例外（`try`／`catch`／`throw` と標準の例外）。
 
-まだ使えないもの：継承・`virtual`、演算子の多重定義、テンプレートの定義、ラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
+まだ使えないもの：継承・`virtual`、演算子の多重定義、テンプレートの定義、ラムダ式・`sort` の比べ方の関数、イテレータを使う書き方、`set` などほかのコンテナ。
 
 ## 動かし方
 

@@ -24,10 +24,10 @@ const ALLOCATORS = new Set(['malloc', 'calloc', 'realloc']);
 
 /**
  * まだ対応していない標準ライブラリの関数（使ったら「宣言されていません」でなく「まだ対応していません」と知らせる）。
- * 関数へのポインタを受け取るもの（qsort・bsearch）、ファイル（fopen など）、そのほか入門の後半で使うもの
+ * 関数へのポインタを受け取るもの（atexit など。qsort・bsearch は Phase 6a で対応）、ファイル（fopen など）、そのほか入門の後半で使うもの
  */
 const UNSUPPORTED_LIBRARY = new Set([
-  'qsort', 'bsearch', 'atexit', 'signal',
+  'atexit', 'signal',
   'fopen', 'fclose', 'fprintf', 'fscanf', 'fputs', 'fputc', 'fgetc', 'getc', 'putc', 'fread', 'fwrite', 'fseek', 'ftell', 'rewind', 'feof', 'ferror', 'fflush', 'perror', 'remove', 'rename',
   'sscanf', 'vprintf', 'vsprintf', 'gets', 'ungetc',
   'strtok', 'strtol', 'strtoul', 'strtod', 'strtoll', 'atol', 'atoll', 'strdup', 'strncat', 'strspn', 'strcspn', 'strpbrk', 'strerror', 'memcmp', 'memchr',
@@ -38,6 +38,11 @@ const UNSUPPORTED_LIBRARY = new Set([
 ]);
 
 class Checker {
+  /** 式のソースの書き方（エラーの文面。gcc は式をそのまま書く） */
+  sourceOf(e) {
+    return this.ast.source.slice(e.range[0], e.range[1]).trim();
+  }
+
   constructor(ast) {
     this.ast = ast;
     this.globals = new Map();     // name → { kind: 'var'|'func'|'enum', type, value? }
@@ -604,6 +609,19 @@ class Checker {
    * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
    */
   convertible(e, to, at, what, arg) {
+    // 多重定義した関数の名前（twice・&twice）を関数へのポインタに入れる：型の合うものを選ぶ（g++ と同じ。Phase 6a）
+    const fnRef = e.type === 'UnaryExpression' && e.operator === '&' ? e.argument : e;
+    if (fnRef.type === 'Identifier' && fnRef.overloadSet && isPointer(to) && isFunc(to.to)) {
+      const ov = fnRef.overloadSet.find(o => sameType(o.type, to.to));
+      if (!ov) {
+        throw this.error(`多重定義した関数 ${fnRef.name} の中に、${typeName(to.to)} の型のものがありません`, at,
+          `no matches converting function '${fnRef.name}' to type '${gppTypeName(to)}'`);
+      }
+      fnRef.fnKey = ov.key;
+      fnRef.ctype = ov.type;
+      if (e !== fnRef) e.ctype = ptr(ov.type);
+      return;
+    }
     const from = decay(e.ctype);
     // std::string（ADR-009 の追記 5a）：string・char *（文字列リテラル）から作れる。string からほかの型へは変換できない
     if (isExc(to) && isExc(from) && (from === to)) return;
@@ -640,6 +658,15 @@ class Checker {
     const verb = { init: '初期化', return: 'return', arg: '引数に渡すこと', assign: '代入' }[what];
     const head = { init: `initialization of ${g(to)} from`, assign: `assignment to ${g(to)} from` }[what];
     const intPtr = isPointer(to) && isInteger(from) ? 'pointer from integer' : isInteger(to) && isPointer(from) ? 'integer from pointer' : null;
+    if (isPointer(to) && isPointer(from) && isFunc(to.to) && isFunc(from.to)) {
+      // 関数へのポインタ（Phase 6a）：関数の型（戻り値と引数の型）が違う。qsort・bsearch には比べ方の関数の書き方を添える
+      const hint = what === 'arg' && ['qsort', 'bsearch'].includes(arg.fn)
+        ? `。${arg.fn} に渡す比べ方の関数は int 名前(const void *a, const void *b) と書き、関数の中で (const int *)a のように指す先の型を付けます` : '';
+      throw this.error(`関数の型が合いません（${typeName(from.to)} の関数を、${typeName(to.to)} の関数へのポインタとして使っています${hint}）`, at,
+        what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' from incompatible pointer type`
+          : what === 'return' ? `returning ${g(from)} from a function with incompatible return type ${g(to)}`
+            : `${head} incompatible pointer type ${g(from)}`);
+    }
     if (isPointer(to) && isPointer(from)) {
       throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません（指す先の型が違います）`, at,
         what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' from incompatible pointer type`
@@ -697,7 +724,12 @@ class Checker {
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
         if (info.kind === 'field') { e.thisField = info.field; e.lvalue = true; return isRef(info.type) ? info.type.to : info.type; }
         if (info.kind === 'method') throw this.error(`${e.name} はメンバー関数です。${e.name}() のように呼び出します`, e, 'invalid use of non-static member function');
-        if (info.kind === 'func') { e.funcName = e.name; return info.type; }
+        if (info.kind === 'func') {
+          e.funcName = e.name;
+          // 多重定義した関数の名前を値として使う（int (*f)(int) = twice;）：入れる先の型で選ぶ（convertible。Phase 6a）
+          if (info.overloads?.length > 1) e.overloadSet = info.overloads;
+          return info.type;
+        }
         e.binding = info;   // どの宣言の名前か（notices.js が使う）
         e.lvalue = true;
         if (isRef(info.type)) { e.refVar = true; return info.type.to; }
@@ -827,7 +859,7 @@ class Checker {
         if (op === '*') {
           if (!isPointer(t)) throw this.error(`* はポインタに付けます（${typeName(t)} には付けられません）`, e, `invalid type argument of unary '*' (have '${typeName(t)}')`);
           if (isVoid(t.to)) throw this.error('void * のポインタの先は読めません（型を付けたポインタにします）', e, "dereferencing 'void *' pointer");
-          e.lvalue = true;
+          e.lvalue = !isFunc(t.to);   // 関数へのポインタの * は関数（(*f)(1, 2) と呼べる。値を入れる場所ではない）
           return t.to;
         }
         if (op === '!') {
@@ -996,6 +1028,8 @@ class Checker {
   deduceAuto(d) {
     if (!d.init || d.init.initList) throw this.error(`auto の変数 ${d.id.name} には、型を決める初期化子が要ります`, d, `declaration of 'auto ${d.id.name}' has no initializer`);
     const t = this.expr(d.init);
+    const fnRef = d.init.type === 'UnaryExpression' && d.init.operator === '&' ? d.init.argument : d.init;
+    if (fnRef.overloadSet) throw this.error(`多重定義した関数 ${fnRef.name} は、auto では型が決まりません（関数へのポインタの型を書きます）`, d.init, `unable to deduce 'auto' from '${this.sourceOf(d.init)}'`);
     d.ctype = isRef(d.ctype) ? ref(t, d.ctype.isConst) : decay(t);
   }
 
@@ -1227,9 +1261,19 @@ class Checker {
       if (info?.kind === 'method') return this.methodCall(e, info.owner, null, false, info.name);
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
-    if (e.callee.type !== 'Identifier') throw this.error('関数の名前を呼び出してください（関数へのポインタはまだ対応していません）', e, 'called object is not a function or function pointer');
     let ft = this.expr(e.callee);
     const finfo = e.callee.funcName ? this.lookup(e.callee.name) : null;
+    // 関数へのポインタを通した呼び出し（f(1, 2)・(*f)(1, 2)・ops[i](1, 2)・c.op(1, 2)。Phase 6a）：呼ぶ関数は実行するときに決まる
+    if (!e.callee.funcName && !e.callee.builtin) {
+      const t = isPointer(ft) && isFunc(ft.to) ? ft.to : ft;
+      if (!isFunc(t)) {
+        const what = e.callee.type === 'Identifier' ? e.callee.name : null;
+        throw this.error(what ? `${what} は関数ではありません` : '呼び出せるのは関数と関数へのポインタです', e,
+          what ? `called object '${what}' is not a function or function pointer` : 'called object is not a function or function pointer');
+      }
+      ft = t;
+      e.indirect = true;
+    }
     // 同じ名前の関数が 2 つ以上のときだけ選ぶ（1 つなら、g++ と同じく、その関数への渡し方の誤りとして知らせる）
     if (finfo?.overloads?.length > 1) {
       const ov = this.resolveOverload(e, finfo);
@@ -1250,16 +1294,21 @@ class Checker {
     }
     if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
     const n = e.arguments.length, np = ft.params.length;
+    // 呼んだ式の書き方：関数の名前、関数へのポインタなら式（gcc は (*f) を f と書く。g++ は書かない）
+    const calleeText = e.indirect ? this.sourceOf(e.callee.type === 'UnaryExpression' && e.callee.operator === '*' ? e.callee.argument : e.callee) : e.callee.name;
     if (n < np || (n > np && !ft.variadic)) {
-      const sig = this.ast.lang === 'cpp' ? `${gppTypeName(ft.ret)} ${e.callee.name}(${ft.params.map(gppTypeName).join(', ')})` : e.callee.name;
-      throw this.error(`関数 ${e.callee.name} の引数の数が合いません（${np} 個のところに ${n} 個）`, e, `too ${n < np ? 'few' : 'many'} arguments to function '${sig}'`);
+      const few = n < np ? 'few' : 'many';
+      const en = this.ast.lang === 'cpp'
+        ? (e.indirect ? `too ${few} arguments to function` : `too ${few} arguments to function '${gppTypeName(ft.ret)} ${e.callee.name}(${ft.params.map(gppTypeName).join(', ')})'`)
+        : `too ${few} arguments to function '${calleeText}'`;
+      throw this.error(`関数 ${calleeText} の引数の数が合いません（${np} 個のところに ${n} 個）`, e, en);
     }
     e.arguments.forEach((a, i) => {
       // 参照の引数：呼び出し元の場所に結び付ける（配列を先頭のポインタにしない）
       if (i < np && isRef(ft.params[i])) { this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
-      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: e.callee.name });
+      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: calleeText });
       if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
