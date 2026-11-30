@@ -39,14 +39,30 @@ export function stateChanges(trace) {
   const prev = new Map();      // callId → 最後に記録した値
   const lastLine = new Map();  // callId → 直前のイベントの行
   const returnedTo = new Set(); // 呼んだ先から戻ってきて、まだ記録していないフレームの callId
+  let started = false;          // main に入ったか（gdb は main から追う。C++ のグローバルのオブジェクトのコンストラクタは比べない）
+  // new[]・delete[] で同じ所から続けて呼ぶコンストラクタ・デストラクタ（frame.site が同じ）は、gdb の側の道具では
+  // 1 回の呼び出しに見える（戻り先も同じ）。同じに数える
+  const alias = new Map();
+  let lastLeft = null;          // 直前に抜けたフレーム { site, name, key }
   for (let i = 0; i < trace.length; i++) {
     const ev = trace[i];
     if (ev.callDepth === 0 || !ev.callStack.length) continue;   // 関数の外（グローバル変数の初期化）
+    if (!started && ev.callStack[0].name !== 'main') continue;
+    if (started && ev.callStack[0].name !== 'main') break;   // main を抜けた（グローバルのオブジェクトのデストラクタ。gdb はここで止まる）
+    started = true;
+    // コンパイラが作るコンストラクタ・デストラクタの中から呼んだもの（gdb はその中に入らない）は比べない
+    if (ev.callStack.some(f => f.site === 'implicit')) continue;
     const frame = ev.callStack[ev.callStack.length - 1];
-    const key = frame.callId;
+    if (!alias.has(frame.callId) && !prev.has(frame.callId) && frame.site && lastLeft?.site === frame.site && lastLeft.name === frame.name) {
+      alias.set(frame.callId, lastLeft.key);
+    }
+    const key = alias.get(frame.callId) ?? frame.callId;
     const next = trace[i + 1];
     const first = !prev.has(key);
     const leaving = !next || next.callDepth < ev.callDepth;
+    // このフレームの最後のイベント（呼び出し元へ戻る、または同じ深さの次の呼び出しへ移る）
+    const last = leaving || (next.callDepth === ev.callDepth && next.callStack.at(-1)?.callId !== frame.callId);
+    if (last) lastLeft = { site: frame.site, name: frame.name, key };
     const newLine = ev.phase === 'enter' && lastLine.get(key) !== ev.loc.line;
     if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);
     if (i > 0 && trace[i - 1].callDepth > ev.callDepth) returnedTo.add(key);

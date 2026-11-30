@@ -374,6 +374,15 @@ class ExprParser {
     const tk = this.next();
     switch (tk.t) {
       case 'id':
+        if (this.ctx.lang === 'cpp' && this.ctx.typedefs.get(tk.v)?.cls && (this.at('(') || this.at('{'))) {
+          // Counter(5)・Counter{1, 2}：クラスのオブジェクトを作る式（ADR-009 の追記 5b）
+          const open = this.next();
+          const close = open.v === '(' ? ')' : '}';
+          const args = [];
+          if (!this.at(close)) do args.push(this.parseExpr(2)); while (this.at(',') && this.next());
+          const end = this.expect(close);
+          return this.node('ConstructExpression', tk.from, end.to, { ctype: this.ctx.typedefs.get(tk.v), args });
+        }
         if (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v)) {
           // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
           if (this.at('(') && this.peek(1)?.v === '*') {
@@ -382,6 +391,7 @@ class ExprParser {
           throw this.ctx.syntaxError(`型の名前 ${tk.v} は、ここには書けません`, tk.from, `expected expression before '${tk.v}'`);
         }
         if (this.ctx.lang === 'cpp') {
+          if (tk.v === 'this') return this.node('ThisExpression', tk.from, tk.to, {});
           if (tk.v === 'true' || tk.v === 'false') return this.node('Literal', tk.from, tk.to, { value: tk.v === 'true', raw: tk.v, ctype: T.bool });
           if (tk.v === 'nullptr') return this.node('Literal', tk.from, tk.to, { value: 0, raw: tk.v, ctype: T.int, isNullptr: true });
           // std::cout（名前空間 std の名前）
@@ -594,6 +604,11 @@ function specifierType(ctx, words, pos) {
   return unsigned ? T.uint : T.int;
 }
 
+/** メンバー関数の g++ の書き方（no declaration matches 'void Counter::add(int)'） */
+function gccTypeNameOf(m) {
+  return `${m.isCtor || m.isDtor ? '' : `${typeName(m.returnType)} `}${m.owner.tag}::${m.methodName}(${m.params.map(p => typeName(p.ctype)).join(', ')})`;
+}
+
 /** 定数の整数の式（配列の長さ・case のラベル・列挙の値）を計算する */
 export function constInt(ctx, e) {
   const v = constValue(ctx, e);
@@ -782,7 +797,14 @@ export function parse(source, { lang = 'c' } = {}) {
 }
 
 class Converter {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx) { this.ctx = ctx; this.pendingMethods = []; }
+
+  /** クラスの定義の中で作ったメンバー関数（プログラムの本体に関数として置く） */
+  takeMethods() {
+    const m = this.pendingMethods;
+    this.pendingMethods = [];
+    return m;
+  }
 
   /** プログラムの直下 */
   top(n) {
@@ -790,9 +812,9 @@ class Converter {
     switch (n.name) {
       case 'PreprocDirective': this.preproc(n); return [];
       case 'FunctionDefinition': return [this.functionDef(n)];
-      case 'Declaration': return [this.declaration(n, true)].filter(Boolean);
-      case 'TypeDefinition': this.typedef(n); return [];
-      case 'StructSpecifier': case 'EnumSpecifier': this.baseType([n]); return [];
+      case 'Declaration': { const d = this.declaration(n, true); return [...this.takeMethods(), d].filter(Boolean); }
+      case 'TypeDefinition': this.typedef(n); return this.takeMethods();
+      case 'StructSpecifier': case 'EnumSpecifier': case 'ClassSpecifier': this.baseType([n]); return this.takeMethods();
       case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', n.from, 'unions');
       case ';': return [];
       case 'UsingDeclaration': this.using(n); return [];
@@ -876,7 +898,7 @@ class Converter {
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
           break;
         }
-        case 'StructSpecifier': words.push({ t: 'base', type: this.structSpec(s) }); break;
+        case 'StructSpecifier': case 'ClassSpecifier': words.push({ t: 'base', type: this.structSpec(s) }); break;
         case 'EnumSpecifier': words.push({ t: 'base', type: this.enumSpec(s) }); break;
         case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', s.from, 'unions');
         case 'const': case 'volatile': case 'TypeQualifier': break;
@@ -896,6 +918,7 @@ class Converter {
     const ctx = this.ctx;
     const tagNode = kids(s).find(k => k.name === 'TypeIdentifier');
     const list = kids(s).find(k => k.name === 'FieldDeclarationList');
+    const isClass = s.name === 'ClassSpecifier';
     let st;
     if (tagNode) {
       st = tagType(ctx, 'struct', text(ctx, tagNode), s.from);
@@ -905,7 +928,31 @@ class Converter {
     if (list) {
       if (st.fields) throw ctx.syntaxError(`struct ${st.tag} の定義が 2 つあります`, s.from, `redefinition of 'struct ${st.tag}'`);
       const fields = [];
-      for (const fd of kids(list).filter(k => k.name === 'FieldDeclaration')) {
+      // C++ のクラス（ADR-009 の追記 5b）：アクセス指定・メンバー関数・コンストラクタ・デストラクタ
+      const cls = ctx.lang === 'cpp' ? { name: st.tag, isClass, access: new Map(), protos: [], methods: [] } : null;
+      let access = isClass ? 'private' : 'public';
+      const items = cls ? kids(list).filter(k => !['{', '}', ';'].includes(k.name)) : kids(list).filter(k => k.name === 'FieldDeclaration');
+      if (cls) st.cls = cls;   // メンバー関数の本体を読む前に（本体の中で型の名前を使う）
+      for (const fd of items) {
+        if (cls && fd.name === 'AccessSpecifier') { access = text(ctx, fd).replace(':', '').trim(); continue; }
+        if (cls && fd.name === 'FunctionDefinition') {
+          const m = this.methodNode(fd, st, access);
+          cls.methods.push(m);
+          cls.access.set(m.methodName, access);
+          continue;
+        }
+        if (cls && fd.name !== 'FieldDeclaration') throw ctx.unsupported(`クラスの中の ${text(ctx, fd).split('\n')[0].slice(0, 30)}`, fd.from, 'this kind of class member');
+        if (cls && kids(fd).some(k => k.name === 'FunctionDeclarator')) {
+          // メンバー関数の宣言（本体はクラスの外）
+          const fk = kids(fd);
+          const di = fk.findIndex(k => k.name === 'FunctionDeclarator');
+          const ret = di === 0 ? T.void : this.baseType(fk.slice(0, di));
+          const d = this.declarator(fk[di], ret);
+          cls.protos.push({ name: d.name, ctype: d.type, params: d.params, access, loc: ctx.pm.loc(fd.from) });
+          cls.access.set(d.name, access);
+          continue;
+        }
+        if (cls && kids(fd).some(k => text(ctx, k) === 'static')) throw ctx.unsupported('static のメンバー', fd.from, 'static members');
         const fk = kids(fd);
         const di = fk.findIndex(k => this.isDeclarator(k));
         if (di < 0) throw ctx.syntaxError('フィールドの名前がありません', fd.from, 'declaration does not declare anything');
@@ -916,11 +963,62 @@ class Converter {
           if (fields.some(f => f.name === name)) throw ctx.syntaxError(`フィールド ${name} が 2 つあります`, d.from, `duplicate member '${name}'`);
           if (isArray(type) && type.length == null) throw ctx.unsupported('長さのない配列のフィールド', d.from, 'flexible array members');
           fields.push({ name, type });
+          if (cls) cls.access.set(name, access);
         }
       }
       defineStruct(st, fields);
+      if (cls && !fields.length) st.size = 1;   // C++ の空のクラスの大きさは 1（別々のオブジェクトが別の場所になるように）
+      if (cls) this.pendingMethods.push(...cls.methods);
     }
     return st;
+  }
+
+  /**
+   * メンバー関数・コンストラクタ・デストラクタの定義（クラスの中、またはクラスの外の Counter::add）→ FunctionDeclaration。
+   * 名前は Counter::add（ビュー・gdb の関数名と同じ）。owner：クラスの型、methodName：add・Counter・~Counter
+   */
+  methodNode(n, owner, access) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator', 'ReferenceDeclarator'].includes(k.name));
+    const bodyNode = ks.find(k => k.name === 'CompoundStatement');
+    if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
+    const ret = di === 0 ? T.void : this.baseType(ks.slice(0, di));
+    const d = this.declarator(ks[di], ret);
+    const name = d.name;
+    const isCtor = name === owner.tag, isDtor = name === `~${owner.tag}`;
+    if (di === 0 && !isCtor && !isDtor) throw ctx.syntaxError('関数の戻り値の型がありません', n.from, `ISO C++ forbids declaration of '${name}' with no type`);
+    // 初期化リスト（: count(0), name(n)）
+    const initList = [];
+    const fil = ks.find(k => k.name === 'FieldInitializerList');
+    for (const fi of fil ? kids(fil).filter(k => k.name === 'FieldInitializer') : []) {
+      const fk = kids(fi);
+      const argsNode = fk.find(k => k.name === 'ArgumentList' || k.name === 'InitializerList');
+      const args = argsNode ? this.argList(argsNode) : [];
+      initList.push({ name: text(ctx, fk[0]), args, loc: ctx.pm.loc(fi.from), range: [fi.from, fi.to] });
+    }
+    const body = this.block(bodyNode);
+    body.functionBody = true;
+    const qualified = `${owner.tag}::${name}`;
+    return ctx.node('FunctionDeclaration', n.from, n.to, {
+      id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
+      ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
+      owner, methodName: name, isCtor, isDtor, initList, access,
+      body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
+    });
+  }
+
+  /** ( … )・{ … } の中の式の並び */
+  argList(node) {
+    const ctx = this.ctx;
+    const toks = ctx.tokens(node.from + 1, node.to - 1);
+    if (!toks.length) return [];
+    const p = new ExprParser(ctx, toks, node.to - 1);
+    const args = [];
+    do args.push(p.parseExpr(2)); while (p.at(',') && p.next());
+    if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「,」が必要です`, p.peek().from, `expected ',' before ${quoteTok(p.peek())}`);
+    return args;
   }
 
   enumSpec(s) {
@@ -951,6 +1049,11 @@ class Converter {
     switch (d.name) {
       case 'Identifier': case 'FieldIdentifier': case 'TypeIdentifier':
         return { name: text(ctx, d), type: base, nameNode: d };
+      case 'DestructorName': return { name: text(ctx, d).replace(/\s+/g, ''), type: base, nameNode: d };
+      case 'ScopedIdentifier': {   // Counter::add（クラスの外のメンバー関数の定義。C++）
+        const sk = kids(d);
+        return { name: text(ctx, sk.at(-1)).replace(/\s+/g, ''), type: base, nameNode: d, owner: text(ctx, sk[0]) };
+      }
       case 'PointerDeclarator': {
         const inner = kids(d).find(k => this.isDeclarator(k) || k.name === 'TypeIdentifier');
         if (!inner) return { name: null, type: ptr(base), nameNode: null };
@@ -1007,8 +1110,9 @@ class Converter {
     const ps = kids(plist).filter(k => k.name !== '(' && k.name !== ')' && k.name !== ',');
     for (const p of ps) {
       if (p.name === '...' || text(ctx, p) === '...') { variadic = true; continue; }
-      if (p.name !== 'ParameterDeclaration') throw ctx.syntaxError('引数の宣言が正しくありません', p.from, 'expected declaration specifiers');
-      const pk = kids(p);
+      const optional = p.name === 'OptionalParameterDeclaration' && ctx.lang === 'cpp';   // int k = 1（既定値。C++）
+      if (p.name !== 'ParameterDeclaration' && !optional) throw ctx.syntaxError('引数の宣言が正しくありません', p.from, 'expected declaration specifiers');
+      const pk = optional ? kids(p).slice(0, -1) : kids(p);
       const di = pk.findIndex(k => this.isDeclarator(k) && !(k.name === 'TypeIdentifier' && pk.indexOf(k) === 0));
       const base = this.baseType(di < 0 ? pk : pk.slice(0, di));
       if (di < 0) {
@@ -1020,7 +1124,8 @@ class Converter {
       // 配列の引数はポインタ（int a[] → int *a、int m[][3] → int (*m)[3]）
       const arrayParam = isArray(type);   // int a[] と書いた（sizeof(a) の注意に使う）
       if (arrayParam) type = ptr(type.of);
-      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam });
+      const defaultArg = optional ? this.exprIn(ctx.src.indexOf('=', pk[di].to) + 1, p.to) : null;
+      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam, defaultArg });
     }
     return { params, variadic };
   }
@@ -1029,6 +1134,20 @@ class Converter {
     const ctx = this.ctx;
     const ks = kids(n);
     const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator', 'ReferenceDeclarator'].includes(k.name));
+    const scoped = di >= 0 && ks[di].name === 'FunctionDeclarator' && kids(ks[di])[0]?.name === 'ScopedIdentifier' ? kids(ks[di])[0] : null;
+    if (scoped && ctx.lang === 'cpp') {
+      const ownerName = text(ctx, kids(scoped)[0]);
+      const owner = ctx.typedefs.get(ownerName);
+      if (!owner?.cls) throw ctx.syntaxError(`クラス ${ownerName} がありません`, scoped.from, `'${ownerName}' has not been declared`);
+      const m = this.methodNode(n, owner, null);
+      const proto = owner.cls.protos.find(p => p.name === m.methodName);
+      if (!proto && !m.isCtor && !m.isDtor) throw ctx.syntaxError(`クラス ${ownerName} にメンバー関数 ${m.methodName} の宣言がありません`, scoped.from, `no declaration matches '${gccTypeNameOf(m)}'`);
+      m.access = owner.cls.access.get(m.methodName) ?? 'public';
+      // 既定値はクラスの中の宣言に書く（定義には書かない）。宣言の既定値を定義の引数に写す
+      if (proto) m.params.forEach((p, i) => { if (!p.defaultArg && proto.params[i]?.defaultArg) p.defaultArg = proto.params[i].defaultArg; });
+      owner.cls.methods.push(m);
+      return m;
+    }
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
     // f(void) { … }（戻り値の型がない）：C89 では int とみなしたが、C99 からは誤り（gcc 14 からはエラー）
@@ -1045,7 +1164,7 @@ class Converter {
     body.functionBody = true;
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
-      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam })),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
       ctype: d.type,
       returnType: d.type.ret,
       variadic: d.variadic,
@@ -1080,6 +1199,21 @@ class Converter {
     const decls = [];
     for (const d of ks.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
       if (!this.isDeclarator(d)) throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected ';' before '${text(ctx, d)}'`);
+      // Tracer t(n);（関数の中）：lezer は関数の宣言と読むが、( ) の中が型でなければ、コンストラクタの引数を付けたオブジェクトの定義（C++）
+      if (!global && ctx.lang === 'cpp' && d.name === 'FunctionDeclarator' && kids(d)[0]?.name === 'Identifier') {
+        const plist = kids(d).find(k => k.name === 'ParameterList');
+        const ps = kids(plist).filter(k => k.name === 'ParameterDeclaration');
+        const isType = (p) => kids(p).some(k => ['PrimitiveType', 'SizedTypeSpecifier', 'StructSpecifier'].includes(k.name)
+          || (k.name === 'TypeIdentifier' && (ctx.typedefs.has(text(ctx, k)) || text(ctx, k) === 'string')));
+        if (ps.length && !ps.every(isType)) {
+          const nameNode = kids(d)[0];
+          decls.push(ctx.node('VariableDeclarator', d.from, d.to, {
+            id: ctx.node('Identifier', nameNode.from, nameNode.to, { name: text(ctx, nameNode) }),
+            ctype: base, init: null, isConst, ctorArgs: this.argList(plist), brace: false,
+          }));
+          continue;
+        }
+      }
       const r = this.declarator(d, base);
       if (isFunc(r.type)) {
         decls.push(ctx.node('FunctionPrototype', d.from, d.to, { id: { type: 'Identifier', name: r.name }, ctype: r.type, params: r.params }));
@@ -1089,6 +1223,16 @@ class Converter {
       if (d.name === 'InitDeclarator') {
         const dk = kids(d);
         const toks = ctx.tokens(dk[0].to, d.to);
+        if (ctx.lang === 'cpp' && (toks[0]?.v === '(' || toks[0]?.v === '{')) {
+          // Counter c("a")・Counter f{1, 2}・int x(3)（コンストラクタの引数・直接の初期化。ADR-009 の追記 5b）
+          const argsNode = dk.find(k => k.name === 'ArgumentList' || k.name === 'InitializerList');
+          const r0 = r;
+          decls.push(ctx.node('VariableDeclarator', d.from, d.to, {
+            id: ctx.node('Identifier', r0.nameNode.from, r0.nameNode.to, { name: r0.name }),
+            ctype: r0.type, init: null, isConst, ctorArgs: argsNode ? this.argList(argsNode) : [], brace: toks[0].v === '{',
+          }));
+          continue;
+        }
         if (toks[0]?.v !== '=') throw ctx.syntaxError('初期化の「=」がありません', dk[0].to, "expected '=' before");
         const p = new ExprParser(ctx, toks.slice(1), d.to);
         init = p.parseInitializer();

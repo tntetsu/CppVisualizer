@@ -72,6 +72,7 @@ export class CScope extends Scope {
     this.types = new Map();
     this.refs = new Map();
     this.blocks = [];
+    this.dtors = [];   // C++：このスコープが終わるときにデストラクタを呼ぶオブジェクト（作った順。ADR-009 の追記 5b）
     this.dead = false;
     this.frame = parent?.frame ?? null;
     this.fn = parent?.fn ?? null;
@@ -375,6 +376,10 @@ function addrOf(node, env, rt, d, cd) {
   const ev = (n) => rv(n, env, rt, d, cd);
   switch (node.type) {
     case 'Identifier': {
+      if (node.thisField) {   // メンバー関数の中のフィールド（this->count）
+        const tp = thisOf(env);
+        return makePtr(tp.base, tp.offset + node.thisField.offset, node.thisField.type);
+      }
       const s = scopeOf(node.name, env);
       if (!s) throw new CCompileError(`${node.name} が見つかりません`, node.loc, `'${node.name}' undeclared`);
       const v = s.bindings.get(node.name);
@@ -444,26 +449,46 @@ function _eval(node, env, rt, depth, callDepth) {
       if (st) st.parent = env;
       const benv = node.functionBody ? env : new CScope(st ?? env, 'block');
       try {
+        let result;
         for (const s of node.body) {
           // 関数の中の static の変数は、プログラムの始まりに作ってある（runProgram）。宣言の行には命令がない（gcc も同じ）
           if (s.localStatic) continue;
           const r = ev(s, benv);
-          if (isSignal(r)) return r;
+          if (isSignal(r)) { result = r; break; }
         }
+        // ブロックを出る（ふつうに・break・return で）：作ったオブジェクトのデストラクタを、作った逆の順に（関数の本体は callFunction で）
+        if (!node.functionBody) runDtors(benv, rt, d, callDepth);
+        return result;
       } finally {
         if (!node.functionBody) killScope(benv);
         if (st) st.parent = savedParent;
       }
-      return undefined;
     }
     case 'EmptyStatement': return undefined;
-    case 'ExpressionStatement': return node.expression.type === 'CallExpression' ? ev(node.expression) : ev(node.expression);
+    case 'ExpressionStatement': {
+      const r = ev(node.expression);
+      destroyTemps(rt, d, callDepth);   // 文の終わり：一時的なオブジェクトのデストラクタ（Counter(3).get(); など）
+      return r;
+    }
 
     case 'VariableDeclaration': {
       for (const decl of node.declarations) {
         const name = decl.id.name;
         const type = decl.ctype;
         // 初期化子を評価してから変数を作る（初期化の途中の値を見せない。gdb でも、戻り値の構造体は変数に直接書かれる）
+        if (decl.ctor !== undefined && !decl.init) {
+          // クラスのオブジェクト：箱を作ってから、コンストラクタで初期化する（ADR-009 の追記 5b）
+          // 引数を先に求める（作りかけのオブジェクトを、宣言の行で見せない。gdb と同じ）
+          const args = decl.ctor ? argValues(decl.ctorArgs ?? [], rt.functions.get(decl.ctor), decl.defaultArgs ?? [], env, rt, d, callDepth) : null;
+          declareVar(env, name, type, rt, node.global || node.static ? 'zero' : 'uninit');
+          const box = env.bindings.get(name);
+          if (decl.ctor) {
+            unconstructStrings(box, type);
+            callFunction(rt.functions.get(decl.ctor), args, rt, d, callDepth, decl.loc, null, makePtr(box, 0, type));
+          } else initMembersDefault(box, type, rt, d, callDepth);
+          if (decl.needsDtor) env.dtors.push(box);
+          continue;
+        }
         const v = !decl.init ? undefined
           : isRef(type) ? refTo(decl.init, type, env, rt, d, callDepth)
             : initialValue(env, type, decl.init, rt, d, callDepth);
@@ -472,7 +497,9 @@ function _eval(node, env, rt, depth, callDepth) {
           if (isArray(type) || isStruct(type)) assignAggregate(env.bindings.get(name), v);
           else env.bindings.set(name, v);
         }
+        if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
       }
+      destroyTemps(rt, d, callDepth);
       return undefined;
     }
 
@@ -548,6 +575,9 @@ function _eval(node, env, rt, depth, callDepth) {
       if (!node.argument) return new ReturnSignal(undefined);
       const v = val(node.argument);
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
+      // 関数のローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
+      if (isStruct(fn.returnType) && node.argument.type === 'Identifier' && isContainer(v) && v.__c.region === 'stack' && !isParam(fn, node.argument.name)) v.__c.elided = true;
+      destroyTemps(rt, d, callDepth);
       return new ReturnSignal(r);
     }
 
@@ -556,7 +586,10 @@ function _eval(node, env, rt, depth, callDepth) {
       if (node.isString) return stringBlock(node, rt);
       return node.value;
 
+    case 'ThisExpression': return thisOf(env);
+    case 'ConstructExpression': return construct(node, env, rt, d, callDepth);
     case 'Identifier': {
+      if (node.thisField) return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);   // this-> を省いたフィールド
       if (node.stream) return rt.streams[node.stream];
       if (node.enumValue !== undefined) return node.enumValue;
       if (node.funcName) return fnValue(node.funcName, rt);
@@ -635,7 +668,7 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'CallExpression': return call(node, env, rt, d, callDepth);
     case 'NewExpression': return newExpr(node, env, rt, d, callDepth);
-    case 'DeleteExpression': return deleteExpr(node, val(node.argument), rt);
+    case 'DeleteExpression': return deleteExpr(node, val(node.argument), rt, d, callDepth);
   }
   throw new CCompileError(`まだ対応していない構文です（${node.type}）`, node.loc, `unsupported ${node.type}`);
 }
@@ -675,14 +708,22 @@ function newExpr(node, env, rt, d, cd) {
   meta.allocLine = node.loc?.line ?? null;
   meta.allocKind = node.count ? 'new[]' : 'new';
   // new T() と new T(値) は値を入れる。new T・new T[n] の数の箱は値が決まらない（C と同じく ? と見せ、読めば止める）
-  const block = makeStorage(type, node.init ? 'zero' : 'uninit', meta);
+  const block = makeStorage(type, node.init && !t.cls ? 'zero' : 'uninit', meta);
   if (init !== undefined) block[0] = init;
   rt.alloc.heapBlocks.push(block);
+  if (isStruct(t) && t.cls) {   // new Counter("b")・new Counter[3]：コンストラクタ（ADR-009 の追記 5b）
+    const ctor = node.ctor ? rt.functions.get(node.ctor) : null;
+    for (let i = 0; i < n; i++) {
+      const p = makePtr(block, i * t.size, t);
+      if (ctor) callFunction(ctor, argValues(node.count ? [] : node.init ?? [], ctor, node.defaultArgs ?? [], env, rt, d, cd), rt, d, cd, node.loc, null, p, node.count ? `new[]:${node.loc.line}:${node.loc.column}` : null);
+      else initMembersDefault(locate(p, t, node.loc).get(), t, rt, d, cd);
+    }
+  }
   return makePtr(block, 0, t);
 }
 
 /** delete p・delete[] p（ADR-009 の追記 5a）。new と delete、new[] と delete[] の組が合わないのは未定義動作（ASan と同じ文面） */
-function deleteExpr(node, p, rt) {
+function deleteExpr(node, p, rt, d = 0, cd = 0) {
   if (p === null) return undefined;
   if (p === UNINIT) throw new CRuntimeError('uninit', '値を入れていないポインタを delete しようとしました', node.loc, 'delete of an uninitialized pointer');
   const b = p.base;
@@ -698,6 +739,11 @@ function deleteExpr(node, p, rt) {
     const fix = kind === 'malloc' ? 'malloc の領域は free で解放します' : kind === 'new[]' ? 'new[] の領域は delete[] で解放します' : 'new の領域は delete で解放します（[] を付けない）';
     throw new CRuntimeError('bad-free', `${how} で確保した領域を ${op} しようとしました（${fix}）`, node.loc,
       `alloc-dealloc-mismatch (${kind === 'malloc' ? 'malloc' : `operator ${kind}`} vs operator ${op})`);
+  }
+  if (node.dtorType) {   // デストラクタ（new[] なら後ろの要素から）
+    const t = node.dtorType;
+    const n = node.isArray ? b.length : 1;
+    for (let i = n - 1; i >= 0; i--) destroy(makePtr(b, i * t.size, t), t, rt, d, cd, node.isArray ? `delete[]:${node.loc.line}:${node.loc.column}` : null);
   }
   b.__c.freed = true;
   return undefined;
@@ -862,6 +908,163 @@ function forOf(node, env, rt, d, cd) {
   return undefined;
 }
 const sameTypeOrConst = (vt, elem) => vt.to === elem || typeName(vt.to) === typeName(elem);
+
+// ── クラス（ADR-009 の追記 5b） ──
+
+const isParam = (fn, name) => fn.params.some(p => p.name === name);
+
+/** メンバー関数の中の this */
+function thisOf(env) {
+  const s = scopeOf('this', env);
+  return s.bindings.get('this');
+}
+
+/** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
+function hasDtor(st) {
+  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type)));
+}
+
+/** 引数の値（参照の引数・変換・省いた引数の既定値） */
+function argValues(nodes, fn, defaults, env, rt, d, cd) {
+  const ps = fn.ctype.params;
+  const args = nodes.map((a, i) => {
+    if (isRef(ps[i])) return refTo(a, ps[i], env, rt, d, cd);
+    const v = rv(a, env, rt, d, cd);
+    return isStruct(ps[i]) ? v : convert(v, decay(a.ctype), ps[i], a.loc);
+  });
+  defaults.forEach((e, k) => {
+    const t = ps[nodes.length + k];
+    args.push(isRef(t) ? refTo(e, t, env, rt, d, cd) : convert(rv(e, env, rt, d, cd), decay(e.ctype), t, e.loc));
+  });
+  return args;
+}
+
+/** コンストラクタを呼ぶ前のオブジェクト：std::string のフィールドもまだ作っていない（?。コンストラクタの初期化で作る） */
+function unconstructStrings(box, st) {
+  for (const f of st.fields) if (isStringType(f.type)) box.fields[f.name] = UNINIT;
+}
+
+/**
+ * コンストラクタのないクラス：フィールドのクラスのオブジェクトだけ、既定のコンストラクタで作る。
+ * implicit：コンパイラが作るコンストラクタの中からの呼び出し（フレームに印。gdb はその中に入らないので、比べるときに外す）
+ */
+function initMembersDefault(box, st, rt, d, cd, implicit = true) {
+  for (const f of st.fields) {
+    if (!isStruct(f.type) || !f.type.cls) continue;
+    const ctors = f.type.cls.ovs.get(f.type.tag);
+    const def = ctors?.find(ov => (ov.params ?? []).every(p => p.defaultArg));
+    const p = makePtr(box, f.offset, f.type);
+    const fbox = locate(p, f.type, null).get();
+    if (def) callFunction(rt.functions.get(def.key), argValues([], rt.functions.get(def.key), (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd), rt, d, cd, null, null, p, implicit ? 'implicit' : null);
+    else initMembersDefault(fbox, f.type, rt, d, cd, implicit);
+  }
+}
+
+/**
+ * コンストラクタの本体の前：フィールドを宣言の順に初期化する（初期化リストにあれば、その値で）。
+ * 委譲（: Counter("anon")）なら、そのコンストラクタを先に呼ぶ。初期化は FieldInit として記録する（「人」のステップが止まる）
+ */
+function initMembers(fn, fenv, thisPtr, rt, d, cd) {
+  const st = fn.owner;
+  if (thisPtr.offset === 0 && thisPtr.base.__c?.ctype === st) unconstructStrings(thisPtr.base, st);
+  const del = fn.initList.find(it => it.delegate);
+  if (del) {
+    const ctor = rt.functions.get(del.delegate);
+    callFunction(ctor, argValues(del.args, ctor, del.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, del.loc, null, thisPtr);
+    return;
+  }
+  for (const f of st.fields) {
+    const it = fn.initList.find(x => x.field === f);
+    const p = makePtr(thisPtr.base, thisPtr.offset + f.offset, f.type);
+    if (isStruct(f.type) && f.type.cls) {
+      if (it?.ctor) {
+        const ctor = rt.functions.get(it.ctor);
+        callFunction(ctor, argValues(it.args, ctor, it.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, it.loc, null, p);
+      } else initMembersDefault(locate(p, f.type, null).get(), f.type, rt, d, cd, false);
+      continue;
+    }
+    if (!it) {
+      // 初期化リストにない std::string は空の文字列（既定のコンストラクタ）。数のフィールドは値が決まらない（? のまま）
+      if (isStringType(f.type)) store(p, f.type, new CppString(), fn.loc);
+      continue;
+    }
+    const node = { type: 'FieldInit', loc: it.loc, end: null, range: it.range };
+    rt.recorder.record(node, fenv, d, cd, () => {
+      const v = it.args.length ? convert(rv(it.args[0], fenv, rt, d, cd), decay(it.args[0].ctype), f.type, it.loc)
+        : isStringType(f.type) ? new CppString() : zeroOf(f.type);
+      store(p, f.type, v, it.loc);
+      return v;
+    });
+  }
+}
+
+/** オブジェクトを壊す：デストラクタを呼び、フィールドのオブジェクトを逆の順に壊す */
+function destroy(p, st, rt, d, cd, site = null) {
+  const dt = st.cls?.ovs.get(`~${st.tag}`)?.[0];
+  if (dt) callFunction(rt.functions.get(dt.key), [], rt, d, cd, null, null, p, site);
+  else destroyMembers(p, st, rt, d, cd, true);   // デストラクタを書いていない：コンパイラが作るデストラクタの中から
+}
+
+/** デストラクタの本体のあと：フィールドのオブジェクトを、宣言の逆の順に壊す */
+function destroyMembers(p, st, rt, d, cd, implicit = false) {
+  for (const f of [...st.fields].reverse()) {
+    if (hasDtor(f.type)) destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null);
+  }
+}
+
+/** スコープの終わり：作ったオブジェクトを、作った逆の順に壊す（return で写さずに返したものは除く） */
+function runDtors(scope, rt, d, cd) {
+  const list = scope.dtors;
+  scope.dtors = [];
+  for (const box of list.reverse()) {
+    if (box.__c.elided) continue;
+    destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd);
+  }
+}
+
+/** 文の終わり：一時的なオブジェクト（Counter(3).get() の Counter(3) など）を、作った逆の順に壊す */
+function destroyTemps(rt, d, cd) {
+  if (!rt.temps?.length) return;
+  const list = rt.temps;
+  rt.temps = [];
+  for (const box of list.reverse()) destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd);
+}
+
+/** Counter(5)・Counter{1, 2}：一時的なオブジェクトを作る */
+function construct(node, env, rt, d, cd) {
+  const st = node.ctype;
+  const box = makeStorage(st, 'uninit', rt.alloc.meta(st, 'stack', null));
+  if (node.aggregate) {
+    node.args.forEach((a, i) => store(makePtr(box, st.fields[i].offset, st.fields[i].type), st.fields[i].type,
+      convert(rv(a, env, rt, d, cd), decay(a.ctype), st.fields[i].type, a.loc), a.loc));
+  } else if (node.ctor) {
+    const ctor = rt.functions.get(node.ctor);
+    callFunction(ctor, argValues(node.args, ctor, node.defaultArgs ?? [], env, rt, d, cd), rt, d, cd, node.loc, null, makePtr(box, 0, st));
+  } else initMembersDefault(box, st, rt, d, cd);
+  if (node.tempDtor && !node.prvalueConsumed) (rt.temps ??= []).push(box);
+  return box;
+}
+
+/** obj.f()・p->f()・メンバー関数の中の f() */
+function methodCallRt(node, env, rt, d, cd) {
+  const m = node.method;
+  const fn = rt.functions.get(m.key);
+  let thisPtr;
+  if (!m.obj) thisPtr = thisOf(env);
+  else if (m.arrow) {
+    thisPtr = rv(m.obj, env, rt, d, cd);
+    if (thisPtr === null || thisPtr === UNINIT) locate(thisPtr, m.owner, m.obj.loc);   // ヌル・値のないポインタの説明
+  } else if (m.obj.lvalue) thisPtr = addrOf(m.obj, env, rt, d, cd);
+  else {
+    const v = rv(m.obj, env, rt, d, cd);
+    thisPtr = makePtr(v, 0, m.owner);
+  }
+  rt.recorder.record(node.callee, env, d, cd, () => fnValue(m.key, rt));
+  const args = argValues(node.arguments, fn, node.defaultArgs ?? [], env, rt, d, cd);
+  const r = callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
+  if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
+  return r;
+}
 
 /** cout << x・cin >> x（ADR-009）。ストリームを返す */
 function streamOp(node, env, rt, d, cd) {
@@ -1037,6 +1240,7 @@ function defaultPromotion(t) {
 }
 
 function call(node, env, rt, d, cd) {
+  if (node.method) return methodCallRt(node, env, rt, d, cd);
   if (node.stringMethod) return stringCall(node, env, rt, d, cd);
   if (node.callee.cppFunc) return cppFuncCall(node, env, rt, d, cd);
   const callee = node.callee;
@@ -1051,6 +1255,11 @@ function call(node, env, rt, d, cd) {
     const v = rv(a, env, rt, d, cd);
     return isStruct(argTypes[i]) ? v : convert(v, decay(a.ctype), argTypes[i], a.loc);
   });
+  // 省いた引数（C++ の既定値）
+  (node.defaultArgs ?? []).forEach((e, k) => {
+    const t = ft.params[node.arguments.length + k];
+    args.push(isRef(t) ? refTo(e, t, env, rt, d, cd) : convert(rv(e, env, rt, d, cd), decay(e.ctype), t, e.loc));
+  });
   if (builtin) {
     const ctx = {
       rt, loc: node.loc, node, argTypes,
@@ -1064,15 +1273,19 @@ function call(node, env, rt, d, cd) {
   if (!fn) {
     throw new CCompileError(`関数 ${name} は宣言だけで、定義（本体）がありません`, node.loc, `undefined reference to \`${name}'`);
   }
-  return callFunction(fn, args, rt, d, cd, node.loc, node);
+  const r = callFunction(fn, args, rt, d, cd, node.loc, node);
+  if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
+  return r;
 }
 
 /** ユーザーの関数を呼ぶ */
-export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = null) {
+export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = null, thisPtr = null, site = null) {
   if (callDepth + 1 > MAX_CALL_DEPTH) {
     throw new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）', loc, 'stack overflow');
   }
   const frame = { name: fn.id.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
+  // site：new[]・delete[] で要素ごとに同じ所から続けて呼ぶコンストラクタ・デストラクタの印（gdb との比較が 1 回にまとめる）
+  if (site) frame.site = site;
   // static の変数を持つ関数：そのスコープ（呼び出しをまたいで残る）を親にし、フレームとして登録する（変数のビューで関数の変数に見える）
   const senv = fn.body.staticScope ?? null;
   const fenv = new CScope(senv ?? rt.global, 'function');
@@ -1080,10 +1293,16 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   // static の変数は、型の欄に static を付けて見せる（呼び出しをまたいで残る変数と分かるように。ADR-006）
   for (const [k, t] of fn.staticTypes ?? []) frame.varTypes[k] = `static ${typeName(t)}`;
   fenv.fn = fn;
+  if (fn.owner) {   // メンバー関数：this（呼んだオブジェクトを指すポインタ。ADR-009 の追記 5b）
+    fenv.define('this', thisPtr);
+    fenv.types.set('this', ptr(fn.owner));
+    frame.varTypes.this = `${fn.owner.tag} *`;
+  }
   fn.params.forEach((p, i) => {
     declareVar(fenv, p.name, p.ctype, rt, 'uninit');
     if (isStruct(p.ctype)) assignAggregate(fenv.bindings.get(p.name), args[i]);
     else fenv.bindings.set(p.name, args[i]);
+    if (isStruct(p.ctype) && p.ctype.cls && hasDtor(p.ctype)) fenv.dtors.push(fenv.bindings.get(p.name));   // 値渡しのオブジェクト
   });
   rt.callCount += 1;
   frame.args = args.map(a => cloneValue(a));
@@ -1091,9 +1310,16 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   const recorder = rt.recorder;
   recorder.pushFrame(frame, senv ?? fenv);
   let result;
+  // 一時的なオブジェクトの一覧は呼び出しごと（呼んだ側の文の一時的なオブジェクトを、呼ばれた側の文の終わりで壊さない）
+  const savedTemps = rt.temps;
+  rt.temps = [];
   try {
+    if (fn.isCtor) initMembers(fn, fenv, thisPtr, rt, depth + 1, callDepth + 1);
     result = evaluate(fn.body, fenv, rt, depth, callDepth + 1);
+    runDtors(fenv, rt, depth + 1, callDepth + 1);   // ローカルのオブジェクトと値渡しの引数（作った逆の順）
+    if (fn.isDtor) destroyMembers(thisPtr, fn.owner, rt, depth + 1, callDepth + 1);
   } finally {
+    rt.temps = savedTemps;
     recorder.popFrame();
     killScope(fenv);
   }
@@ -1159,6 +1385,7 @@ function runProgram(node, env, rt, d, cd) {
     args.push(makePtr(av, 0, ptr(T.char)));
   }
   const code = callFunction(main, args, rt, d, cd, main.loc);
+  runDtors(rt.global, rt, d, cd);   // グローバルのオブジェクト（main のあと、作った逆の順。C++）
   rt.exitCode = Number(BigInt.asUintN(8, BigInt(numeric(code ?? 0))));
   return undefined;
 }

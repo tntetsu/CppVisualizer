@@ -160,6 +160,7 @@ class NoticeCollector {
       if (!info.local || info.param || u.reads > 0) continue;
       // 参照（int &e = a[1];）への代入は、結び付けた先を書き換えるので「使った」（g++ も警告しない。ADR-009）
       if (info.type?.kind === 'ref' && u.sets > 0) continue;
+      if (info.type?.cls) continue;   // クラスのオブジェクト（コンストラクタ・デストラクタが働く。g++ も警告しない。ADR-009 の追記 5b）
       const name = info.name;
       const at = { line: info.loc.line };
       if (u.sets > 0) {

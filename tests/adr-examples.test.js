@@ -397,3 +397,20 @@ test('ADR-009 例 6：範囲 for は各回の変数への代入（LoopBinding）
   const bindings = dbg.trace.filter(e => e.nodeType === 'LoopBinding' && e.phase === 'exit');
   assert.deepEqual(bindings.map(e => e.value), [1, 2, 3]);
 });
+
+test('ADR-009 例 7：メンバー関数の中の this は呼んだオブジェクトを指す。private のフィールドはクラスの外から使えない', () => {
+  const pre = 'class Account {\n    int balance;\npublic:\n    Account(int b) : balance(b) {}\n    void deposit(int x) {\n        balance += x;\n    }\n    int get() {\n        return balance;\n    }\n};';
+  assert.equal(cppOut(cppProg('    Account a(100);\n    a.deposit(50);\n    cout << a.get() << endl;', pre)), '150\n');
+  const dbg = new CDebugger(cppProg('    Account a(100);\n    a.deposit(50);', pre), { lang: 'cpp' });
+  const inDeposit = dbg.trace.find(e => e.callStack.at(-1)?.name === 'Account::deposit');
+  const frame = inDeposit.callStack.at(-1);
+  assert.equal(frame.varTypes.this, 'Account *');
+  assert.equal(vm.literal(inDeposit.frameEnvs.at(-1).this), '&a');
+  assert.equal(cppError(cppProg('    Account a(1);\n    a.balance = 0;', pre)).gcc, "'int Account::balance' is private within this context");
+});
+
+test('ADR-009 例 8：デストラクタはブロックの終わりに作った逆の順、一時的なオブジェクトは文の終わり、返すローカルは写さない', () => {
+  const pre = 'class Tracer {\n    string name;\npublic:\n    Tracer(string n) : name(n) {}\n    ~Tracer() {\n        cout << "~" << name << endl;\n    }\n    string get() const {\n        return name;\n    }\n};\nTracer make(string n) {\n    Tracer t(n);\n    return t;\n}';
+  assert.equal(cppOut(cppProg('    {\n        Tracer b("b");\n        Tracer c("c");\n    }\n    cout << Tracer("t").get() << endl;\n    Tracer m = make("m");\n    cout << "end" << endl;', pre)),
+    '~c\n~b\nt\n~t\nend\n~m\n');
+});

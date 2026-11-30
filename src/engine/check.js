@@ -51,6 +51,13 @@ class Checker {
 
   lookup(name) {
     for (let i = this.scopes.length - 1; i >= 0; i--) if (this.scopes[i].has(name)) return this.scopes[i].get(name);
+    // メンバー関数の中：フィールド・メンバー関数（this-> を省いた書き方。ADR-009 の追記 5b）
+    const owner = this.fn?.owner;
+    if (owner) {
+      const f = owner.fields.find(x => x.name === name);
+      if (f) return { kind: 'field', field: f, type: f.type };
+      if (owner.cls.ovs.has(name) && name !== owner.tag) return { kind: 'method', owner, name };
+    }
     return this.globals.get(name) ?? null;
   }
 
@@ -70,7 +77,7 @@ class Checker {
       if (this.ast.lang === 'cpp') {
         // C++：同じ名前の関数を、引数の型を変えて何度も宣言・定義できる（多重定義。ADR-009 の追記 5a）
         if (item.type === 'FunctionPrototypes') for (const pr of item.prototypes) this.addOverload(pr, false);
-        if (item.type === 'FunctionDeclaration') this.addOverload(item, true);
+        if (item.type === 'FunctionDeclaration' && !item.owner) this.addOverload(item, true);
         continue;
       }
       if (item.type === 'FunctionPrototypes') {
@@ -81,6 +88,7 @@ class Checker {
         this.globals.set(item.id.name, { kind: 'func', type: item.ctype, defined: true, node: item });
       }
     }
+    if (this.ast.lang === 'cpp') this.registerMethods();
     // 多重定義した関数は、引数の型を含めた鍵で区別する（実行の関数の表・呼び出し）。1 つだけなら名前のまま
     for (const info of this.globals.values()) {
       if (info.kind !== 'func' || !info.overloads) continue;
@@ -101,6 +109,170 @@ class Checker {
     if (main.type.ret !== T.int) throw this.error('main 関数は int を返す関数にします（int main(void) と書き、終わりに return 0; を書きます）', main.node, "return type of 'main' is not 'int'");
   }
 
+  /**
+   * クラスのメンバー関数・コンストラクタ・デストラクタを、クラスごとの表（cls.ovs：名前 → 多重定義の組）に入れる（ADR-009 の追記 5b）。
+   * 鍵は Counter::add（同じ名前が 2 つ以上なら Counter::add(int)）
+   */
+  registerMethods() {
+    for (const st of this.ast.structs.values()) {
+      const cls = st.cls;
+      if (!cls) continue;
+      cls.ovs = new Map();
+      const add = (name, type, params, node, defined) => {
+        if (!cls.ovs.has(name)) cls.ovs.set(name, []);
+        const list = cls.ovs.get(name);
+        const same = list.find(ov => ov.type.params.length === type.params.length && ov.type.params.every((p, i) => sameType(p, type.params[i])));
+        if (same) {
+          if (defined && same.defined) throw this.error(`メンバー関数 ${cls.name}::${name} の定義が 2 つあります`, node, `redefinition of '${gppTypeName(type.ret)} ${cls.name}::${name}(${type.params.map(gppTypeName).join(', ')})'`);
+          if (defined) { same.defined = true; same.node = node; same.params = params; }
+          if (node) same.nodes.push(node);
+          return;
+        }
+        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public' });
+      };
+      for (const p of cls.protos) add(p.name, p.ctype, p.params, null, false);
+      for (const m of cls.methods) add(m.methodName, m.ctype, m.params, m, true);
+      for (const [name, list] of cls.ovs) {
+        for (const ov of list) {
+          ov.key = list.length > 1 ? `${cls.name}::${name}(${ov.type.params.map(p => typeName(p)).join(', ')})` : `${cls.name}::${name}`;
+          for (const n of ov.nodes) n.key = ov.key;
+        }
+      }
+    }
+  }
+
+  /** クラスのコンストラクタの組（なければ null） */
+  ctorsOf(st) {
+    return st?.cls?.ovs?.get(st.tag) ?? null;
+  }
+
+  /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
+  needsDtor(st) {
+    if (!isStruct(st) || !st.cls) return false;
+    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => isStruct(f.type) && this.needsDtor(f.type));
+  }
+
+  /**
+   * コンストラクタを選ぶ（ADR-009 の追記 5b）。コンストラクタのないクラスは null（フィールドはそのまま。{ … } なら集成体の初期化）。
+   * 合うものがなければ g++ と同じ文面で止める
+   */
+  resolveCtor(st, args, at) {
+    const ctors = this.ctorsOf(st);
+    if (!ctors) {
+      if (args.length) throw this.error(`${st.tag} にはコンストラクタがありません`, at, `no matching function for call to '${st.tag}::${st.tag}(${args.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+      return null;
+    }
+    const ov = this.pickOverload(args, ctors, `${st.tag}::${st.tag}`, at);
+    at.defaultArgs = this.checkArgs(args, ov.type, ov.params, `${st.tag}::${st.tag}`);
+    return ov.key;
+  }
+
+  /**
+   * 引数を調べる（参照の引数・変換・既定値）。省いた引数の既定値の式を返す（実行が評価する）
+   * @param {object[]} params 引数の宣言（defaultArg を持つ）
+   */
+  checkArgs(args, ft, params, fname) {
+    const n = args.length, np = ft.params.length;
+    const required = params ? params.filter(p => !p.defaultArg).length : np;
+    if (n < required || (n > np && !ft.variadic)) {
+      // g++ は関数の型を付けて書く（too few arguments to function 'int power(int, int)'）
+      throw this.error(`関数 ${fname} の引数の数が合いません（${np} 個のところに ${n} 個）`, this.callAt ?? args[0],
+        `too ${n < required ? 'few' : 'many'} arguments to function '${gppTypeName(ft.ret)} ${fname}(${ft.params.map(gppTypeName).join(', ')})'`);
+    }
+    args.forEach((a, i) => {
+      if (i < np && isRef(ft.params[i])) { if (a.ctype === undefined) this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
+      this.rvalue(a);
+      if (isArray(a.ctype) && !a.isString) a.showDecayed = true;
+      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: fname });
+      if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
+    });
+    const defaults = params ? params.slice(n).map(p => p.defaultArg) : [];
+    for (const [k, d] of defaults.entries()) { if (d && d.ctype === undefined) { this.rvalue(d); this.convertible(d, ft.params[n + k], d, 'arg', { index: n + k + 1, fn: fname }); } }
+    return defaults;
+  }
+
+  /**
+   * 多重定義の組から、引数に合うものを選ぶ（resolveOverload の中身。既定値のある引数は省ける）
+   * @param {{type, params}[]} ovs
+   */
+  pickOverload(args, ovs, name, at) {
+    for (const a of args) if (a.ctype === undefined) this.expr(a);
+    const argText = args.map(a => (a.isString ? 'const char*' : a.lvalue && !isArray(a.ctype) ? `${gppTypeName(a.ctype)}&` : gppTypeName(decay(a.ctype)))).join(', ');
+    const viable = [];
+    for (const ov of ovs) {
+      const ps = ov.type.params;
+      const required = ov.params ? ov.params.filter(p => !p.defaultArg).length : ps.length;
+      if (args.length < required || args.length > ps.length) continue;
+      const ranks = args.map((a, i) => convRank(a, ps[i]));
+      if (ranks.every(r => r < Infinity)) viable.push({ ov, ranks });
+    }
+    if (!viable.length) {
+      throw this.error(`関数 ${name} に、引数（${argText}）に合うものがありません`, at, `no matching function for call to '${name}(${argText})'`);
+    }
+    if (ovs.length === 1) return viable[0].ov;
+    const better = (x, y) => x.ranks.every((r, i) => r <= y.ranks[i]) && x.ranks.some((r, i) => r < y.ranks[i]);
+    const best = viable.filter(x => viable.every(y => y === x || better(x, y)));
+    const bad = best.length === 1 ? best[0].ranks.findIndex(r => r === 3) : -1;
+    if (bad >= 0) {
+      const a = args[bad], p = best[0].ov.type.params[bad];
+      const from = a.isString ? 'const char*' : gppTypeName(decay(a.ctype));
+      throw this.error(`${from} の値は ${typeName(p)} に変換できません（関数 ${name} の ${bad + 1} 番目の引数）`, a, `invalid conversion from '${from}' to '${gppTypeName(p)}' [-fpermissive]`);
+    }
+    if (best.length !== 1) {
+      throw this.error(`関数 ${name} の呼び出しで、どの ${name} を呼ぶか決まりません（引数の型を合わせます）`, at, `call of overloaded '${name}(${argText})' is ambiguous`);
+    }
+    return best[0].ov;
+  }
+
+  /** メンバー関数の呼び出し（obj.f()・p->f()・メンバー関数の中の f()。ADR-009 の追記 5b） */
+  methodCall(e, st, obj, arrow, name) {
+    const ovs = st.cls.ovs.get(name);
+    const ov = this.pickOverload(e.arguments, ovs, `${st.tag}::${name}`, e);
+    if (ov.access === 'private' && this.fn?.owner !== st) {
+      throw this.error(`${st.tag}::${name} は private なので、クラスの外からは呼べません`, e,
+        `'${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' is private within this context`);
+    }
+    e.defaultArgs = this.checkArgs(e.arguments, ov.type, ov.params, `${st.tag}::${name}`);
+    e.method = { key: ov.key, obj, arrow, owner: st };
+    if (isStruct(ov.type.ret) && this.needsDtor(ov.type.ret)) e.tempDtor = true;
+    return ov.type.ret;
+  }
+
+  /**
+   * クラスの変数の初期化（ADR-009 の追記 5b）：Counter c("a")・Counter d;・Counter e = Counter(5)（作る式を直接この変数に）・
+   * Counter f{1, 2}（コンストラクタがなければ集成体の初期化）・Counter g = c;（写す）
+   */
+  classVar(d) {
+    const st = d.ctype;
+    if (d.init?.type === 'ConstructExpression' && d.init.ctype === st) { d.ctorArgs = d.init.args; d.ctorAt = d.init; d.init = null; }
+    if (d.ctorArgs && d.brace && !this.ctorsOf(st)) {
+      d.init = { type: 'ArrayExpression', initList: true, elements: d.ctorArgs, loc: d.loc, range: d.range };
+      d.ctorArgs = null;
+    }
+    if (d.init) {
+      this.initializer(d.init, st, d);
+      if (d.init.type === 'CallExpression') d.init.prvalueConsumed = true;
+    } else {
+      d.ctor = this.resolveCtor(st, d.ctorArgs ?? [], d);
+      d.defaultArgs = d.defaultArgs ?? [];
+    }
+    d.needsDtor = this.needsDtor(st);
+  }
+
+  /** コンストラクタの初期化リスト（: count(0), name(n)・: Counter("anon")。ADR-009 の追記 5b） */
+  initList(fn) {
+    const st = fn.owner;
+    for (const it of fn.initList) {
+      if (it.name === st.tag) { it.delegate = this.resolveCtor(st, it.args, it); continue; }
+      const f = st.fields.find(x => x.name === it.name);
+      if (!f) throw this.error(`${st.tag} にフィールド ${it.name} はありません`, it, `class '${st.tag}' does not have any field named '${it.name}'`);
+      it.field = f;
+      if (isStruct(f.type) && f.type.cls) { it.ctor = this.resolveCtor(f.type, it.args, it); continue; }
+      if (it.args.length > 1) throw this.error(`フィールド ${it.name} の初期化の値は 1 つです`, it, `expression list treated as compound expression in mem-initializer`);
+      if (it.args.length === 1) { this.rvalue(it.args[0]); this.convertible(it.args[0], f.type, it.args[0], 'init'); }
+    }
+  }
+
   /** C++ の関数の宣言・定義を、同じ名前の関数の組（多重定義）に足す */
   addOverload(node, defined) {
     const name = node.id.name;
@@ -117,9 +289,9 @@ class Checker {
       }
       if (defined && same.defined) throw this.error(`関数 ${name} の定義が 2 つあります`, node, `redefinition of '${gccTypeName(node.ctype.ret)} ${sig}'`);
       same.nodes.push(node);
-      if (defined) { same.defined = true; same.node = node; }
+      if (defined) { same.defined = true; same.node = node; same.params = node.params; }
     } else {
-      info.overloads.push({ type: node.ctype, defined, node, nodes: [node] });
+      info.overloads.push({ type: node.ctype, defined, node, nodes: [node], params: node.params });
     }
     if (defined) info.defined = true;
     if (name === 'main' && defined) info.node = node;
@@ -131,31 +303,7 @@ class Checker {
    * どれかで勝つものを選ぶ。合うものがない・1 つに決まらないときは g++ と同じ文面で止める
    */
   resolveOverload(e, info) {
-    for (const a of e.arguments) if (a.ctype === undefined) this.expr(a);
-    const argText = e.arguments.map(a => (a.isString ? 'const char*' : a.lvalue && !isArray(a.ctype) ? `${gppTypeName(a.ctype)}&` : gppTypeName(decay(a.ctype)))).join(', ');
-    const viable = [];
-    for (const ov of info.overloads) {
-      const ps = ov.type.params;
-      if (ps.length !== e.arguments.length) continue;
-      const ranks = e.arguments.map((a, i) => convRank(a, ps[i]));
-      if (ranks.every(r => r < Infinity)) viable.push({ ov, ranks });
-    }
-    if (!viable.length) {
-      throw this.error(`関数 ${e.callee.name} に、引数（${argText}）に合うものがありません`, e, `no matching function for call to '${e.callee.name}(${argText})'`);
-    }
-    const better = (x, y) => x.ranks.every((r, i) => r <= y.ranks[i]) && x.ranks.some((r, i) => r < y.ranks[i]);
-    const best = viable.filter(x => viable.every(y => y === x || better(x, y)));
-    // ポインタと整数の間の変換（順位 3）しかない候補：g++ は選んだうえで、できない変換として知らせる
-    const bad = best.length === 1 ? best[0].ranks.findIndex(r => r === 3) : -1;
-    if (bad >= 0) {
-      const a = e.arguments[bad], p = best[0].ov.type.params[bad];
-      const from = a.isString ? 'const char*' : gppTypeName(decay(a.ctype));
-      throw this.error(`${from} の値は ${typeName(p)} に変換できません（関数 ${e.callee.name} の ${bad + 1} 番目の引数）`, a, `invalid conversion from '${from}' to '${gppTypeName(p)}' [-fpermissive]`);
-    }
-    if (best.length !== 1) {
-      throw this.error(`関数 ${e.callee.name} の呼び出しで、どの ${e.callee.name} を呼ぶか決まりません（引数の型を合わせます）`, e, `call of overloaded '${e.callee.name}(${argText})' is ambiguous`);
-    }
-    return best[0].ov;
+    return this.pickOverload(e.arguments, info.overloads, e.callee.name, e);
   }
 
   functionDef(fn) {
@@ -167,6 +315,7 @@ class Checker {
     this.fn = fn;
     this.scopes.push(new Map());
     for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam }, p);
+    if (fn.isCtor) this.initList(fn);
     this.block(fn.body, true);
     this.scopes.pop();
     this.fn = null;
@@ -182,9 +331,16 @@ class Checker {
       // node・local・isStatic：注意（使わない変数など。notices.js）に使う
       // 構文木から循環しないよう、宣言のノードでなく名前と位置を持つ（画面は値を JSON にして比べる。変数を指すポインタは
       // スコープ → 関数 → 構文木をたどる）
+      if (d.ctorArgs && !(isStruct(d.ctype) && d.ctype.cls)) {
+        // int x(3)・int y{4}（数の直接の初期化）
+        if (d.ctorArgs.length > 1) throw this.error(`${d.id.name} の初期化の値は 1 つです`, d, 'expression list treated as compound expression in initializer');
+        d.init = d.ctorArgs[0] ?? null;
+        d.ctorArgs = null;
+      }
       if (isAuto(d.ctype)) this.deduceAuto(d);
       d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
       this.declare(d.id.name, d.binding, d);
+      if (isStruct(d.ctype) && d.ctype.cls) { this.classVar(d); continue; }
       if (isRef(d.ctype)) {
         if (!d.init) throw this.error(`参照 ${d.id.name} には、宣言のときに結び付ける変数を書きます（int &${d.id.name} = x;）`, d, `'${d.id.name}' declared as reference but not initialized`);
         d.init.refBind = this.bindRef(d.init, d.ctype, d.init);
@@ -283,6 +439,7 @@ class Checker {
           this.sequence(s.argument);
           if (isVoid(ret) && !isVoid(t)) throw this.error(`void の関数 ${this.fn.id.name} は値を返せません`, s, "'return' with a value, in function returning void");
           if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return');
+          if (isStruct(ret) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;
         } else if (!isVoid(ret) && this.fn.id.name !== 'main') {
           throw this.error(`関数 ${this.fn.id.name} は値を返す関数です（return のあとに値を書きます）`, s, "'return' with no value, in function returning non-void");
         }
@@ -496,6 +653,8 @@ class Checker {
           throw this.error(`${e.name} が宣言されていません`, e, `'${e.name}' undeclared${this.fn ? ' (first use in this function)' : ' here (not in a function)'}`);
         }
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
+        if (info.kind === 'field') { e.thisField = info.field; e.lvalue = true; return isRef(info.type) ? info.type.to : info.type; }
+        if (info.kind === 'method') throw this.error(`${e.name} はメンバー関数です。${e.name}() のように呼び出します`, e, 'invalid use of non-static member function');
         if (info.kind === 'func') { e.funcName = e.name; return info.type; }
         e.binding = info;   // どの宣言の名前か（notices.js が使う）
         e.lvalue = true;
@@ -535,13 +694,32 @@ class Checker {
           throw this.error('. は構造体に付けます', e, `request for member '${e.property.name}' in something not a structure or union`);
         }
         if (!st.fields) throw this.error(`${typeName(st)} の中身が定義されていません`, e, `invalid use of undefined type '${typeName(st)}'`);
+        if (st.cls?.ovs?.has(e.property.name)) {
+          const ov = st.cls.ovs.get(e.property.name)[0];
+          throw this.error(`${e.property.name} はメンバー関数です。${e.property.name}() のように呼び出します`, e,
+            `invalid use of non-static member function '${gppTypeName(ov.type.ret)} ${st.tag}::${e.property.name}(${ov.type.params.map(gppTypeName).join(', ')})'`);
+        }
         const f = st.fields.find(x => x.name === e.property.name);
         if (!f) throw this.error(`${typeName(st)} にフィールド ${e.property.name} はありません`, e.property, `'${typeName(st)}' has no member named '${e.property.name}'`);
+        if (st.cls && st.cls.access.get(f.name) === 'private' && this.fn?.owner !== st) {
+          throw this.error(`${st.tag} の ${f.name} は private なので、クラスの外からは使えません`, e, `'${gppTypeName(f.type)} ${st.tag}::${f.name}' is private within this context`);
+        }
         e.field = f;
         e.lvalue = e.arrow || e.object.lvalue;
         return f.type;
       }
       case 'CallExpression': return this.call(e);
+      case 'ThisExpression':
+        if (!this.fn?.owner) throw this.error('this はメンバー関数の中でだけ使えます', e, "invalid use of 'this' in non-member function");
+        return ptr(this.fn.owner);
+      case 'ConstructExpression': {
+        // Counter(5)・Counter{1, 2}（ADR-009 の追記 5b）
+        const st = e.ctype;
+        if (!this.ctorsOf(st) && e.args.length) { e.aggregate = true; e.args.forEach((a, i) => { this.rvalue(a); if (st.fields[i]) this.convertible(a, st.fields[i].type, a, 'init'); }); }
+        else e.ctor = this.resolveCtor(st, e.args, e);
+        if (this.needsDtor(st)) e.tempDtor = true;
+        return st;
+      }
       case 'NewExpression': {
         // new T・new T(値)・new T[n]（ADR-009 の追記 5a）
         const t = e.allocType;
@@ -549,6 +727,11 @@ class Checker {
         if (e.count) {
           const ct = this.rvalue(e.count);
           if (!isInteger(ct)) throw this.error('new T[n] の n には整数を書きます', e.count, `size in array new must have integral type`);
+        }
+        if (isStruct(t) && t.cls) {   // new Counter("b")（ADR-009 の追記 5b）
+          if (e.count) { if (this.ctorsOf(t)) e.ctor = this.resolveCtor(t, [], e); }
+          else e.ctor = this.resolveCtor(t, e.init ?? [], e);
+          return ptr(t);
         }
         if (e.init) {
           if (e.init.length > 1 || (e.init.length === 1 && !isArith(t) && !isPointer(t))) {
@@ -561,6 +744,7 @@ class Checker {
       case 'DeleteExpression': {
         const t = this.rvalue(e.argument);
         if (!isPointer(t)) throw this.error('delete には、new で確保した領域を指すポインタを渡します', e, `type '${gppTypeName(t)}' argument given to 'delete', expected pointer`);
+        if (isStruct(t.to) && this.needsDtor(t.to)) e.dtorType = t.to;
         return T.void;
       }
       case 'UnaryExpression': {
@@ -820,7 +1004,16 @@ class Checker {
   }
 
   call(e) {
-    if (e.callee.type === 'MemberExpression' && !e.callee.computed && !e.callee.arrow && isStringType(this.expr(e.callee.object))) return this.stringMethod(e);
+    if (e.callee.type === 'MemberExpression' && !e.callee.computed) {
+      const ot = this.expr(e.callee.object);
+      if (!e.callee.arrow && isStringType(ot)) return this.stringMethod(e);
+      const st = e.callee.arrow ? (isPointer(decay(ot)) ? decay(ot).to : null) : ot;
+      if (st?.cls?.ovs?.has(e.callee.property.name)) return this.methodCall(e, st, e.callee.object, e.callee.arrow, e.callee.property.name);
+    }
+    if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp') {
+      const info = this.lookup(e.callee.name);
+      if (info?.kind === 'method') return this.methodCall(e, info.owner, null, false, info.name);
+    }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
     if (e.callee.type !== 'Identifier') throw this.error('関数の名前を呼び出してください（関数へのポインタはまだ対応していません）', e, 'called object is not a function or function pointer');
     let ft = this.expr(e.callee);
@@ -832,9 +1025,22 @@ class Checker {
       e.callee.fnKey = ov.key;
     }
     if (!isFunc(ft)) throw this.error(`${e.callee.name} は関数ではありません`, e, `called object '${e.callee.name}' is not a function or function pointer`);
+    if (finfo?.overloads) {
+      // C++ の関数：既定値のある引数は省ける
+      const ov = finfo.overloads.length > 1 ? finfo.overloads.find(o => o.key === e.callee.fnKey) : finfo.overloads[0];
+      if (ov.params?.some(p => p.defaultArg)) {
+        this.callAt = e;
+        e.defaultArgs = this.checkArgs(e.arguments, ft, ov.params, e.callee.name);
+        this.callAt = null;
+        if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
+        return ft.ret;
+      }
+    }
+    if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
     const n = e.arguments.length, np = ft.params.length;
     if (n < np || (n > np && !ft.variadic)) {
-      throw this.error(`関数 ${e.callee.name} の引数の数が合いません（${np} 個のところに ${n} 個）`, e, `too ${n < np ? 'few' : 'many'} arguments to function '${e.callee.name}'`);
+      const sig = this.ast.lang === 'cpp' ? `${gppTypeName(ft.ret)} ${e.callee.name}(${ft.params.map(gppTypeName).join(', ')})` : e.callee.name;
+      throw this.error(`関数 ${e.callee.name} の引数の数が合いません（${np} 個のところに ${n} 個）`, e, `too ${n < np ? 'few' : 'many'} arguments to function '${sig}'`);
     }
     e.arguments.forEach((a, i) => {
       // 参照の引数：呼び出し元の場所に結び付ける（配列を先頭のポインタにしない）
@@ -842,6 +1048,7 @@ class Checker {
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: e.callee.name });
+      if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
     const ff = FORMAT_FUNCS[e.callee.builtin];
@@ -893,6 +1100,7 @@ function convRank(a, p) {
   }
   const from = decay(at);
   if (sameType(from, p)) return 0;
+  if (isStringType(p)) return strLike(from) ? 2.5 : Infinity;   // char * → std::string（コンストラクタによる変換。標準の変換より後）
   if (isArith(from) && isArith(p)) {
     if (p === T.int && isInteger(from) && from.rank < T.int.rank) return 1;   // bool・char・short → int
     if (p === T.double && from === T.float) return 1;

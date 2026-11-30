@@ -24,6 +24,7 @@
 import gdb
 import json
 import os
+import re
 
 SRC = os.path.basename(os.environ['TRACE_SRC'])
 STDIN = os.environ.get('TRACE_STDIN', '/dev/null')
@@ -89,7 +90,32 @@ def srepr(v, depth=0):
 
 def fname(frame):
     """関数の名前（C++ では gdb が main()・show(int) と引数の型を付けるので、( から後ろを外す。ADR-009）"""
-    return frame.function().name.split('(')[0]
+    return re.sub(r'\[abi:\w+\]', '', frame.function().name.split('(')[0])   # getOwner[abi:cxx11] → getOwner
+
+
+def ret_addr(frame):
+    """呼び出しの戻り先（呼んだ側のフレームの pc）。同じ関数の別の呼び出しを見分ける"""
+    o = frame.older()
+    return o.pc() if o is not None else None
+
+
+def _class_lines():
+    """クラスの頭の行（class Account {）。コンパイラが作った関数（書いていないデストラクタなど）の行になる"""
+    try:
+        with open(os.environ['TRACE_SRC'], encoding='utf-8') as f:
+            return {i + 1 for i, l in enumerate(f) if re.match(r'\s*(class|struct)\s+\w+', l)}
+    except OSError:
+        return set()
+
+
+CLASS_LINES = _class_lines() if SRC.endswith('.cpp') else set()
+
+
+def is_user(f):
+    """ソースに書いた関数のフレームか（C++ のコンパイラが作った関数は、ライブラリの関数と同じく中に入らない）"""
+    sal = f.find_sal()
+    return (sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and f.function() is not None
+            and f.function().line not in CLASS_LINES)
 
 
 def user_frames():
@@ -97,8 +123,7 @@ def user_frames():
     out = []
     f = gdb.newest_frame()
     while f is not None:
-        sal = f.find_sal()
-        if sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and f.function() is not None:
+        if is_user(f):
             out.append(f)
         f = f.older()
     return out
@@ -136,10 +161,17 @@ def visible_vars(frame, line, visited):
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
             if not sym.is_argument and not is_static and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line)):
                 continue
-            val = sym.value(frame)
-            text = srepr(val)
+            try:
+                val = sym.value(frame)
+                text = srepr(val)
+            except gdb.error:   # まだ読めない（関数の入口で準備の前の this・optimized out）：まだ見えない変数とする
+                continue
             # 作りかけの std::string（宣言の行の途中で止まった。コンストラクタがまだ）：まだ見えない変数とする（ADR-009 の追記 5a）
             if text == '?' and 'basic_string' in str(val.type.strip_typedefs()):
+                continue
+            # C++：宣言の行の途中で、まだコンストラクタが済んでいないオブジェクト（フィールドが 0xFE の並び）も、まだ見えない変数とする
+            # （new の式の途中で止まった Account *c = new …; の c も同じ。値のない変数は、宣言が済むまで見えない変数とする）
+            if SRC.endswith('.cpp') and sym.line == line and '?' in text:
                 continue
             result[sym.name] = text
         if block.function is not None:
@@ -161,8 +193,7 @@ def main():
             frames = user_frames()
         except gdb.error:
             break
-        newest = gdb.newest_frame().find_sal().symtab
-        if not frames or newest is None or os.path.basename(newest.filename) != SRC:
+        if not frames or not is_user(gdb.newest_frame()):
             # ライブラリの中：呼んだ所へ戻り、次の行へ進める
             try:
                 gdb.execute('finish', to_string=True)
@@ -180,11 +211,13 @@ def main():
         if len(stack) < depth:
             while len(stack) < depth:
                 call_count += 1
-                stack.append((fname(frames[depth - 1 - len(stack)]), call_count))
-        elif stack and stack[-1][0] != fname(frames[0]):
+                f = frames[depth - 1 - len(stack)]
+                stack.append((fname(f), call_count, ret_addr(f)))
+        elif stack and (stack[-1][0] != fname(frames[0]) or stack[-1][2] != ret_addr(frames[0])):
+            # 同じ深さの別の呼び出し（名前が違う、または同じ関数でも戻り先が違う：ブロックの終わりで続けて呼ぶデストラクタなど）
             call_count += 1
-            stack[-1] = (fname(frames[0]), call_count)
-        fn, cid = stack[-1]
+            stack[-1] = (fname(frames[0]), call_count, ret_addr(frames[0]))
+        fn, cid = stack[-1][0], stack[-1][1]
         line = frames[0].find_sal().line
         seen = lines_seen.setdefault(cid, set())
         cur = visible_vars(frames[0], line, seen)

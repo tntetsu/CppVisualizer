@@ -117,12 +117,6 @@
       "why": "同上"
     }
   ],
-  "src/engine/types.js": [
-    {
-      "code": "return false;",
-      "why": "sameType の終わり（種類が同じで、同じオブジェクトでない基本の型・構造体）。基本の型は 1 つずつしか作らず、構造体は同じタグなら同じオブジェクトなので、比べる所では来ない（守りの行）"
-    }
-  ],
   "src/engine/iostream.js": [
     {
       "code": "return enc(String(v));",

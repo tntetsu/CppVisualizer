@@ -9,7 +9,9 @@
 - C++ 版のサイトは、作っている間は `web/cpp/`（`scripts/build.mjs` の `SITES`）。撮影は `node scripts/shot.mjs <サンプル|x.cpp> --cpp`。サイトの直下は C 版への案内のまま（5d で C++ 版にする）
 - 5a の後半も済み：`std::string`（値の型 `CppString`。`s[i]`・メソッド・`+`・比べる・`getline`・`to_string`・`stoi`）、範囲 `for`（`ForOfStatement`・各回の `RangeCheck` と `LoopBinding`）、`auto`
 - C++ のサンプル（作っている間）：`samples/cpp/40〜44`。5d で JS 版の 21 本に対応するものをそろえる
-- 次にやること：**5b（クラス）**。`class`・`public`/`private`・メンバー関数・`this`・コンストラクタとデストラクタ（呼ばれる時期をステップ実行で見せる。RAII）。メモリのビューでのオブジェクトの見せ方。`@lezer/cpp` の木を先に見る（Phase 0 と同じ手順）
+- 5b（クラス）も済み（ADR-009 の追記 5b）：メンバー関数（`Counter::add`。`this`）・`public`/`private`・コンストラクタ（初期化リスト・委譲・多重定義・既定値）・デストラクタ（ブロック・関数の終わり・一時的なオブジェクト・`delete`・グローバル・NRVO）。`tests/cpp-cases/11〜13` が g++ の出力と g++ + gdb の変数の状態に一致
+- gdb との比較の道具に足したこと（`tests/tools/trace_states.py`・`state-changes.js`）：C++ の関数名の `(…)`・`[abi:cxx11]` を外す、作りかけ（宣言の行の途中で値のない）変数を外す、コンパイラが作った関数（関数の行がクラスの頭の行）に入らない、同じ関数の続けての呼び出しを戻り先で見分ける、`main` の前後は比べない、`new[]`・`delete[]` の要素ごとの呼び出しは 1 回に数える（`frame.site`）、コンパイラが作る関数の中からの呼び出しは比べない（`site: 'implicit'`）
+- 次にやること：**5c**（`std::vector`・`std::map`・例外（`try`/`catch`/`throw`。`at` の `out_of_range` もここで例外にする））。そのあと 5d（サンプルを JS 版の 21 本に対応させる・マニュアル・サイトの直下に C++ 版・公開）
 
 ## 0''. Phase 4 のあと（2026-11-30）
 
