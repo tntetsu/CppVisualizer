@@ -6,7 +6,7 @@
  */
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
-import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes } from '../engine/memory.js';
+import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap } from '../engine/memory.js';
 import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
@@ -53,10 +53,13 @@ class CVisualizerDebugger extends CDebugger {
 /** C++ の参照（ADR-009 の追記 5a）：トレースの時点の参照先の値を持つ。ビューは参照先の値として見せ、メモリのビューは参照先へ矢印を引く */
 const isRefVal = (v) => v?.__type__ === 'CRef';
 const unref = (v) => (isRefVal(v) ? v.value : v);
+/** 配列・構造体・vector・map を指す参照（ビューでは、箱を写して見せずに、その箱への矢印にする） */
+const isAggregateRef = (v) => isRefVal(v) && (isArr(v.value) || isStructVal(v.value) || isCppMap(v.value));
 
 /** C の値の見せ方（JSVisualizer の ValueModel） */
 export const cValueModel = {
   kind(v) {
+    if (isAggregateRef(v)) return 'string';   // 1 つの値（矢印）
     if (isRefVal(v)) return cValueModel.kind(v.value);
     if (v === undefined) return 'undefined';
     if (v === null) return 'none';
@@ -69,6 +72,8 @@ export const cValueModel = {
     }
     if (v instanceof CChar) return 'string';
     if (isCppString(v)) return 'string';   // std::string は 1 つの値（"banana"。ADR-009 の追記 5a）
+    if (isCppMap(v)) return 'mapping';      // std::map：キー → 値（ADR-009 の追記 5c）
+    if (v.__type__ === 'CppException') return 'string';   // out_of_range("…")
     if (v.__type__ === 'CStream') return 'string';   // cout・cin（式評価のビューで cout << x の値）
     if (v.__type__ === 'JSFunction') return 'function';
     if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
@@ -78,6 +83,7 @@ export const cValueModel = {
   },
   numberValue: (v) => (unref(v) instanceof CChar ? unref(v).code : Number(unref(v))),
   literal(v) {
+    if (isAggregateRef(v)) return pointerText(v.ptr);
     if (isRefVal(v)) return cValueModel.literal(v.value);
     if (v === undefined) return 'void';
     if (v === null) return 'NULL';
@@ -87,6 +93,7 @@ export const cValueModel = {
     if (typeof v === 'boolean') return String(v);
     if (v instanceof CChar) return charLiteral(v.code);
     if (isCppString(v)) return JSON.stringify(decodeBytes(v.bytes));
+    if (v.__type__ === 'CppException') return `${v.__c.ctype.name}(${JSON.stringify(decodeBytes(v.msg))})`;
     if (v.__type__ === 'CStream') return v.name;
     if (isPtr(v)) {
       // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
@@ -97,12 +104,14 @@ export const cValueModel = {
   },
   entries(v) {
     v = unref(v);
+    if (isCppMap(v)) return v.items.map(p => [cValueModel.literal(p.fields.first), p.fields.second]);
     if (isArr(v)) return v.map((x, i) => [i, x]);
     if (isStructVal(v)) return Object.entries(v.fields);
     return [];
   },
   length(v) {
     v = unref(v);
+    if (isCppMap(v)) return v.items.length;
     if (isArr(v)) return v.length;
     if (isStructVal(v)) return Object.keys(v.fields).length;
     return 0;
@@ -131,6 +140,10 @@ export const cValueModel = {
   pointer(v) {
     if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
     if (!isPtr(v)) return null;
+    if (isCppMap(v.base)) {   // map の要素（auto &p : m）：その要素のマス（キー）へ
+      const item = v.base.items[Math.floor(v.offset / v.base.__c.ctype.pair.size)];
+      return item ? { target: v.base, key: cValueModel.literal(item.fields.first) } : null;
+    }
     const t = pointee(v);
     if (t.target === null && t.variable === undefined) return null;
     if (t.variable !== undefined) return { variable: t.variable, frame: t.frameId };
@@ -147,6 +160,8 @@ export const cValueModel = {
    * 箱の中の配列は扱わない）。解放した・スコープが終わった箱、配列の外を指すポインタは null
    */
   arrayView(v) {
+    // 配列・vector の参照（const vector<int> &v）：その配列そのもの
+    if (isRefVal(v) && isArr(v.value) && v.value.__c?.id) return { array: v.value, index: 0 };
     if (!isPtr(v) || !Array.isArray(v.base) || !v.base.__c?.id) return null;
     const c = v.base.__c;
     if (c.freed || c.dead || !isArray(c.ctype) || !sameType(c.ctype.of, v.to)) return null;
@@ -187,7 +202,8 @@ export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
   // switch の当てはまった case（CaseMatch）でも行を作る
   traceRowTypes: {
     enter: ['ExpressionStatement', 'IfStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement'],
-    exit:  ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CallExpression', 'CaseMatch', 'LoopBinding'],
+    exit:  ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CallExpression', 'CaseMatch', 'LoopBinding',
+      'CatchBinding', 'ThrowStatement', 'FieldInit'],
   },
   // 変数の宣言の型（コールスタック・メモリのビューで int x と表示する）。エンジンがフレームに持たせた表を引く
   varType: (name, frame, callStack) => (frame ? frame.varTypes?.[name] : callStack?.[0]?.globalTypes?.[name]) ?? null,

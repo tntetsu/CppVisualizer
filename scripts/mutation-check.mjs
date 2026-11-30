@@ -63,7 +63,7 @@ const MUTATIONS = [
 
   // 関数の中の static の変数（ADR-002 の Phase 2 の追記）
   { name: 'static：呼び出しのたびに宣言を実行し直す', file: 'src/engine/interpreter.js',
-    from: '（gcc も同じ）\n          if (s.localStatic) continue;', to: '（gcc も同じ）', test: 'tests/oracle.test.js' },
+    from: '（gcc も同じ）\n            if (s.localStatic) continue;', to: '（gcc も同じ）', test: 'tests/oracle.test.js' },
 
   // C の値の見せ方の仕上げ（ADR-006）
   { name: '見せ方：後置の演算子の左のポインタにかっこを付けない', file: 'src/engine/interpreter.js',

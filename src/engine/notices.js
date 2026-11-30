@@ -130,7 +130,8 @@ class NoticeCollector {
         this.returnLocal(node);
         break;
       case 'MemberExpression':
-        if (node.computed && node.property.ctype === T.char) {
+        // 配列・ポインタの添字だけ（C++ の map・vector・string の [] は関数の呼び出しで、g++ も警告しない）
+        if (node.computed && node.property.ctype === T.char && !node.mapIndex && !node.vecIndex && !node.stringIndex) {
           this.add(notice(node.property, 'char-subscripts', "array subscript has type 'char'",
             'char の添字は、負の数になることがあります（unsigned char か int にします）'));
         }

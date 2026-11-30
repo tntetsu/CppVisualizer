@@ -22,7 +22,7 @@
  * CVarRef { __type__: 'CVarRef', scope, name } を箱にしたポインタ。配列・構造体の変数は、束縛に箱そのものを置く。
  */
 import { CRuntimeError } from './errors.js';
-import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType } from './types.js';
+import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap } from './types.js';
 
 /** まだ値を入れていない（初期化していない）印。画面では ? */
 class Uninit {
@@ -79,6 +79,12 @@ export class Allocator {
  * @param {object|null} meta 一番外の箱の情報（Allocator.meta）。中の配列・構造体は型だけを持つ
  */
 export function makeStorage(type, fill, meta = null) {
+  if (isMap(type)) return { __type__: 'CppMap', __c: meta ?? { ctype: type }, items: [] };   // std::map：空
+  if (isVector(type)) {   // std::vector：空の並び（ADR-009 の追記 5c）
+    const v = [];
+    v.__c = meta ?? { ctype: type };
+    return v;
+  }
   if (isArray(type)) {
     const arr = new Array(type.length);
     for (let i = 0; i < type.length; i++) arr[i] = makeStorage(type.of, fill);
@@ -109,6 +115,15 @@ export class CppString {
   copy() { return new CppString([...this.bytes]); }
 }
 export const isCppString = (v) => v?.__type__ === 'CppString';
+/** std::map の値（ADR-009 の追記 5c）：{ __type__: 'CppMap', __c, items: pair の構造体の並び（キーの順） } */
+export const isCppMap = (v) => v?.__type__ === 'CppMap';
+export function copyMap(v, meta = null) {
+  return { __type__: 'CppMap', __c: meta ?? { ctype: v.__c.ctype }, items: v.items.map(p => copyAggregate(p)) };
+}
+/** 写した値（配列・構造体・vector・string・map は中身を写す） */
+export function copyValue(x) {
+  return isContainer(x) ? copyAggregate(x) : isCppString(x) ? x.copy() : isCppMap(x) ? copyMap(x) : x;
+}
 
 export const isContainer = (v) => Array.isArray(v) ? !!v.__c : v?.__type__ === 'CStruct';
 export const isPtr = (v) => v?.__type__ === 'CPtr';
@@ -117,25 +132,32 @@ export const isVarRef = (v) => v?.__type__ === 'CVarRef';
 /** 配列・構造体の値を深く複製する（構造体の代入・値渡し）。meta は新しい箱のもの（null なら中身の型だけ） */
 export function copyAggregate(v, meta = null) {
   if (Array.isArray(v)) {
-    const arr = v.map(x => (isContainer(x) ? copyAggregate(x) : isCppString(x) ? x.copy() : x));
+    const arr = v.map(x => copyValue(x));
     arr.__c = meta ?? { ctype: v.__c.ctype };
     return arr;
   }
   const fields = {};
-  for (const [k, x] of Object.entries(v.fields)) fields[k] = isContainer(x) ? copyAggregate(x) : isCppString(x) ? x.copy() : x;
+  for (const [k, x] of Object.entries(v.fields)) fields[k] = copyValue(x);
   return { __type__: 'CStruct', __c: meta ?? { ctype: v.__c.ctype }, fields };
 }
 
 /** 構造体・配列の中身を、別の同じ型の値の中身で置き換える（箱は同じまま） */
 export function assignAggregate(dst, src) {
+  if (isCppMap(dst)) { dst.items = src.items.map(p => copyAggregate(p)); return; }   // std::map の代入
+  if (Array.isArray(dst) && isVector(dst.__c?.ctype)) {   // std::vector の代入：要素の数も変わる。中身を写す
+    const items = src.map(x => copyValue(x));
+    dst.length = 0;
+    dst.push(...items);
+    return;
+  }
   if (Array.isArray(dst)) {
     for (let i = 0; i < dst.length; i++) {
-      if (isContainer(dst[i])) assignAggregate(dst[i], src[i]); else dst[i] = isCppString(src[i]) ? src[i].copy() : src[i];
+      if (isContainer(dst[i])) assignAggregate(dst[i], src[i]); else dst[i] = copyValue(src[i]);
     }
     return;
   }
   for (const k of Object.keys(dst.fields)) {
-    if (isContainer(dst.fields[k])) assignAggregate(dst.fields[k], src.fields[k]); else dst.fields[k] = isCppString(src.fields[k]) ? src.fields[k].copy() : src.fields[k];
+    if (isContainer(dst.fields[k])) assignAggregate(dst.fields[k], src.fields[k]); else dst.fields[k] = copyValue(src.fields[k]);
   }
 }
 
@@ -222,6 +244,13 @@ export function locate(p, want, loc, { writing = false } = {}) {
   const base = p.base;
   if (isCppString(base)) return stringElement(base, p.offset, loc, writing);
   checkAlive(base, loc, writing);
+  if (isCppMap(base)) {   // m[k]・範囲 for の要素（ADR-009 の追記 5c）：要素（pair）の並びの中
+    const pt = base.__c.ctype.pair;
+    if (p.offset === 0 && compatible(base.__c.ctype, want)) return { get: () => base, set: (v) => assignAggregate(base, v), type: base.__c.ctype, where: base.__c.name ?? '' };
+    const i = Math.floor(p.offset / pt.size);
+    if (i < 0 || i >= base.items.length) throw new CRuntimeError('out-of-bounds', 'map の要素の外を使おうとしました', loc, 'invalid std::map element');
+    return child(base, base.items, i, pt, p.offset - i * pt.size, want, loc, writing, `[${i}]`);
+  }
   if (isVarRef(base)) {
     if (p.offset === 0 && !compatible(base.ctype, want)) throw punning(base.ctype, want, loc, writing);
     if (p.offset !== 0 || !compatible(base.ctype, want)) outOfRange(base, p.offset, want, loc, writing);
@@ -249,8 +278,17 @@ function stringElement(s, i, loc, writing) {
 }
 
 function descend(block, obj, type, off, want, loc, writing, path) {
-  if (off === 0 && compatible(type, want) && (isArray(type) || isStruct(type))) {
+  if (off === 0 && compatible(type, want) && (isArray(type) || isStruct(type) || isVector(type))) {
     return { get: () => obj, set: (v) => assignAggregate(obj, v), type, where: path };
+  }
+  if (isVector(type)) {   // v[i]（ADR-009 の追記 5c）：範囲の外は未定義動作
+    const es = Math.max(type.of.size, 1);
+    const i = Math.floor(off / es);
+    if (i < 0 || i >= obj.length) {
+      throw new CRuntimeError('out-of-bounds', `vector の範囲の外（添字 ${i}）を${writing ? '書き換えよう' : '読もう'}としました。要素は ${obj.length} 個（添字は 0 から ${obj.length - 1} まで）です`, loc,
+        `index ${i} out of bounds for std::vector of size ${obj.length}`);
+    }
+    return child(block, obj, i, type.of, off - i * es, want, loc, writing, `${path}[${i}]`);
   }
   if (isArray(type)) {
     const es = type.of.size;
@@ -267,7 +305,7 @@ function descend(block, obj, type, off, want, loc, writing, path) {
 }
 
 function child(block, holder, key, type, off, want, loc, writing, path) {
-  if (isArray(type) || isStruct(type)) return descend(block, holder[key], type, off, want, loc, writing, path);
+  if (isArray(type) || isStruct(type) || isVector(type)) return descend(block, holder[key], type, off, want, loc, writing, path);
   if (off !== 0 || !compatible(type, want)) throw punning(type, want, loc, writing);
   return { get: () => holder[key], set: (v) => { holder[key] = v; }, type, where: path };
 }
@@ -323,8 +361,8 @@ export function decodeBytes(codes) {
 export function pointee(p) {
   if (!isPtr(p)) return null;
   const base = p.base;
-  // std::string の中の文字を指すポインタ（&s[1]）：文字列は値なので、箱としては描かない
-  if (isCppString(base)) return { target: null, key: null, path: `[${p.offset}]` };
+  // std::string の中の文字・std::map の要素を指すポインタ：箱としては描かない
+  if (isCppString(base) || isCppMap(base)) return { target: null, key: null, path: `[${p.offset}]` };
   if (isVarRef(base)) {
     const size = Math.max(p.to.size, 1);
     return { variable: base.name, frameId: base.frameId ?? null, path: p.offset === 0 ? '' : ` + ${p.offset / size}` };

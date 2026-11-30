@@ -12,6 +12,8 @@ import { generalDigits } from '../../src/engine/format.js';
 /** trace_states.py の srepr と同じ書き方 */
 export function srepr(v, depth = 0) {
   if (v?.__type__ === 'CRef') return srepr(v.value, depth);
+  if (v?.__type__ === 'CppException') return '<exception>';   // 標準の例外（gdb の側も中身を比べない）
+  if (v?.__type__ === 'CppMap') return `{${v.items.map(p => `${srepr(p.fields.first, depth + 1)}: ${srepr(p.fields.second, depth + 1)}`).join(', ')}}`;   // std::map
   if (v?.__type__ === 'CppString') return JSON.stringify(new TextDecoder().decode(Uint8Array.from(v.bytes)));   // std::string   // C++ の参照：その時点の参照先の値（gdb も参照先の値を読む）
   if (v === UNINIT) return '?';
   if (v === null) return 'NULL';
@@ -51,7 +53,8 @@ export function stateChanges(trace) {
     if (started && ev.callStack[0].name !== 'main') break;   // main を抜けた（グローバルのオブジェクトのデストラクタ。gdb はここで止まる）
     started = true;
     // コンパイラが作るコンストラクタ・デストラクタの中から呼んだもの（gdb はその中に入らない）は比べない
-    if (ev.callStack.some(f => f.site === 'implicit')) continue;
+    // 例外が抜けるときのデストラクタ（ライブラリの中から呼ばれ、gdb は止まらない）も比べない
+    if (ev.callStack.some(f => f.site === 'implicit' || f.site === 'unwind')) continue;
     const frame = ev.callStack[ev.callStack.length - 1];
     if (!alias.has(frame.callId) && !prev.has(frame.callId) && frame.site && lastLeft?.site === frame.site && lastLeft.name === frame.name) {
       alias.set(frame.callId, lastLeft.key);

@@ -67,7 +67,11 @@ const cppCases = [
   ['new[] の範囲の外', cpp('    int *a = new int[2];\n    a[2] = 1;\n    delete[] a;'), 'out-of-bounds', 7],
   ['new T[n] の値を入れていない要素', cpp('    int *a = new int[2];\n    cout << a[1] << endl;\n    delete[] a;'), 'uninit', 7],
   ['文字列の範囲の外', cpp('    std::string s = "abc";\n    s[5] = \'x\';'), 'out-of-bounds', 7],
-  ['文字列の at の範囲の外（std::out_of_range）', cpp('    std::string s = "abc";\n    cout << s.at(3) << endl;'), 'out-of-bounds', 7],
+  ['文字列の at の範囲の外（std::out_of_range を捕まえない）', cpp('    std::string s = "abc";\n    cout << s.at(3) << endl;'), 'uncaught', 7],
+  ['vector の範囲の外', cpp('    vector<int> v = {1, 2};\n    v[2] = 3;', '#include <vector>'), 'out-of-bounds', 7],
+  ['空の vector の pop_back', cpp('    vector<int> v;\n    v.pop_back();', '#include <vector>'), 'out-of-bounds', 7],
+  ['捕まえられなかった例外（vector の at）', cpp('    vector<int> v;\n    cout << v.at(0) << endl;', '#include <vector>'), 'uncaught', 7],
+  ['捕まえられなかった throw', cpp('    throw 3;'), 'uncaught', 6],
   ['new で確保していないものの delete', cpp('    int x = 1;\n    delete &x;'), 'bad-free', 7],
   ['終わった関数の変数への参照', cpp('    int *p = f();\n    int &r = *p;\n    cout << r << endl;', 'int *f() {\n    int x = 5;\n    return &x;\n}'), 'dangling', 10],
 ];
@@ -152,3 +156,10 @@ for (const [name, body, re] of [
     assert.match(r.message, /まだ対応していません/);
   });
 }
+
+test('捕まえられなかった例外：g++ と同じ terminate の文面（ADR-009 の追記 5c）', () => {
+  let err;
+  try { runC(cpp('    throw runtime_error("boom");', '#include <stdexcept>'), { lang: 'cpp' }); } catch (e) { err = e; }
+  assert.equal(err.cause.english, "terminate called after throwing an instance of 'std::runtime_error'\n  what():  boom");
+  assert.match(err.message, /例外（std::runtime_error）が投げられましたが、どの catch でも捕まえられませんでした（what\(\): boom）/);
+});

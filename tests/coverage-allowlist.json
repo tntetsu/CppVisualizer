@@ -51,6 +51,14 @@
     {
       "code": "throw new CRuntimeError('other', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);",
       "why": "対応していないメソッドは、静的な検査（stringMethod の STRING_METHODS）が先に止める（守りの行）"
+    },
+    {
+      "code": "throw new CRuntimeError('other', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);",
+      "why": "対応していないメソッドは、静的な検査（vectorMethod）が先に止める（守りの行）"
+    },
+    {
+      "code": "throw new CRuntimeError('other', `map のメソッド ${name} は、まだ対応していません`, node.loc, `std::map::${name} is not supported yet`);",
+      "why": "対応していないメソッドは、静的な検査（mapMethod）が先に止める（守りの行）"
     }
   ],
   "src/engine/memory.js": [
@@ -90,14 +98,6 @@
     },
     {
       "code": "return null;",
-      "why": "同上"
-    },
-    {
-      "code": "if (allowEmpty) return null;",
-      "why": "exprIn を空の範囲で呼ぶのは、かっこの中が空のとき（if ()・while ()）。lezer がその前に構文エラーにする（守りの行）"
-    },
-    {
-      "code": "throw ctx.syntaxError('式がありません', from, 'expected expression');",
       "why": "同上"
     },
     {

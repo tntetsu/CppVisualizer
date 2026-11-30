@@ -8,7 +8,7 @@
 import { TraceDebugger, ExecutionError, finalizePartialTrace } from 'js-interpreter/core';
 import { parse } from './parse.js';
 import { check } from './check.js';
-import { evaluate, createRecorder, createRuntime, cloneValue } from './interpreter.js';
+import { evaluate, createRecorder, createRuntime, cloneValue, CppThrow } from './interpreter.js';
 import { CRuntimeError, CCompileError, CSyntaxError, ExitSignal } from './errors.js';
 import { typeName } from './types.js';
 import { collectNotices, noticeText } from './notices.js';
@@ -18,7 +18,8 @@ import { collectNotices, noticeText } from './notices.js';
  * - 宣言・代入・++/--・return の exit、switch の当てはまった case（CaseMatch）で止まる
  */
 export const C_NODE_CATEGORIES = Object.freeze({
-  stopOnExit: ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CaseMatch', 'LoopBinding'],
+  stopOnExit: ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CaseMatch', 'LoopBinding',
+    'CatchBinding', 'ThrowStatement', 'FieldInit'],
   call:       ['CallExpression'],
   block:      ['BlockStatement'],
   branch:     ['IfStatement', 'ConditionalExpression'],
@@ -106,6 +107,13 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
       return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, exitCode: rt.exitCode, stdout: rt.stdout, leaks };
     }
     let err = e;
+    if (e instanceof CppThrow) {
+      // 捕まえられなかった C++ の例外：g++ のプログラムは terminate で止まる（ADR-009 の追記 5c）
+      const tn = e.type?.kind === 'exc' ? `std::${e.type.name}` : e.type ? typeName(e.type).replace(/ \*/g, '*') : '?';
+      const what = e.value?.__type__ === 'CppException' ? new TextDecoder().decode(Uint8Array.from(e.value.msg)) : null;
+      err = new CRuntimeError('uncaught', `例外（${tn}）が投げられましたが、どの catch でも捕まえられませんでした${what ? `（what(): ${what}）` : ''}`,
+        e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`);
+    }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       err = new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）',
         recorder.trace[recorder.trace.length - 1]?.loc, 'stack overflow');

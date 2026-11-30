@@ -62,6 +62,54 @@ T.string = Object.freeze(new CType('string', { size: 32, align: 8, name: 'string
 export const isStringType = (t) => t === T.string;
 // C++ の auto（初期化子の型から決める。ADR-009 の追記 5a）。静的な検査が決めた型に置き換える
 T.auto = Object.freeze(new CType('auto', { size: 0, align: 1, name: 'auto' }));
+const vecCache = new Map();
+/** C++ の std::vector<T>（ADR-009 の追記 5c）。値の型。大きさは libstdc++ と同じ 24 バイト（中身はヒープにあるが、入門では値として見せる） */
+export function vector(of) {
+  let v = vecCache.get(of);
+  if (!v) vecCache.set(of, (v = Object.freeze(new CType('vector', { of, size: 24, align: 8 }))));
+  return v;
+}
+export const isVector = (t) => t?.kind === 'vector';
+const mapCache = new Map();
+/**
+ * C++ の std::map<K, V>（ADR-009 の追記 5c）。値の型。要素は pair<K, V>（first・second の構造体）を、キーの順に並べたもの。
+ * 大きさは libstdc++ と同じ 48 バイト
+ */
+export function mapType(key, val) {
+  let m = mapCache.get(key);
+  if (!m) mapCache.set(key, (m = new Map()));
+  let t = m.get(val);
+  if (!t) {
+    const pair = struct(null);
+    pair.alias = `pair<${typeName(key)}, ${typeName(val)}>`;
+    defineStruct(pair, [{ name: 'first', type: key }, { name: 'second', type: val }]);
+    t = Object.freeze(new CType('map', { key, val, pair, size: 48, align: 8 }));
+    m.set(val, t);
+  }
+  return t;
+}
+export const isMap = (t) => t?.kind === 'map';
+
+/**
+ * C++ の標準の例外（ADR-009 の追記 5c）。base は継承の親（catch (const exception &e) で out_of_range も捕まえる）。
+ * 大きさは libstdc++ と同じ（exception は 8、ほかは 16）
+ */
+export const EXCEPTIONS = {};
+for (const [name, base] of [['exception', null], ['logic_error', 'exception'], ['runtime_error', 'exception'],
+  ['out_of_range', 'logic_error'], ['invalid_argument', 'logic_error'], ['length_error', 'logic_error'], ['domain_error', 'logic_error'],
+  ['overflow_error', 'runtime_error'], ['underflow_error', 'runtime_error'], ['range_error', 'runtime_error']]) {
+  EXCEPTIONS[name] = Object.freeze(new CType('exc', { name, base: base ? EXCEPTIONS[base] : null, size: base ? 16 : 8, align: 8 }));
+}
+export const isExc = (t) => t?.kind === 'exc';
+/** 例外の型 t は、型 want で捕まえられるか（同じか、want を親に持つ） */
+export function excDerives(t, want) {
+  for (let c = t; c; c = c.base) if (c === want) return true;
+  return false;
+}
+
+/** v.begin()・v.end()（sort・reverse の範囲としてだけ使える。ADR-009 の追記 5c） */
+T.iter = Object.freeze(new CType('iter', { size: 8, align: 8, name: 'iterator' }));
+
 export const isAuto = (t) => t === T.auto || (t?.kind === 'ref' && t.to === T.auto);
 
 const refCache = new Map();
@@ -165,6 +213,8 @@ export function sameType(a, b) {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'ptr') return sameType(a.to, b.to);
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
+  if (a.kind === 'vector') return sameType(a.of, b.of);
+  if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val);
   return false;
 }
 
@@ -183,6 +233,8 @@ export function typeName(t, name = '') {
     case 'func': return typeName(t.ret, `${name}(${t.params.map(p => typeName(p)).join(', ')}${t.variadic ? ', ...' : ''})`);
     case 'struct': return `${t.alias ?? (t.tag ? `struct ${t.tag}` : 'struct {...}')}${inner(name)}`;
     case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
+    case 'vector': return `vector<${typeName(t.of)}>${inner(name)}`;
+    case 'map': return `map<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     default: return `${t.name}${inner(name)}`;
   }
 }

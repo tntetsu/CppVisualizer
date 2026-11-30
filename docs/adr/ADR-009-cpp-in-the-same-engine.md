@@ -148,3 +148,39 @@ Tracer m = make("m");               //       関数のローカルのオブジ�
   エンジンは、その中から呼んだフィールドのコンストラクタ・デストラクタも見せるが、比べるときは外す（フレームの印 `site: 'implicit'`）。
   `new[]`・`delete[]` で要素ごとに同じ所から続けて呼ぶものは、gdb の側の道具では 1 回に見えるので、1 回に数える。
   同じ関数を同じ深さで続けて呼んだ別の呼び出しは、戻り先のアドレスで見分ける（C の比較にも効く。C はすべて通ったまま）
+
+## 追記（2026-11-30）：5c（vector・map・例外）
+
+### 利用者に見える例
+
+テストは `tests/adr-examples.test.js`（ADR-009 例 9〜11）。本物との比較は `tests/cpp-cases/14〜17`（g++ の出力・g++ + gdb の変数の状態）。
+
+```cpp
+vector<int> v = {5, 3, 8};   // 例 9：配列タブに v のマス目。v.push_back(1); でマスが増え、sort(v.begin(), v.end()); で並ぶ
+int sum(const vector<int> &w);  //    sum の中の w（参照）も配列タブに出る（main の v と同じ箱）。v[5] は止める（範囲の外）
+
+map<string, int> count;      // 例 10：メモリのビューで、count からヒープの側の map<string, int> の箱へ矢印。マスは "cat" : 2
+for (auto &p : count) { … }  //       p は箱のマス（その要素）への矢印。型は pair<string, int> &
+
+try {                        // 例 11：throw で、例外が抜けるブロック・関数のオブジェクトのデストラクタが順に呼ばれ、
+    v.at(10);                //       合う catch の引数に値が入る所（CatchBinding）で「人」のステップが止まる。
+} catch (const out_of_range &e) {   // e.what() は libstdc++ と同じ「vector::_M_range_check: __n (which is 10) >= this->size() (which is 3)」
+}                            //       捕まえられなければ「terminate called after throwing an instance of 'std::out_of_range'」で止める
+```
+
+### 決定
+
+- **vector**：値の型。C の配列と同じ箱（JS の配列に箱の情報 `__c`）で、要素の数が変わる。配列タブ・実行トレースの図・メモリのビュー（フレームの中の箱）で配列と同じに見える。
+  `v[i]`（範囲の外は止める）、`push_back`・`pop_back`・`size`・`empty`・`clear`・`front`・`back`・`at`・`resize`、`begin`/`end`（`sort`・`reverse` の範囲だけ）。
+  作り方：`vector<int> v;`・`v(n)`・`v(n, 値)`・`= {…}`・`{…}`・`vector<int>(n)`・2 次元。`<algorithm>` の `sort`・`reverse`（vector と配列の範囲）・`max`・`min`・`swap`
+- **map**：値の型。要素は `pair<K, V>`（`first`・`second` の構造体）をキーの順に並べたもの。キーは数・文字・文字列。`m[k]`（なければ足す）・`at`・`count`・`erase`・
+  `size`・`empty`・`clear`、`= {{k, v}, …}`、範囲 for（`auto &p` は要素そのもの）。メモリのビューでは、本物と同じくヒープの側の箱（キー → 値のマス）
+- **例外**：`throw 式;`・`throw;`、`try`・`catch (型 名前)`・`catch (...)`。標準の例外（`exception`・`logic_error`・`runtime_error`・`out_of_range`・`invalid_argument` など。継承の関係で捕まえる）と
+  `what()`。ライブラリが投げる例外（`at`・`substr`・`stoi`）の `what()` は libstdc++ と同じ文面。例外がブロック・関数を抜けるときは、作ったオブジェクトのデストラクタを逆の順に呼ぶ。
+  捕まえられなければ g++ と同じ terminate の文面で止める
+- **参照の見せ方**：配列・構造体・vector・map を指す参照は、値を写して見せずに、その箱（map ならその要素のマス）への矢印にする
+- **変数の型の欄**：別のブロックで同じ名前・違う型の変数を宣言しても、その時点の型を見せる（フレームの型の表を書くたびに新しくする。C にも効く）
+- **まだ扱わないもの**：`insert`・`erase`（vector）・`find`（map。`count` で調べる）などイテレータを使う書き方、`sort` の比べ方の関数・ラムダ式、`greater<int>()` などのテンプレート、
+  `set`・`pair` を自分で作ること、自分の例外のクラス（継承がまだ）
+- **gdb との比較**：`vector`・`map`（libstdc++ の表示の仕組みで読む）・標準の例外を読む。例外を捕まえた所で止まる（`catch catch`）。例外が抜けるときのデストラクタ
+  （ライブラリの中から呼ばれ、gdb は止まらない）は比べない（`site: 'unwind'`）。map の範囲 for は、次の要素へ進む所でループの変数を見せない（gdb と同じ見え方）

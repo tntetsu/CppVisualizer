@@ -414,3 +414,34 @@ test('ADR-009 例 8：デストラクタはブロックの終わりに作った�
   assert.equal(cppOut(cppProg('    {\n        Tracer b("b");\n        Tracer c("c");\n    }\n    cout << Tracer("t").get() << endl;\n    Tracer m = make("m");\n    cout << "end" << endl;', pre)),
     '~c\n~b\nt\n~t\nend\n~m\n');
 });
+
+test('ADR-009 例 9：vector は配列タブの配列。参照の引数も同じ箱。範囲の外は止める', () => {
+  const pre = '#include <vector>\n#include <algorithm>\nint sum(const vector<int> &w) {\n    int s = 0;\n    for (int x : w) {\n        s += x;\n    }\n    return s;\n}';
+  assert.equal(cppOut(cppProg('    vector<int> v = {5, 3, 8};\n    v.push_back(1);\n    sort(v.begin(), v.end());\n    cout << v[0] << v[3] << sum(v) << endl;', pre)), '1817\n');
+  const dbg = new CDebugger(cppProg('    vector<int> v = {5, 3, 8};\n    int t = sum(v);', pre), { lang: 'cpp' });
+  const inSum = dbg.trace.find(e => e.callStack.at(-1)?.name === 'sum');
+  const w = inSum.frameEnvs.at(-1).w;
+  const v = inSum.frameEnvs[0].v;
+  assert.equal(vm.sameArray(vm.arrayView(w).array, v), true);
+  assert.equal(vm.kind(v), 'sequence');
+  assert.equal(cppError(cppProg('    vector<int> v = {1};\n    v[5] = 1;', '#include <vector>')).cause.kind, 'out-of-bounds');
+});
+
+test('ADR-009 例 10：map はキー → 値のマス。auto &p は要素のマスへの矢印、型は pair<string, int> &', () => {
+  const src = cppProg('    map<string, int> count;\n    count["cat"] = 2;\n    for (auto &p : count) {\n        p.second++;\n    }', '#include <map>');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const ev = dbg.trace.find(e => e.nodeType === 'LoopBinding' && e.phase === 'exit');
+  const env = ev.frameEnvs.at(-1);
+  assert.equal(vm.kind(env.count), 'mapping');
+  assert.deepEqual(vm.entries(env.count).map(([k, x]) => [k, x]), [['"cat"', 2]]);
+  assert.deepEqual(vm.pointer(env.p), { target: env.count, key: '"cat"' });
+  assert.equal(ev.callStack.at(-1).varTypes.p, 'pair<string, int> &');
+});
+
+test('ADR-009 例 11：例外はデストラクタを呼びながら抜け、合う catch で捕まえる（CatchBinding）。what() は libstdc++ と同じ', () => {
+  const pre = '#include <vector>\n#include <stdexcept>\nclass G {\npublic:\n    ~G() {\n        cout << "~G" << endl;\n    }\n};\nvoid f(vector<int> &v) {\n    G g;\n    v.at(10);\n}';
+  const src = cppProg('    vector<int> v = {1, 2, 3};\n    try {\n        f(v);\n    } catch (const out_of_range &e) {\n        cout << e.what() << endl;\n    }', pre);
+  assert.equal(cppOut(src), '~G\nvector::_M_range_check: __n (which is 10) >= this->size() (which is 3)\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  assert.ok(dbg.trace.some(e => e.nodeType === 'CatchBinding' && e.phase === 'exit'));
+});

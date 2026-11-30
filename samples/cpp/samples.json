@@ -31,6 +31,18 @@
         [
           "46_lifetime",
           "Constructor / destructor"
+        ],
+        [
+          "47_vector",
+          "vector"
+        ],
+        [
+          "48_map",
+          "map"
+        ],
+        [
+          "49_exceptions",
+          "Exceptions"
         ]
       ]
     }

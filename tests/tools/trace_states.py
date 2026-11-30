@@ -51,12 +51,38 @@ def is_pattern(v):
     return data is not None and size > 0 and all(b == 0xFE for b in data)
 
 
+STD_EXCEPTIONS = {f'std::{n}' for n in ('exception', 'logic_error', 'runtime_error', 'out_of_range', 'invalid_argument', 'length_error',
+                                         'domain_error', 'overflow_error', 'underflow_error', 'range_error')}
+
+
 def srepr(v, depth=0):
     t = v.type.strip_typedefs()
     code = t.code
     if code == gdb.TYPE_CODE_REF:   # C++ の参照：参照先の値（ADR-009）
         return srepr(v.referenced_value(), depth)
-    if code == gdb.TYPE_CODE_STRUCT and 'basic_string' in str(t):   # std::string：中身を "…"（ADR-009 の追記 5a）
+    if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::vector<'):   # std::vector：要素を [1, 2]（ADR-009 の追記 5c）
+        if is_pattern(v):
+            return '?'
+        try:
+            start = v['_M_impl']['_M_start']
+            n = int(v['_M_impl']['_M_finish'] - start)
+            if n < 0 or n > 1 << 16:
+                return '?'
+            return '[' + ', '.join(srepr((start + i).dereference(), depth + 1) for i in range(n)) + ']'
+        except gdb.error:
+            return '?'
+    if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない
+        return '<exception>'
+    if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::map<'):   # std::map：{キー: 値, …}（libstdc++ の表示の仕組みで読む）
+        if is_pattern(v):
+            return '?'
+        try:
+            pp = gdb.default_visualizer(v)
+            kids = [x for _, x in pp.children()]
+            return '{' + ', '.join(f'{srepr(kids[i], depth + 1)}: {srepr(kids[i + 1], depth + 1)}' for i in range(0, len(kids), 2)) + '}'
+        except (gdb.error, AttributeError, gdb.MemoryError):
+            return '?'
+    if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::__cxx11::basic_string<'):   # std::string：中身を "…"（ADR-009 の追記 5a）
         # まだ作っていない string（宣言の行の途中など）は、長さ・中身が 0xFE の並び：? と読む
         if is_pattern(v):
             return '?'
@@ -76,7 +102,7 @@ def srepr(v, depth=0):
     if code == gdb.TYPE_CODE_STRUCT:
         if depth >= 3:
             return '{…}'
-        return '{' + ', '.join(f'{f.name}={srepr(v[f.name], depth + 1)}' for f in t.fields()) + '}'
+        return '{' + ', '.join(f'{f.name}={srepr(v[f.name], depth + 1)}' for f in t.fields() if not f.is_base_class) + '}'
     if is_pattern(v):
         return '?'
     if code == gdb.TYPE_CODE_PTR:
@@ -167,7 +193,7 @@ def visible_vars(frame, line, visited):
             except gdb.error:   # まだ読めない（関数の入口で準備の前の this・optimized out）：まだ見えない変数とする
                 continue
             # 作りかけの std::string（宣言の行の途中で止まった。コンストラクタがまだ）：まだ見えない変数とする（ADR-009 の追記 5a）
-            if text == '?' and 'basic_string' in str(val.type.strip_typedefs()):
+            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<')):
                 continue
             # C++：宣言の行の途中で、まだコンストラクタが済んでいないオブジェクト（フィールドが 0xFE の並び）も、まだ見えない変数とする
             # （new の式の途中で止まった Account *c = new …; の c も同じ。値のない変数は、宣言が済むまで見えない変数とする）
@@ -183,6 +209,9 @@ def visible_vars(frame, line, visited):
 def main():
     global error
     gdb.execute('break main', to_string=True)
+    if SRC.endswith('.cpp'):
+        # C++ の例外：throw から finish で抜けようとしても戻らない。捕まえた所（__cxa_begin_catch）で止まるようにする
+        gdb.execute('catch catch', to_string=True)
     gdb.execute(f'run < {STDIN}', to_string=True)
     stack = []      # [(関数名, callId)]（外→内）
     prev = {}       # callId → 前回のスナップショット
@@ -201,6 +230,10 @@ def main():
                 sal = f.find_sal()
                 # 行の途中に戻ったら次の行へ進める。行の始まりに戻ったら（呼び出しが行の最後だった）、そこで記録する
                 if sal.symtab is not None and os.path.basename(sal.symtab.filename) == SRC and sal.pc != f.pc():
+                    # C++：途中から次の行へ進める行も「通った行」（catch の行：例外を捕まえた所から本体へ。catch の引数が見える）
+                    depth_now = len(user_frames())
+                    if SRC.endswith('.cpp') and 0 < depth_now <= len(stack):
+                        lines_seen.setdefault(stack[depth_now - 1][1], set()).add(sal.line)
                     gdb.execute('step', to_string=True)
                 continue
             except (gdb.error, AttributeError):
