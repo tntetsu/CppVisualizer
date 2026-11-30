@@ -16,7 +16,6 @@
  * 基準をファイルとして置かないのは、全サンプルで 35 MB ほどになり、表示を変えるたびに git の履歴が大きくなるため。
  * タブを切り替えたら、表示が落ち着くまで待ってから取り込む（lib/dom-capture.mjs。HAR-015）。npm test には入れていない。
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
@@ -25,6 +24,7 @@ import { join, relative, resolve } from 'node:path';
 import { SITES, build } from './build.mjs';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
 import { captureScenes, compareRecords, normalize } from './lib/dom-capture.mjs';
+import { serveFree } from './lib/serve-free.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
@@ -54,9 +54,10 @@ const codes = await build();
 // 標準出力のパイプを握ったままになる（npm run test:dom | tail が終わらない・次の実行がポートを使えない。HAR-017）
 const servers = [];
 const serve = async (dir, port) => {
-  const ctx = await esbuild.context({});
-  servers.push(ctx);
-  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  // ふさがっていたら次のポートを使う（ほかのリポジトリのセッションと同時に動かすため。XR-010・HAR-023）
+  const srv = await serveFree({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  servers.push(srv.ctx);
+  return srv;
 };
 const before = await serve(baseDir, Number(process.env.PORT ?? 8129));
 const after = await serve(ROOT, Number(process.env.PORT ?? 8129) + 1);

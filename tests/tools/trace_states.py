@@ -133,11 +133,15 @@ def flat_fields(v):
 
 def fname(frame):
     """関数の名前（C++ では gdb が main()・show(int) と引数の型を付けるので、( から後ろを外す。ADR-009）。
-    ラムダ式の本体（gdb は operator()(int) const と書く）は lambda（エンジンの側も lambda にそろえて比べる。Phase 6b。
-    演算子の多重定義はまだ扱わないので、ソースの operator() はラムダ式だけ）"""
-    if frame.function().name.startswith('operator()'):
+    ラムダ式の本体（gdb は operator()(int) const と書く）は lambda（エンジンの側も lambda にそろえて比べる。Phase 6b）。
+    関数オブジェクトの operator()（gdb は Desc::operator()(int, int) const と書く。ADR-014）は、( で切ると
+    Desc::operator になるので、operator() までを名前にする"""
+    name = frame.function().name
+    if name.startswith('operator()'):
         return 'lambda'
-    return re.sub(r'\[abi:\w+\]', '', frame.function().name.split('(')[0])   # getOwner[abi:cxx11] → getOwner
+    if '::operator()(' in name:
+        return re.sub(r'\[abi:\w+\]', '', name.split('::operator()(')[0]) + '::operator()'
+    return re.sub(r'\[abi:\w+\]', '', name.split('(')[0])   # getOwner[abi:cxx11] → getOwner
 
 
 def ret_addr(frame):

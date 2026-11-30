@@ -11,10 +11,13 @@ CLAUDE.md の「src/ を変えたら、コミットの前に coverage:check」�
     変更に src/engine/・src/lang/・samples/ がある
         → 印 test-dom が合わなければ止める（npm run test:dom を流す）。表示が変わったサンプルがあるときは、
           コミットのメッセージに「test:dom」と、意図した違いであることを書く
+    変更に CLAUDE.md・docs/・README・manual/ がある
+        → 文書のテスト（tests/docs.test.js・tests/manual.test.js。数秒）をその場で流し、失敗したら止める（HAR-022）
 - ../JSVisualizer-multilang での git tag（タグを作るとき）
         → 印 siblings が合わなければ止める（node scripts/check-siblings.mjs を流す）
 
-テスト用の環境変数：HARNESS_CHANGED_FILES（変更のあるファイルの一覧。改行区切り）、HARNESS_STAMP_DIR（印の置き場所）
+テスト用の環境変数：HARNESS_CHANGED_FILES（変更のあるファイルの一覧。改行区切り）、HARNESS_STAMP_DIR（印の置き場所）、
+HARNESS_DOCS_TESTS（文書のテストのファイル。空白区切り）
 """
 import json
 import os
@@ -29,6 +32,20 @@ JSV = os.path.realpath(os.path.join(ROOT, "..", "JSVisualizer-multilang"))
 COVERAGE_PATHS = ("src/", "tests/", "samples/", "scripts/coverage-check.mjs", "package.json")
 TEST_DOM_PATHS = ("src/engine/", "src/lang/", "samples/")
 MUTATION_PATHS = ("tests/", ".claude/hooks/", "scripts/mutation-check.mjs")
+DOCS_PATHS = ("CLAUDE.md", "docs/", "README.md", "README.en.md", "manual/")
+DOCS_TESTS = ("tests/docs.test.js", "tests/manual.test.js")
+
+
+def docs_failures():
+    """文書のテストを流し、失敗したテストの名前の列を返す（通れば空）。数秒で終わるので、印を使わずにその場で流す"""
+    tests = os.environ.get("HARNESS_DOCS_TESTS", " ".join(DOCS_TESTS)).split()
+    # node --test の中から動いたとき（hook のテスト）、NODE_TEST_CONTEXT があると、子の node --test は結果を親に渡す形になり、
+    # 失敗しても終了コードが 0 になる。外して流す
+    env = {k: v for k, v in os.environ.items() if k != "NODE_TEST_CONTEXT"}
+    r = subprocess.run(["node", "--test", *tests], cwd=ROOT, capture_output=True, text=True, timeout=50, env=env)
+    if r.returncode == 0:
+        return []
+    return [m.group(1) for m in re.finditer(r"^not ok \d+ - (.+)$", r.stdout, re.M)] or ["（テストが失敗した）"]
 
 
 def deny(reason):
@@ -175,6 +192,13 @@ def main():
                 if n and "test:dom" not in raw:
                     deny(f"test:dom で {n} 本のサンプルの表示が変わっています。意図した違いなら、コミットのメッセージに"
                          f"「test:dom：意図した違い（{n} 本。何が変わったか）」と書いてください")
+                    return
+            if any(f.startswith(DOCS_PATHS) for f in files):
+                failed = docs_failures()
+                if failed:
+                    # 文書だけのコミットでは coverage:check の印を求めないので、文書のテストが流れないまま push していた（HAR-022）
+                    deny("文書のテストが通りません（" + "、".join(failed[:3]) + "）。node --test tests/docs.test.js tests/manual.test.js で"
+                         "中身を見て直してから、コミットしてください")
                     return
             if any(f.startswith(MUTATION_PATHS) for f in files):
                 r = check("mutation")

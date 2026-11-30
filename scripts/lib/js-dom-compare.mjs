@@ -10,11 +10,11 @@
  *
  * 終了コード：同じなら 0、違えば 1
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { captureScenes, compareRecords } from './dom-capture.mjs';
+import { serveFree } from './serve-free.mjs';
 
 const AFTER = resolve(process.argv[2]);
 const BEFORE = resolve(process.argv[3]);
@@ -28,9 +28,10 @@ const SKIP = new Set(['12-list-bug.json', '06-power-nobase.json']);
 // 配信のサーバー（esbuild）は、抜ける前に必ず止める（止めないとプロセスが残り、ポートとパイプを握る。HAR-017）
 const servers = [];
 const serve = async (dir, port) => {
-  const ctx = await esbuild.context({});
-  servers.push(ctx);
-  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  // ふさがっていたら次のポートを使う（ほかのリポジトリのセッションと同時に動かすため。XR-010・HAR-023）
+  const srv = await serveFree({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  servers.push(srv.ctx);
+  return srv;
 };
 const before = await serve(BEFORE, PORT);
 const after = await serve(AFTER, PORT + 1);

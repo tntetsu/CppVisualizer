@@ -173,6 +173,13 @@ class Checker {
     if (!pick && free?.kind === 'func') pick = tryPick(operands, (free.overloads ?? []).filter(ov => ov.type.params.length === operands.length));
     if (!pick) {
       const q = (t) => (t === T.ostream ? "'std::ostream' {aka 'std::basic_ostream<char>'}" : t === T.istream ? "'std::istream' {aka 'std::basic_istream<char>'}" : `'${gppTypeName(t)}'`);
+      if (op === '()') {   // 関数オブジェクトの呼び出し（ADR-014）：g++ は呼び出しの型の合うものがない、と書く
+        const has = !!(isCls(types[0]) && this.methodOwner(types[0], name));
+        const argTypes = operands.slice(1).map(o => gppTypeName(decay(this.rvalue(o))));
+        throw this.error(has ? `${typeName(types[0])} の operator() に、この引数（${operands.length - 1} 個）で呼べるものがありません`
+          : `${typeName(types[0])} は関数ではないので、呼び出せません（呼び出すには、クラスに operator() を書きます）`, e,
+        `no match for call to '(${gppTypeName(types[0])}) (${argTypes.join(', ')})'`);
+      }
       const opText = operands.length === 1 ? `${op}${typeName(types[0])}` : `${typeName(types[0])} ${op} ${typeName(types[1])}`;
       const ja = types[0] === T.ostream
         ? `${typeName(types[1])} を cout に書く関数がありません（ostream &operator<<(ostream &os, const ${typeName(types[1])} &v) を書きます）`
@@ -1323,10 +1330,40 @@ class Checker {
       const t = this.rvalue(c);
       if (isPointer(t) && isFunc(t.to)) { ft = t.to; e.compare = { kind: 'pointer' }; }
       else if (t?.kind === 'closure') { ft = t.fn; e.compare = { kind: 'closure' }; }
+      else if (isStruct(t) && t.cls && this.methodOwner(t, 'operator()')) return this.functorComparator(e, c, t, fits, bad);
       else throw bad(null);
       if (!fits(ft)) throw bad(ft);
     }
     e.compare.params = ft.params;
+  }
+
+  /**
+   * sort の比べ方の関数オブジェクト（Cmp()・cmp。ADR-014）：operator() のうち、要素を 2 つ受け取るものを使う。
+   * libstdc++ の std::sort は関数オブジェクトをコピーしながら渡していく（呼び出しごとに別のコピーのことがある）ので、
+   * フィールドを書き換えうる関数オブジェクト（const でない operator() とフィールドを持つ）は、本物どおりに見せられない
+   */
+  functorComparator(e, c, t, fits, bad) {
+    const mo = this.methodOwner(t, 'operator()');
+    const ovs = mo.cls.ovs.get('operator()').filter(ov => fits(ov.type));
+    if (ovs.length !== 1) throw bad(mo.cls.ovs.get('operator()')[0].type);
+    const ov = ovs[0];
+    if (!this.accessible(mo, ov.access)) {
+      throw this.error(`${mo.tag}::operator() は ${ov.access} なので、sort から呼べません`, c,
+        `'${gppTypeName(ov.type.ret)} ${mo.tag}::operator()(${ov.type.params.map(gppTypeName).join(', ')})${ov.node?.constMethod ? ' const' : ''}' is ${ov.access} within this context`);
+    }
+    if (!ov.node?.constMethod && t.fields.length) {
+      const err = this.error(`フィールドのある関数オブジェクト（${typeName(t)}）を sort に渡すときは、operator() に const を付けます（sort は関数オブジェクトのコピーを使うので、フィールドを書き換えても元の ${typeName(t)} には残りません）`, c,
+        `std::sort with a function object whose non-const operator() may change its fields is not supported yet`);
+      err.unsupported = true;
+      throw err;
+    }
+    if (this.needsDtor(t)) {
+      const err = this.error(`デストラクタのある関数オブジェクト（${typeName(t)}）を sort に渡すことは、まだ対応していません（ライブラリがコピーを作って壊す呼び出しを、本物どおりに見せられません）`, c,
+        `std::sort with a function object that has a destructor is not supported yet`);
+      err.unsupported = true;
+      throw err;
+    }
+    e.compare = { kind: 'functor', key: ov.key ?? 'operator()', owner: mo, params: ov.type.params };
   }
 
   /**
@@ -1619,6 +1656,9 @@ class Checker {
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
     let ft = this.expr(e.callee);
+    // 関数オブジェクト（クラスのオブジェクトを呼ぶ。add5(3)・Add(10)(1)・cmp(a, b)）：operator() の呼び出し（ADR-014）
+    const objType = isRef(ft) ? ft.to : ft;
+    if (this.ast.lang === 'cpp' && isStruct(objType) && objType.cls) return this.operatorCall(e, '()', [e.callee, ...e.arguments]);
     const finfo = e.callee.funcName ? this.lookup(e.callee.name) : null;
     // 関数へのポインタを通した呼び出し（f(1, 2)・(*f)(1, 2)・ops[i](1, 2)・c.op(1, 2)。Phase 6a）：呼ぶ関数は実行するときに決まる
     if (isClosure(ft)) { ft = ft.fn; e.closureCall = true; }   // ラムダ式の値を呼ぶ（f(1, 2)。Phase 6b）
@@ -1760,7 +1800,8 @@ export function gppTypeName(t) {
   if (isStringType(t)) return 'std::string';
   if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
   if (isMap(t)) return `std::map<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
-  return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&');   // g++ は int*・const V& と書く
+  // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
+  return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool');
 }
 
 /** g++ の診断の、引用符で囲んだ型（std::string は 'std::string' {aka 'std::__cxx11::basic_string<char>'}） */

@@ -27,13 +27,12 @@ test('まだ対応していない：using namespace std; のほかの using', ()
 });
 
 // 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
-test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・operator()・テンプレート・名前空間', () => {
+test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・テンプレート・名前空間', () => {
   const cases = [
     ['class A {\npublic:\n    int x;\n};\nclass C {\npublic:\n    int z;\n};\nclass B : public A, public C {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /多重継承（基底クラスを 2 つ以上書くこと） はまだ対応していません/, ': public'],
     ['class A {\npublic:\n    int x;\n};\nclass B : private A {\npublic:\n    int y;\n};', '    B b;\n    b.y = 1;\n    cout << b.y << endl;', /private の継承（public で継承します） はまだ対応していません/, ': private'],
     ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    B b;\n    cout << b.f() << endl;', /仮想関数のないクラスを基底にして、派生クラスで仮想関数を足すこと/, 'class B'],
     ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
-    ['struct F {\n    int operator()(int x) const {\n        return x;\n    }\n};', '    F f;\n    cout << f(1) << endl;', /演算子 operator\(\) の多重定義 はまだ対応していません/, 'operator('],
     ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],
 
     ['namespace my {\nint f() {\n    return 1;\n}\n}', '    cout << my::f() << endl;', /名前空間の定義（namespace） はまだ対応していません/, 'namespace my'],
@@ -45,6 +44,30 @@ test('まだ対応していない：多重継承・private の継承・仮想関
     assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);   // 目印の書いてある行
     assert.match(e.gcc, /not supported yet/);
   }
+});
+
+test('ADR-014：sort に渡す関数オブジェクトのうち、フィールドを書き換えうるもの・デストラクタのあるものは、まだ対応していない（sort はコピーを使う）', () => {
+  const pre = '#include <vector>\n#include <algorithm>\nstruct Count {\n    int n = 0;\n    bool operator()(int a, int b) {\n        n++;\n        return a < b;\n    }\n};\nstruct Bye {\n    ~Bye() {\n        cout << "bye" << endl;\n    }\n    bool operator()(int a, int b) const {\n        return a < b;\n    }\n};';
+  const e = unsupported(prog('    vector<int> v = {2, 1};\n    Count c;\n    sort(v.begin(), v.end(), c);', pre));
+  assert.match(e.message, /operator\(\) に const を付けます（sort は関数オブジェクトのコピーを使うので/);
+  assert.match(e.gcc, /not supported yet/);
+  const e2 = unsupported(prog('    vector<int> v = {2, 1};\n    sort(v.begin(), v.end(), Bye());', pre));
+  assert.match(e2.message, /デストラクタのある関数オブジェクト（Bye）を sort に渡すことは、まだ対応していません/);
+  // フィールドがなければ、const のない operator() でもよい（コピーしても同じ）
+  const ok = runC(prog('    vector<int> v = {2, 3, 1};\n    sort(v.begin(), v.end(), Less());\n    cout << v[0] << v[1] << v[2] << endl;', '#include <vector>\n#include <algorithm>\nstruct Less {\n    bool operator()(int a, int b) {\n        return a < b;\n    }\n};'), { lang: 'cpp' });
+  assert.equal(Buffer.from(ok.stdout).toString(), '123\n');
+});
+
+test('ADR-014：private の operator() を sort に渡すと止める（g++ はライブラリの中で同じ文面。required from here がこの行）', () => {
+  const src = '#include <vector>\n#include <algorithm>\nusing namespace std;\nclass Cmp {\n    bool operator()(int a, int b) const {\n        return a < b;\n    }\n};\nint main() {\n    vector<int> v = {2, 1};\n    sort(v.begin(), v.end(), Cmp());\n    return 0;\n}\n';
+  const g = runGpp(src);
+  assert.match(g.compileError ?? '', /'bool Cmp::operator\(\)\(int, int\) const' is private within this context|‘bool Cmp::operator\(\)\(int, int\) const’ is private within this context/);
+  let e = null;
+  try { runC(src, { lang: 'cpp' }); } catch (err) { e = err; }
+  assert.ok(e, '止まらなかった');
+  assert.match(e.message, /Cmp::operator\(\) は private なので、sort から呼べません/);
+  assert.equal(e.gcc, "'bool Cmp::operator()(int, int) const' is private within this context");
+  assert.equal(e.loc.line, 11);
 });
 
 test('cerr：コンソールには出すが、標準出力には入れない', () => {

@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-013 -->
+<!-- 反映済み: ADR-014 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -60,9 +60,9 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 **C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
 
-参照を返す関数（`int &first(…)`・`Vec &operator+=`・`operator[]`・`operator=`・`++`）も使えます。
+参照を返す関数（`int &first(…)`・`Vec &operator+=`・`operator[]`・`operator=`・`++`）、関数オブジェクト（`operator()` を書いたクラス。`sort` の比べ方にも渡せる）も使えます。
 
-まだ使えないもの：多重継承、`operator()` の多重定義、テンプレートの定義、`mutable`・`auto` の引数のラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
+まだ使えないもの：多重継承、テンプレートの定義、`mutable`・`auto` の引数のラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
 
 ## 動かし方
 

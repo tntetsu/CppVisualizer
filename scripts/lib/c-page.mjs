@@ -9,19 +9,19 @@
  * 場面：human（「人」の単位で進める回数）、expr（式の単位）、end（最後まで）、humanBack（そこから「人」の単位で戻る回数）、
  * lang（表示の言語 'ja' | 'en'）
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from '../build.mjs';
+import { serveFree } from './serve-free.mjs';
 
 const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const WEB = join(ROOT, 'web');
 
 export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), rebuild = true } = {}) {
   if (rebuild) await build();
-  const ctx = await esbuild.context({});
-  const srv = await ctx.serve({ servedir: WEB, host: '127.0.0.1', port });
+  const srv = await serveFree({ servedir: WEB, host: '127.0.0.1', port });   // ふさがっていたら次のポート（XR-010）
+  const ctx = srv.ctx;
   const browser = await chromium.launch();
   let n = 0;
 

@@ -8,13 +8,13 @@
  * 変更後の側は、サイトの node_modules/js-visualizer（../JSVisualizer-multilang）。変更前の側は、サイトの HEAD の
  * 一時的な作業ツリーで、node_modules の js-visualizer だけを差し替えてビルドする。終了コード：同じなら 0、違えば 1
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { captureScenes, compareRecords } from './dom-capture.mjs';
+import { serveFree } from './serve-free.mjs';
 
 const SITE = resolve(process.argv[2]);
 const JSV_BASE = resolve(process.argv[3]);
@@ -36,9 +36,10 @@ const ids = JSON.parse(execFileSync('node', ['-e', 'import("./scripts/build.mjs"
 // 標準出力のパイプを握ったままになる（npm run test:dom | tail が終わらない・次の実行がポートを使えない。HAR-017）
 const servers = [];
 const serve = async (dir, port) => {
-  const ctx = await esbuild.context({});
-  servers.push(ctx);
-  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  // ふさがっていたら次のポートを使う（ほかのリポジトリのセッションと同時に動かすため。XR-010・HAR-023）
+  const srv = await serveFree({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  servers.push(srv.ctx);
+  return srv;
 };
 const before = await serve(baseDir, PORT);
 const after = await serve(SITE, PORT + 1);

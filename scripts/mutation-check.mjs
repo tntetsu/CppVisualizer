@@ -148,7 +148,7 @@ const MUTATIONS = [
   { name: 'テストのデータ：引数の中の 2 つの関数の呼び出しを見逃す（HAR-018）', file: 'tests/eval-order.test.js',
     from: 'if (parts.filter(callsUser).length >= 2)', to: 'if (parts.filter(callsUser).length >= 3)', test: 'tests/eval-order.test.js' },
   { name: 'マニュアル：日本語版だけ「まだ使えないもの」を直し忘れる（HAR-019）', file: 'manual/cpp/manual.html',
-    from: '、<code>operator()</code> の多重定義、', to: '、', test: 'tests/manual.test.js' },
+    from: '・<code>friend</code>、', to: '、', test: 'tests/manual.test.js' },   // 消す項目は、まだ使えないものに残っているもの（Phase 9 で operator() を外した）
   { name: '文書：例のテストのない ADR', file: 'docs/adr/ADR-099-probe.md', from: null, to: '# ADR-099\n\n## 利用者に見える例\n', test: 'tests/docs.test.js' },
   { name: '文書：索引にない HAR', file: 'docs/harness/HAR-099-probe.md', from: null, to: '# HAR-099\n', test: 'tests/docs.test.js' },
   // 他のリポジトリに関わる課題の台帳（HAR-016）
@@ -161,6 +161,14 @@ const MUTATIONS = [
   // 正の文書と写し・引継ぎの大きさ（HAR-021）
   { name: '文書：ADR を足しても、写しの反映済みの印を上げない', file: 'docs/adr/ADR-097-probe.md', from: null, to: '# ADR-097\n', test: 'tests/docs.test.js' },
   { name: '文書：引継ぎに古い「0.」の節を残す', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
+  // 文書だけのコミットの前に文書のテストを流す（HAR-022）
+  { name: 'hook：文書を変えたコミットの前に、文書のテストを流さない', file: '.claude/hooks/commit-gate.py',
+    from: 'if any(f.startswith(DOCS_PATHS) for f in files):', to: 'if False:', test: 'tests/harness.test.js' },
+  { name: '文書：agentic-coding-notes のファイルを、このリポジトリのファイルとして探す', file: 'tests/docs.test.js',
+    from: '|agentic-coding-notes|画面（', to: '|画面（', test: 'tests/docs.test.js' },
+  // ポートがふさがっていたら次のポート（HAR-023）
+  { name: '道具：ポートがふさがっていても次のポートを試さない', file: 'scripts/lib/serve-free.mjs',
+    from: "if (!/address already in use/.test(e.message) || i === tries - 1) throw e;", to: 'throw e;', test: 'tests/harness.test.js' },
   // 引継ぎ（HAR-020）
   { name: 'hook：引継ぎより新しい作業中のファイルを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },

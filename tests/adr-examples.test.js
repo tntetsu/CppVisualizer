@@ -688,6 +688,40 @@ test('ADR-013 例 4：式評価で、代入の左辺の参照を返す呼び出�
   assert.equal(vm.literal(callRow('p[0] = 7;', 'MemberExpression').value), '3');   // 値として読む p[0] と同じ形の行
 });
 
+// ── ADR-014：関数オブジェクト（operator()。Phase 9） ──────────────────────────────
+
+const addPre = 'class Add {\n    int base;\npublic:\n    Add(int b) : base(b) {}\n    int operator()(int x) const {\n        return base + x;\n    }\n};\nclass Counter {\n    int count;\npublic:\n    Counter() : count(0) {}\n    int operator()() {\n        count++;\n        return count;\n    }\n};';
+
+test('ADR-014 例 1：関数オブジェクトを呼ぶと operator() のフレームになり、式評価に呼び出しの結果の行が出る。フィールドを書き換える operator() も呼べる', () => {
+  const src = cppProg('    Add add5(5);\n    int r = add5(3);\n    Counter c;\n    c();\n    c();\n    cout << r << " " << c() << " " << Add(10)(1) << endl;', addPre);
+  assert.equal(cppOut(src), '8 3 11\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const inAdd = dbg.trace.find(e => e.callStack.at(-1)?.name === 'Add::operator()');
+  assert.ok(inAdd, 'Add::operator() のフレームがない');
+  const line = src.split('\n').findIndex(l => l.trim() === 'int r = add5(3);') + 1;
+  const row = dbg.trace.find(e => e.loc?.line === line && e.phase === 'exit' && e.nodeType === 'CallExpression' && e.callStack.length === 1);
+  assert.equal(vm.literal(row.value), '8');
+});
+
+test('ADR-014 例 2：sort の比べ方に関数オブジェクトを渡すと、operator() を libstdc++ と同じ順に呼ぶ', () => {
+  const pre = '#include <vector>\n#include <algorithm>\nstruct Desc {\n    bool operator()(int a, int b) const {\n        return a > b;\n    }\n};';
+  const src = cppProg('    vector<int> v = {5, 1, 4, 2, 3};\n    sort(v.begin(), v.end(), Desc());\n    for (int x : v) {\n        cout << x;\n    }', pre);
+  assert.equal(cppOut(src), '54321');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  // Desc::operator() の本体に入るたびに、引数 a・b を記録する（続けての呼び出しの間に main のイベントは挟まらない）
+  const calls = dbg.trace.filter(e => e.callStack.at(-1)?.name === 'Desc::operator()' && e.nodeType === 'BlockStatement' && e.phase === 'enter')
+    .map(e => `${vm.literal(e.frameEnvs.at(-1).a)},${vm.literal(e.frameEnvs.at(-1).b)}`);
+  assert.deepEqual(calls.slice(0, 3), ['1,5', '1,5', '4,5']);
+});
+
+test('ADR-014 例 3：operator() がなければ g++ と同じ文面で止める。フィールドを書き換えうる関数オブジェクトは sort に渡せない（まだ対応していない）', () => {
+  const e = cppError(cppProg('    Point p = {1};\n    int y = p(2);', 'struct Point {\n    int x;\n};'));
+  assert.equal(e.gcc, "no match for call to '(Point) (int)'");
+  const pre = '#include <vector>\n#include <algorithm>\nstruct Count {\n    int n = 0;\n    bool operator()(int a, int b) {\n        n++;\n        return a < b;\n    }\n};';
+  const e2 = cppError(cppProg('    vector<int> v = {2, 1};\n    Count count;\n    sort(v.begin(), v.end(), count);', pre));
+  assert.match(e2.message, /operator\(\) に const を付けます/);
+});
+
 // ── ADR-011 の追記：紛らわしい構文エラーを直す（メンバーの初期値・空の { }・初期化つきのキャプチャ） ──
 
 test('ADR-011 例 8：メンバーの初期値（int count = 10;）は、コンストラクタの初期化子の並びになければ使われる', () => {

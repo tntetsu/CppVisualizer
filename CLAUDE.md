@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-013 -->
+<!-- 反映済み: ADR-014 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -22,7 +22,7 @@
 - パーサーは `@lezer/cpp`（C も C++ の文法で読む）＋ 自前の AST 変換（構文エラーの説明は自前）
 - **未定義動作は、まねずに検出して説明する**（範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照）。本物の処理系では結果が決まらないので、比較テストの対象から外し、検出をテストする
 
-**現在のステータス**（2026-11-30）: **Phase 0〜8 は済み**。C 版を https://tntetsu.github.io/CppVisualizer/c/ 、C++ 版を https://tntetsu.github.io/CppVisualizer/ に公開している（公開は利用者の確認を取って、ワークフローを手動で実行する）。Phase ごとの内容・完了条件・報告書は [docs/development-plan.md](docs/development-plan.md) の 4 節の表（経緯はそちらを正とし、ここには書き足さない）。ハーネス（07 章の H1〜H4）は [docs/harness/](docs/harness/README.md)。今の作業の状態と次にやることは [docs/handoff.md](docs/handoff.md)。どの文書が正で、どれが写しかは [docs/sources-of-truth.md](docs/sources-of-truth.md)。
+**現在のステータス**（2026-11-30）: **Phase 0〜9 は済み**。C 版を https://tntetsu.github.io/CppVisualizer/c/ 、C++ 版を https://tntetsu.github.io/CppVisualizer/ に公開している（公開は利用者の確認を取って、ワークフローを手動で実行する）。Phase ごとの内容・完了条件・報告書は [docs/development-plan.md](docs/development-plan.md) の 4 節の表（経緯はそちらを正とし、ここには書き足さない）。ハーネス（07 章の H1〜H4）は [docs/harness/](docs/harness/README.md)。今の作業の状態と次にやることは [docs/handoff.md](docs/handoff.md)。どの文書が正で、どれが写しかは [docs/sources-of-truth.md](docs/sources-of-truth.md)。
 
 ## 関連リポジトリ
 

@@ -7,17 +7,17 @@
  *
  * 実行: node scripts/capture-manual-screenshots.mjs [c|cpp]   （省略すると両方）
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { build } from './build.mjs';
+import { serveFree } from './lib/serve-free.mjs';
 
 const ROOT    = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const WEB_DIR = path.join(ROOT, 'web');
-const PORT    = 8163;
+let PORT      = 8163;   // ふさがっていたら次のポート（serveFree が決める。XR-010）
 
 /** 撮影に使う、サンプルにないプログラム（web/c/samples/ に JSON として置き、?code= で開く） */
 const EXTRA_C = {
@@ -164,8 +164,9 @@ for (const site of Object.values(SITES)) {
     fs.writeFileSync(path.join(WEB_DIR, site.web, `samples/${id}.json`), JSON.stringify({ title: id, code }));
   }
 }
-const ctx = await esbuild.context({});
-await ctx.serve({ servedir: WEB_DIR, host: '127.0.0.1', port: PORT });
+const srv = await serveFree({ servedir: WEB_DIR, host: '127.0.0.1', port: PORT });
+const ctx = srv.ctx;
+PORT = srv.port;
 const browser = await chromium.launch({ headless: true });
 try {
   for (const id of only ? [only] : Object.keys(SITES)) {

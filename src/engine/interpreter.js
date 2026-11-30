@@ -776,7 +776,7 @@ function _eval(node, env, rt, depth, callDepth) {
       return v;
     }
 
-    case 'CallExpression': return refValue(node, call(node, env, rt, d, callDepth));
+    case 'CallExpression': return refValue(node, node.opCall ? callOperator(node, env, rt, d, callDepth) : call(node, env, rt, d, callDepth));   // 関数オブジェクト（ADR-014）
     case 'NewExpression': return newExpr(node, env, rt, d, callDepth);
     case 'DeleteExpression': return deleteExpr(node, val(node.argument), rt, d, callDepth);
   }
@@ -995,7 +995,9 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
   const c = node.compare;
   const closure = c.kind === 'closure' ? cmp : null;
   // operator<（比べ方の関数を渡さない sort。Phase 7c）・関数・関数へのポインタ
-  const fn = closure ? null : rt.functions.get(c.kind === 'operator' ? c.key : fnTarget(cmp, node.loc).key);
+  const fn = closure ? null : rt.functions.get(c.kind === 'operator' || c.kind === 'functor' ? c.key : fnTarget(cmp, node.loc).key);
+  // 関数オブジェクト（ADR-014）：operator() の this。const の operator() だけを受け付けるので、コピーでなく渡したオブジェクトを指す
+  const functorThis = c.kind === 'functor' ? makePtr(cmp, 0, c.owner) : null;
   const agg = isStruct(elem);
   const read = (i) => holder[from + i];
   const write = (i, v) => { if (agg) assignAggregate(holder[from + i], v); else holder[from + i] = copyValue(v); };
@@ -1022,7 +1024,7 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
       return truthy(r, node.loc);
     }
     const args = [arg(a, c.params[0]), arg(b, c.params[1])];
-    const r = closure ? callClosure(closure, args, rt, d, cd, node.loc) : callFunction(fn, args, rt, d, cd, node.loc, { discarded: false });
+    const r = closure ? callClosure(closure, args, rt, d, cd, node.loc) : callFunction(fn, args, rt, d, cd, node.loc, { discarded: false }, functorThis);
     return truthy(r, node.loc);
   };
   stdSort(to - from, {

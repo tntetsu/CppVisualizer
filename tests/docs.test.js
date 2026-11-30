@@ -47,7 +47,7 @@ function referencedPaths(file, { backticks = true } = {}) {
     if (/[*<>]|NNN|phaseN|\.local\./.test(m[1])) continue;   // 型（tests/*.test.js・HAR-NNN・phaseN）・手元だけのファイル
     // 直前に兄弟リポジトリの名前があるパスは、そのリポジトリのファイル（「PyVisualizer の `scripts/…`」）
     const before = text.slice(Math.max(0, m.index - 60), m.index);
-    if (/(Py|Java|JS)Visualizer|JSInterpreter|BhvVisualizer|画面（|画面の|作業ブランチ/.test(before)) continue;
+    if (/(Py|Java|JS)Visualizer|JSInterpreter|BhvVisualizer|agentic-coding-notes|画面（|画面の|作業ブランチ/.test(before)) continue;   // agentic-coding-notes：HAR-022
     out.push(m[1].replace(/\/$/, ''));
   }
   return out;

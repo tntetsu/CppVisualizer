@@ -115,8 +115,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await build();
   console.log('built web/');
   if (process.argv.includes('--serve')) {
-    const ctx = await esbuild.context({});
-    const { port } = await ctx.serve({ servedir: WEB, host: '127.0.0.1', port: 8125 });
+    const { serveFree } = await import('./lib/serve-free.mjs');
+    const { port } = await serveFree({ servedir: WEB, host: '127.0.0.1', port: 8125 });   // ふさがっていたら次のポート（XR-010）
     console.log(`http://127.0.0.1:${port}/（C++ 版）  http://127.0.0.1:${port}/c/（C 版）`);
   }
 }

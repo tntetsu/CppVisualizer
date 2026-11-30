@@ -151,7 +151,7 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
 
 // ── コミット・タグの前の印（docs/harness-plan.md 3-3〜3-5） ──
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeStamp } from '../scripts/harness-stamp.mjs';
 
@@ -162,7 +162,10 @@ test('コミットの前に、変えたものに応じて coverage:check・test:
   process.env.HARNESS_STAMP_DIR = dir;
   t.after(() => { if (prev === undefined) delete process.env.HARNESS_STAMP_DIR; else process.env.HARNESS_STAMP_DIR = prev; });
   const h = 'commit-gate.py';
-  const env = (files) => ({ HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: files.join('\n') });
+  // 文書の確認（HAR-022）は下の別のテストで確かめる。ここでは、すぐ通るテストのファイルに差し替える
+  const passing = join(dir, 'pass.test.js');
+  writeFileSync(passing, "import { test } from 'node:test';\ntest('ok', () => {});\n");
+  const env = (files) => ({ HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: files.join('\n'), HARNESS_DOCS_TESTS: passing });
   const engine = env(['src/engine/parse.js', 'docs/a.md']);
 
   assert.equal(bash(h, 'git commit -m docs', ROOT, env(['docs/a.md', 'CLAUDE.md'])), null);   // 文書だけ
@@ -199,6 +202,25 @@ test('コミットの前に、変えたものに応じて coverage:check・test:
   assert.equal(bash(h, 'git commit -m x && echo done > /tmp/x', ROOT, none), null);   // コミットの後の書き換えはよい
   // heredoc の中の git commit は、コマンドではない（HAR-010 追記）
   assert.equal(bash(h, "cat > docs/h.md <<'EOF'\n`echo x >> a && git commit -qam probe`\nEOF\ngit status", ROOT, none), null);
+});
+
+test('HAR-022：文書（CLAUDE.md・docs/・README・manual/）を変えたコミットの前に、文書のテストを流し、失敗したら止める', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-docs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const passing = join(dir, 'pass.test.js'), failing = join(dir, 'fail.test.js');
+  writeFileSync(passing, "import { test } from 'node:test';\ntest('ok', () => {});\n");
+  writeFileSync(failing, "import { test } from 'node:test';\nimport assert from 'node:assert';\ntest('文書の決まり probe', () => assert.fail());\n");
+  const h = 'commit-gate.py';
+  const env = (files, tests) => ({ HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: files.join('\n'), HARNESS_DOCS_TESTS: tests });
+  for (const f of ['docs/handoff.md', 'CLAUDE.md', 'README.en.md', 'manual/cpp/manual.html']) {
+    assert.equal(bash(h, 'git commit -m docs', ROOT, env([f], failing)), 'deny', f);
+    assert.equal(bash(h, 'git commit -m docs', ROOT, env([f], passing)), null, f);
+  }
+  // 文書でない変更（印のいらないもの）では流さない
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['.gitignore'], failing)), null);
+  // 止めた理由に、失敗したテストの名前を書く
+  const r = spawnSync('python3', [join(HOOKS, h)], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit -m d' }, cwd: ROOT }), encoding: 'utf8', env: { ...process.env, ...env(['docs/a.md'], failing) } });
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason, /文書の決まり probe/);
 });
 
 test('画面の作業ブランチのタグの前に、兄弟の画面の比較の印を求める', (t) => {
@@ -406,8 +428,35 @@ test('設定が handoff-gate を応答を終える所（Stop）に登録して�
 test('HAR-017：esbuild.context を使うスクリプトは、どれも dispose で止める', async () => {
   const { readdirSync } = await import('node:fs');
   const files = ['scripts', 'scripts/lib'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
-  const users = files.filter(f => readFileSync(join(ROOT, f), 'utf8').includes('esbuild.context('));
+  // 配信のサーバーは serveFree（HAR-023）か esbuild.context で立てる
+  const users = files.filter(f => /esbuild\.context\(|serveFree\(/.test(readFileSync(join(ROOT, f), 'utf8')) && f !== 'scripts/lib/serve-free.mjs');
   assert.ok(users.includes('scripts/capture-dom.mjs'));
   // build.mjs --serve は、手で Ctrl-C で止めるまで配信し続けるのが役目（抜けない）
   for (const f of users.filter(x => x !== 'scripts/build.mjs')) assert.match(readFileSync(join(ROOT, f), 'utf8'), /\.dispose\(\)/, `${f} が配信のサーバーを止めていない`);
+});
+
+// HAR-023：ポートを決め打ちにしていたので、ほかのリポジトリのセッションと同時に動かすと「address already in use」で止まった（XR-010）
+test('HAR-023：配信のサーバーは、ポートがふさがっていたら次のポートで立てる。scripts/ は esbuild の serve を直接呼ばない', async () => {
+  const { serveFree } = await import('../scripts/lib/serve-free.mjs');
+  const { createServer } = await import('node:net');
+  const { readdirSync } = await import('node:fs');
+  // 空いているポートを 1 つふさぐ
+  const blocker = createServer();
+  await new Promise(r => blocker.listen(0, '127.0.0.1', r));
+  const busy = blocker.address().port;
+  const dir = mkdtemp2(join(tmp2(), 'cppv-serve-'));
+  try {
+    const srv = await serveFree({ servedir: dir, host: '127.0.0.1', port: busy });
+    try {
+      assert.notEqual(srv.port, busy);
+      assert.ok(srv.port > busy && srv.port <= busy + 50, `${srv.port}`);
+    } finally { await srv.ctx.dispose(); }
+  } finally {
+    blocker.close();
+    rm2(dir, { recursive: true, force: true });
+  }
+  // 道具は serveFree を通す（決め打ちのポートで ctx.serve を呼ぶと、また同時に動かせなくなる）
+  const files = ['scripts', 'scripts/lib'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
+  const direct = files.filter(f => f !== 'scripts/lib/serve-free.mjs' && /\.serve\(\{/.test(readFileSync(join(ROOT, f), 'utf8')));
+  assert.deepEqual(direct, []);
 });

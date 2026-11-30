@@ -19,7 +19,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs)（ふだんは JS 版と、変更が使う機能を持つ言語だけ。HAR-015）が `--all` ですべて同じなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。比べている途中でソースが変わったら失敗にする（HAR-004） | `tests/harness.test.js` |
 | 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`check-siblings.mjs` は、始まりと終わりのハッシュが違えば印を書かない（HAR-004） | — |
 | テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（わざと壊す確認・mutation。テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表に書いた壊し方（2026-11-30 時点で 44 通り）のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる（HAR-001・HAR-010） | `tests/harness.test.js` |
-| 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト | [`tests/docs.test.js`](../../tests/docs.test.js) |
+| 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト。文書を変えたコミットの前に、`commit-gate.py` がその場で流す（HAR-022） | [`tests/docs.test.js`](../../tests/docs.test.js) |
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
 | 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残った課題」「影響」で他のリポジトリに触れる行は台帳の番号を書く（HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
@@ -59,6 +59,8 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [019](HAR-019-manual-language-drift.md) | マニュアルの日本語版だけ、「まだ使えないもの」の直し漏れが残ったまま公開した | `tests/manual.test.js`（使える範囲の表の各行のコードが日本語版と英語版で同じ） | 済み |
 | [020](HAR-020-handoff-at-session-end.md) | 引継ぎは、利用者が頼んだときや Phase の終わりにしか書いておらず、頼まずにセッションを終えると続きができなかった | Stop の hook `handoff-gate.py`・`tests/harness.test.js` | 済み |
 | [021](HAR-021-sources-of-truth.md) | 引継ぎ（357 行・過去の節 15 個）と CLAUDE.md のステータス（2,179 字）が経緯で膨らみ、毎回読む文書に古い手順が混じっていた。写しの文書がどの決定まで追いついたかが分からず、日本語マニュアルの直し漏れを公開した（HAR-019） | `docs/sources-of-truth.md`・反映済みの印・`docs/handoff-history.md`・`tests/docs.test.js` | 済み |
+| [022](HAR-022-docs-only-commit.md) | 文書だけのコミットでは hook が何も確かめず、文書のテストが失敗したまま push した（CI で失敗） | `commit-gate.py` が文書を変えたコミットの前に文書のテストを流す・`tests/docs.test.js` の他のリポジトリの見分け | 済み |
+| [023](HAR-023-port-fallback.md) | 道具のポートが決め打ちで、同時に動いていた JavaVisualizer のセッションと同じポートを使い、`test:dom` が止まった | `scripts/lib/serve-free.mjs`（ふさがっていたら次のポート）を 7 か所で使う・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 

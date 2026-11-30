@@ -5,11 +5,11 @@
  *
  * ポートは 8128 を使う（Java は 8126・8127）。
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
+import { serveFree } from './lib/serve-free.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = resolve(process.argv[2] ?? 'spike-shots');
@@ -17,8 +17,8 @@ const only = process.argv.slice(3);
 mkdirSync(OUT, { recursive: true });
 
 const all = await build();
-const ctx = await esbuild.context({});
-const srv = await ctx.serve({ servedir: join(ROOT, 'web'), host: '127.0.0.1', port: 8128 });
+const srv = await serveFree({ servedir: join(ROOT, 'web'), host: '127.0.0.1', port: 8128 });   // ふさがっていたら次のポート（XR-010）
+const ctx = srv.ctx;
 
 const browser = await chromium.launch();
 const report = [];
