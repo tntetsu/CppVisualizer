@@ -86,7 +86,10 @@ class NoticeCollector {
     switch (node.type) {
       case 'LambdaExpression':
         // キャプチャした外の変数は使ったと数える（gcc と同じ）。本体の中の名前はキャプチャの記録に結び付いている（Phase 6b）
-        for (const c of node.captured ?? []) this.use(c.info).reads++;
+        for (const c of node.captured ?? []) {
+          if (c.info) this.use(c.info).reads++;
+          else if (c.init) this.walk(c.init, ctx);   // [m = k + 1]：初期化の式の中の名前
+        }
         this.walk(node.body, ctx);
         return;
       case 'Identifier':

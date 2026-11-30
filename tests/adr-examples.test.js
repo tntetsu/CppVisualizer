@@ -672,3 +672,25 @@ test('ADR-012 例 5：式評価で cout << endl の endl は endl と書く（�
   const ev = dbg.trace.find(e => e.value?.__type__ === 'CManip');
   assert.equal(vm.literal(ev.value), 'endl');
 });
+
+// ── ADR-011 の追記：紛らわしい構文エラーを直す（メンバーの初期値・空の { }・初期化つきのキャプチャ） ──
+
+test('ADR-011 例 8：メンバーの初期値（int count = 10;）は、コンストラクタの初期化子の並びになければ使われる', () => {
+  const pre = 'class Counter {\n    int count = 10;\n    int step{2};\npublic:\n    Counter() {}\n    Counter(int c) : count(c) {}\n    int get() const {\n        return count + step;\n    }\n};';
+  assert.equal(cppOut(cppProg('    Counter a;\n    Counter b(100);\n    cout << a.get() << " " << b.get() << endl;', pre)), '12 102\n');
+});
+
+test('ADR-011 例 9：P r{};・int k{};（空の { }）は 0 や初期値で初期化する変数。{ } に書かなかったフィールドはメンバーの初期値', () => {
+  const pre = 'struct Point {\n    int x = 1;\n    int y = 2;\n};';
+  assert.equal(cppOut(cppProg('    Point q = {7};\n    Point r{};\n    int k{};\n    cout << q.x << q.y << r.x << r.y << k << endl;', pre)), '72120\n');
+});
+
+test('ADR-011 例 10：初期化つきのキャプチャ（[m = k + 1]）は、作った時点の式の値を持つ', () => {
+  assert.equal(cppOut(cppProg('    int k = 1;\n    auto f = [m = k + 1](int x) {\n        return m * x;\n    };\n    k = 10;\n    cout << f(3) << endl;', '')), '6\n');
+});
+
+test('ADR-011 例 11：C の構造体のフィールドに初期値を書くと、書けないことを説明して止める（gcc と同じ行・文面）', () => {
+  const e = runError('#include <stdio.h>\nstruct S {\n    int v = 1;\n};\nint main(void) {\n    return 0;\n}\n');
+  assert.match(e.message, /C の構造体のフィールドには初期値を書けません/);
+  assert.equal(e.gcc, "expected ':', ',', ';', '}' or '__attribute__' before '=' token");
+});

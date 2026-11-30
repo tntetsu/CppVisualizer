@@ -899,6 +899,7 @@ function isPodLayout(st) {
   if (st.base || st.polymorphic) return false;
   const special = (n) => n === st.tag || n === `~${st.tag}`;
   if (cls.methods.some(m => special(m.methodName)) || cls.protos.some(p => special(p.name))) return false;
+  if (st.fields.some(f => f.defaultInit)) return false;   // メンバーの初期値があれば、コンストラクタを書いたのと同じ
   return st.fields.every(f => (cls.access.get(f.name) ?? 'public') === 'public' && (!isStructType(f.type) || isPodLayout(f.type)));
 }
 const isStructType = (t) => t?.kind === 'struct';
@@ -940,16 +941,25 @@ class Converter {
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     const captures = [];
     let captureDefault = null;
-    const capToks = ctx.tokens(capNode.from + 1, capNode.to - 1);
-    for (let i = 0; i < capToks.length; i++) {
-      const t = capToks[i];
-      if (t.v === ',') continue;
-      const nextIsEnd = !capToks[i + 1] || capToks[i + 1].v === ',';
-      if ((t.v === '=' || t.v === '&') && nextIsEnd) { captureDefault = t.v; continue; }
-      const byRef = t.v === '&';
-      const nameTok = byRef ? capToks[++i] : t;
-      if (nameTok?.v === 'this' || nameTok?.t !== 'id' || (capToks[i + 1] && capToks[i + 1].v !== ',')) {
-        throw ctx.unsupported(`ラムダ式のこのキャプチャ（${text(ctx, capNode)}）`, capNode.from, 'this kind of lambda capture');
+    // キャプチャを , で区切る（かっこの中の , では区切らない）
+    const items = [[]];
+    let depth = 0;
+    for (const t of ctx.tokens(capNode.from + 1, capNode.to - 1)) {
+      if ('([{'.includes(t.v)) depth++;
+      if (')]}'.includes(t.v)) depth--;
+      if (t.v === ',' && depth === 0) items.push([]); else items.at(-1).push(t);
+    }
+    for (const it of items.filter(x => x.length)) {
+      if (it.length === 1 && (it[0].v === '=' || it[0].v === '&')) { captureDefault = it[0].v; continue; }
+      // 初期化つきのキャプチャ（[m = k + 1]。C++14）：外の式の値で初期化した、ラムダ式の中だけの変数
+      if (it.length >= 3 && it[0].t === 'id' && it[1].v === '=') {
+        captures.push({ name: it[0].v, byRef: false, init: this.exprIn(it[2].from, it.at(-1).to), loc: ctx.pm.loc(it[0].from) });
+        continue;
+      }
+      const byRef = it[0].v === '&';
+      const nameTok = byRef ? it[1] : it[0];
+      if (nameTok?.v === 'this' || nameTok?.t !== 'id' || it.length !== (byRef ? 2 : 1)) {
+        throw ctx.unsupported(`ラムダ式のこのキャプチャ（${it.map(t => t.v).join(' ')}）`, it[0].from, 'this kind of lambda capture');
       }
       captures.push({ name: nameTok.v, byRef, loc: ctx.pm.loc(nameTok.from) });
     }
@@ -1166,10 +1176,22 @@ class Converter {
         const base = this.baseType(fk.slice(0, di));
         for (const d of fk.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
           if (d.name === 'BitfieldClause') throw ctx.unsupported('ビットフィールド', d.from, 'bit-fields');
+          if (!this.isDeclarator(d)) {
+            // メンバーの初期値（int v = 1;・string s{"a"};。C++11。コンストラクタで初期化しなかったときの値）
+            if (!cls || !fields.length) {
+              throw ctx.syntaxError('C の構造体のフィールドには初期値を書けません（変数を作るときに { … } で初期化します）', d.from,
+                "expected ':', ',', ';', '}' or '__attribute__' before '=' token");
+            }
+            const args = d.name === 'InitializerList'
+              ? kids(d).filter(k => !['{', '}', ','].includes(k.name)).map(k => this.exprIn(k.from, k.to))
+              : [this.exprIn(d.from, d.to)];
+            fields.at(-1).defaultInit = { args, brace: d.name === 'InitializerList', loc: ctx.pm.loc(d.from), range: [d.from, d.to] };
+            continue;
+          }
           const { name, type } = this.declarator(d, base);
           if (fields.some(f => f.name === name)) throw ctx.syntaxError(`フィールド ${name} が 2 つあります`, d.from, `duplicate member '${name}'`);
           if (isArray(type) && type.length == null) throw ctx.unsupported('長さのない配列のフィールド', d.from, 'flexible array members');
-          fields.push({ name, type });
+          fields.push({ name, type, loc: ctx.pm.loc(d.from) });
           if (cls) cls.access.set(name, access);
         }
       }
@@ -1647,7 +1669,20 @@ class Converter {
       case 'GotoStatement': throw ctx.unsupported('goto', n.from, 'goto');
       case 'LabeledStatement': throw ctx.unsupported('ラベル付きの文', n.from, 'labeled statements');
       case 'CaseStatement': throw ctx.syntaxError('switch の外に case があります', n.from, "case label not within a switch statement");
-      case 'FunctionDefinition': throw ctx.syntaxError('関数の中で関数を定義することはできません', n.from, 'invalid nested function definition');
+      case 'FunctionDefinition': {
+        // P r{};・int k{};（空の { } で初期化する変数の宣言）：@lezer/cpp は中身が空の関数の定義と読む。読み直す
+        const fk = kids(n);
+        const ni = fk.findIndex(k => k.name === 'Identifier');
+        const body = fk.find(k => k.name === 'CompoundStatement');
+        if (ctx.lang === 'cpp' && ni > 0 && !fk.some(k => k.name === 'FunctionDeclarator') && body && !kids(body).some(k => k.name !== '{' && k.name !== '}')) {
+          const ctype = this.baseType(fk.slice(0, ni));
+          const decl = ctx.node('VariableDeclarator', fk[ni].from, body.to, {
+            id: ctx.node('Identifier', fk[ni].from, fk[ni].to, { name: text(ctx, fk[ni]) }), ctype, init: null, isConst: false, ctorArgs: [], brace: true,
+          });
+          return ctx.node('VariableDeclaration', n.from, body.to, { kind: 'let', declarations: [decl], static: false, global: false });
+        }
+        throw ctx.syntaxError('関数の中で関数を定義することはできません', n.from, 'invalid nested function definition');
+      }
       case ';': return null;
     }
     if (n.name.startsWith('Preproc')) throw ctx.unsupported('関数の中の前処理の指令', n.from, 'preprocessing directives inside functions');

@@ -1320,6 +1320,14 @@ function setDynamic(p, st) {
   if (obj?.__c) obj.__c.dyn = st;
 }
 
+/** fn の中の式の評価を、トレースに記録しない（コンパイラが作るコードの中。値だけを求める） */
+function unrecorded(rt, fn) {
+  const rec = rt.recorder;
+  const saved = rec.record;
+  rec.record = (node, env, depth, callDepth, f) => f();
+  try { return fn(); } finally { rec.record = saved; }
+}
+
 /** 既定のコンストラクタ（引数なしで呼べるもの）。なければ null */
 const defaultCtor = (st) => st?.cls?.ovs.get(st.tag)?.find(ov => (ov.params ?? []).every(p => p.defaultArg)) ?? null;
 
@@ -1367,6 +1375,20 @@ function initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
   setDynamic(makePtr(box, baseOff, st), st);
   for (const f of st.fields) {
     if ((f.owner ?? st) !== st) continue;   // 基底クラスのフィールドは、基底クラスが作る
+    // メンバーの初期値（コンストラクタを書いていないクラス：コンパイラが作るコンストラクタが初期化する）
+    if (f.defaultInit && !(isStruct(f.type) && f.type.cls)) {
+      const p = makePtr(box, baseOff + f.offset, f.type);
+      const a = f.defaultInit.args[0];
+      // コンパイラが作るコンストラクタの中の評価は、ステップとして記録しない（gdb もその中に入らない）
+      const v = a ? unrecorded(rt, () => convert(rv(a, rt.global, rt, d, cd), decay(a.ctype), f.type, a.loc)) : isStringType(f.type) ? new CppString() : zeroOf(f.type);
+      store(p, f.type, v, f.defaultInit.loc);
+      continue;
+    }
+    if (f.defaultInit?.ctor) {
+      const fn = rt.functions.get(f.defaultInit.ctor);
+      callFunction(fn, argValues(f.defaultInit.args, fn, f.defaultInit.defaultArgs ?? [], rt.global, rt, d, cd), rt, d, cd, null, null, makePtr(box, baseOff + f.offset, f.type), implicit ? 'implicit' : null);
+      continue;
+    }
     if (!isStruct(f.type) || !f.type.cls) continue;
     const ctors = f.type.cls.ovs.get(f.type.tag);
     const def = ctors?.find(ov => (ov.params ?? []).every(p => p.defaultArg));
@@ -1401,7 +1423,8 @@ function initMembers(fn, fenv, thisPtr, rt, d, cd) {
   }
   for (const f of st.fields) {
     if ((f.owner ?? st) !== st) continue;   // 基底クラスのフィールドは、基底クラスのコンストラクタが初期化した
-    const it = fn.initList.find(x => x.field === f);
+    // 初期化子の並びになければ、メンバーの初期値（int v = 1;）で
+    const it = fn.initList.find(x => x.field === f) ?? (f.defaultInit ? { ...f.defaultInit, field: f } : null);
     const p = makePtr(thisPtr.base, thisPtr.offset + f.offset, f.type);
     if (isStruct(f.type) && f.type.cls) {
       if (it?.ctor) {
@@ -1716,6 +1739,13 @@ function initAggregate(box, type, init, env, rt, d, cd) {
     return;
   }
   for (const e of init.elements) setElement(box.fields, e.field, type.fields.find(f => f.name === e.field).type, e, env, rt, d, cd);
+  // { … } に書かなかったフィールドは、メンバーの初期値（int y = 2;）があればその値（C++14 の集成体の初期化）
+  const given = new Set(init.elements.map(e => e.field));
+  for (const f of type.fields) {
+    const a = f.defaultInit?.args[0];
+    if (given.has(f.name) || !a || (isStruct(f.type) && f.type.cls)) continue;
+    store(makePtr(box, f.offset, f.type), f.type, convert(rv(a, rt.global, rt, d, cd), decay(a.ctype), f.type, a.loc), a.loc);
+  }
 }
 
 function setElement(holder, key, type, e, env, rt, d, cd) {
@@ -1827,6 +1857,10 @@ function librarySearch(name, args, node, rt, d, cd) {
  */
 function makeClosure(node, env, rt, d, cd) {
   const captures = node.captured.map(c => {
+    if (c.init) {   // [m = k + 1]：この時点の式の値
+      const v = rv(c.init, env, rt, d, cd);
+      return { name: c.name, byRef: false, type: c.type, value: isStruct(c.type) || isStringType(c.type) || isVector(c.type) ? copyValue(v) : convert(v, decay(c.init.ctype), c.type, c.init.loc) };
+    }
     const at = { type: 'Identifier', name: c.name, loc: node.loc };
     if (c.byRef) {
       const p = addrOf(at, env, rt, d, cd);

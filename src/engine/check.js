@@ -113,6 +113,13 @@ class Checker {
     const ctx = { outerScopes: this.scopes, parent: this.lambdaCtx, captureDefault: e.captureDefault, captureScope: new Map(), captured: [] };
     // 書いたキャプチャ（[x]・[&x]）：外の関数の局所変数
     for (const c of e.captures) {
+      if (c.init) {   // [m = k + 1]：初期化の式の型の、値のキャプチャ（外の変数ではない）
+        if (ctx.captureScope.has(c.name)) throw this.error(`${c.name} を 2 回キャプチャしています`, c, `'${c.name}' can appear only once in a capture list`);
+        const t = decay(this.rvalue(c.init));
+        ctx.captureScope.set(c.name, { kind: 'var', type: isRef(t) ? t.to : t, capture: { byRef: false } });
+        ctx.captured.push({ name: c.name, byRef: false, type: isRef(t) ? t.to : t, init: c.init });
+        continue;
+      }
       const info = this.lookup(c.name);
       if (!info) throw this.error(`${c.name} が宣言されていません`, c, `'${c.name}' was not declared in this scope`);
       if (info.kind !== 'var' || this.globals.get(c.name) === info) {
@@ -218,6 +225,7 @@ class Checker {
       }
     }
     if (this.ast.lang === 'cpp') this.registerMethods();
+    if (this.ast.lang === 'cpp') this.memberInits();
     // 多重定義した関数は、引数の型を含めた鍵で区別する（実行の関数の表・呼び出し）。1 つだけなら名前のまま
     for (const info of this.globals.values()) {
       if (info.kind !== 'func' || !info.overloads) continue;
@@ -295,6 +303,28 @@ class Checker {
       st.pureSigs = pure;
       st.abstract = pure.size > 0;
       st.virtualDtor = vt.has('~');
+    }
+  }
+
+  /**
+   * メンバーの初期値（int v = 1;・Tag t{"x"};）：フィールドの型に入れられるか（クラスの型ならコンストラクタを選ぶ）。
+   * 初期値の式はクラスの外の名前だけを使える（ほかのメンバーを使う書き方はまだ）
+   */
+  memberInits() {
+    for (const st of this.ast.structs.values()) {
+      if (!st.cls) continue;
+      for (const f of st.fields) {
+        const di = f.defaultInit;
+        if (!di || (f.owner ?? st) !== st) continue;
+        if (isVector(f.type) || isMap(f.type)) {
+          const err = this.error(`vector・map のメンバーの初期値は、まだ対応していません（コンストラクタで初期化します）`, di, 'default member initializers for containers are not supported yet');
+          err.unsupported = true;
+          throw err;
+        }
+        if (isStruct(f.type) && f.type.cls) { di.ctor = this.resolveCtor(f.type, di.args, di); continue; }
+        if (di.args.length > 1) throw this.error(`フィールド ${f.name} の初期値は 1 つです`, di, `too many initializers for '${gppTypeName(f.type)}'`);
+        if (di.args.length === 1) { this.rvalue(di.args[0]); this.convertible(di.args[0], f.type, di.args[0], 'init'); }
+      }
     }
   }
 
@@ -514,6 +544,8 @@ class Checker {
         // int x(3)・int y{4}（数の直接の初期化）
         if (d.ctorArgs.length > 1) throw this.error(`${d.id.name} の初期化の値は 1 つです`, d, 'expression list treated as compound expression in initializer');
         d.init = d.ctorArgs[0] ?? null;
+        // int k{};（空の { } は 0 で初期化する。値の初期化）
+        if (!d.init && d.brace && (isArith(d.ctype) || isPointer(d.ctype))) d.init = { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: d.loc, range: d.range };
         d.ctorArgs = null;
       }
       if (isAuto(d.ctype)) this.deduceAuto(d);

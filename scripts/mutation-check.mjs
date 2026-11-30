@@ -123,6 +123,8 @@ const MUTATIONS = [
     from: "        const oc = this.ast.lang === 'cpp' ? this.operatorCall(e, e.operator, [e.left, e.right]) : null;", to: '        const oc = null;', test: 'tests/adr-examples.test.js' },
   { name: '演算子の多重定義：sort でメンバーの operator< の this を渡さない（ADR-012 例 3）', file: 'src/engine/interpreter.js',
     from: "    if (c.kind === 'operator' && c.owner) {   // a.operator<(b)", to: "    if (false) {   // a.operator<(b)", test: 'tests/adr-examples.test.js' },
+  { name: 'メンバーの初期値：コンストラクタで使わない（ADR-011 例 8）', file: 'src/engine/interpreter.js',
+    from: '    const it = fn.initList.find(x => x.field === f) ?? (f.defaultInit ? { ...f.defaultInit, field: f } : null);', to: '    const it = fn.initList.find(x => x.field === f);', test: 'tests/adr-examples.test.js' },
   { name: '画面：関数の配列をフレームの中に描かない', file: 'src/lang/c.js',
     from: "  inFrame: (v) => (isArr(v) || isStructVal(v)) && (v.__c.region === 'stack' || v.__c.region === 'static'),",
     to: '  inFrame: () => false,', test: 'tests/ui-memory.test.js' },
