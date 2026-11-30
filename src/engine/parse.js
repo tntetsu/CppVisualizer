@@ -17,7 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, mapType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -394,6 +394,16 @@ class ExprParser {
           if (this.at('(') && this.peek(1)?.v === '*') {
             throw this.ctx.unsupported('かっこの付いた宣言（配列へのポインタ int (*p)[3]・関数へのポインタ）', tk.from, 'parenthesized declarators');
           }
+          // int(x)・double(m)（関数形式のキャスト。C++。数の型の 1 語だけ。ADR-015）
+          if (this.ctx.lang === 'cpp' && this.isTypeWord(tk.v) && this.at('(')) {
+            const type = specifierType(this.ctx, [{ t: 'word', v: tk.v, from: tk.from }], tk.from);
+            if (isArith(type)) {
+              this.next();
+              const argument = this.parseExpr(1);
+              const close = this.expect(')');
+              return this.node('CastExpression', tk.from, close.to, { targetType: type, argument, castStyle: 'functional' });
+            }
+          }
           // Animal::describe()（基底クラスのメンバー関数を、クラスの名前を付けて呼ぶ。Phase 7）
           if (this.ctx.lang === 'cpp' && this.ctx.typedefs.get(tk.v)?.cls && this.at('::') && this.peek(1)?.t === 'id') {
             this.next();
@@ -414,6 +424,17 @@ class ExprParser {
             if (TEMPLATES.has(name.v) && this.at('<')) return this.templateConstruct(tk, name.v);
             if (EXCEPTIONS[name.v] && this.at('(')) return this.excConstruct(tk, name.v);
             return this.node('Identifier', tk.from, name.to, { name: name.v, std: true });
+          }
+          // static_cast<int>(x)（数の型へのキャストだけ。ADR-015）
+          if (tk.v === 'static_cast' && this.at('<')) {
+            this.next();
+            const type = this.parseTypeName();
+            this.expect('>');
+            if (!isArith(type)) throw this.ctx.unsupported(`数の型でない型（${typeName(type)}）への static_cast`, tk.from, `static_cast to '${typeName(type)}'`);
+            this.expect('(');
+            const argument = this.parseExpr(1);
+            const close = this.expect(')');
+            return this.node('CastExpression', tk.from, close.to, { targetType: type, argument, castStyle: 'static_cast' });
           }
           // greater<int>()・make_pair<…> など、対応していないテンプレート（< のすぐあとが型の名前）
           if (this.at('<') && this.peek(1)?.t === 'id' && (this.isTypeWord(this.peek(1).v) || this.ctx.isTypeName(this.peek(1).v) || this.peek(1).v === 'string') && !TEMPLATES.has(tk.v)) {
@@ -1224,6 +1245,8 @@ class Converter {
   methodNode(n, owner, access) {
     const ctx = this.ctx;
     const ks = kids(n);
+    const oc = ks.find(k => k.name === 'OperatorCast');
+    if (oc) return this.conversionNode(n, oc, owner, access);   // operator int() const（型変換の演算子。ADR-015）
     const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator', 'ReferenceDeclarator'].includes(k.name));
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
@@ -1253,6 +1276,40 @@ class Converter {
       params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
       ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
       owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override, constMethod,
+      body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
+    });
+  }
+
+  /**
+   * 型変換の演算子（operator int() const・explicit operator bool() const。ADR-015）。戻り値の型を前に書かない。
+   * 名前は operator int（gdb の Meter::operator int() const と同じ。ビュー・比べる道具の関数名）。変換する先は数の型だけ
+   */
+  conversionNode(n, oc, owner, access) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    const ok = kids(oc);
+    const decl = ok.find(k => k.name === 'AbstractFunctionDeclarator');
+    const typeNodes = ok.filter(k => k.name !== 'operator' && k !== decl);
+    const bodyNode = ks.find(k => k.name === 'CompoundStatement');
+    if (!decl || !bodyNode || !typeNodes.length) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
+    const type = this.baseType(typeNodes);
+    if (!isArith(type)) {
+      throw ctx.unsupported(`数の型でない型（${typeName(type)}）への型変換の演算子`, oc.from, `conversion operators to '${typeName(type)}'`);
+    }
+    const params = kids(decl).find(k => k.name === 'ParameterList');
+    if (params && kids(params).some(k => k.name === 'ParameterDeclaration')) {
+      const ps = this.params(params).params.map(p => typeName(p.type).replace(/\b_Bool\b/g, 'bool').replace(/ \*/g, '*'));
+      const cq = /\)\s*const\b/.test(text(ctx, decl)) ? ' const' : '';
+      throw ctx.syntaxError('型変換の演算子には引数を書けません', oc.from, `'${owner.tag}::operator ${typeName(type).replace(/\b_Bool\b/, 'bool')}(${ps.join(', ')})${cq}' must have no arguments`);
+    }
+    const name = `operator ${typeName(type).replace(/\b_Bool\b/, 'bool')}`;
+    const body = this.block(bodyNode);
+    body.functionBody = true;
+    return ctx.node('FunctionDeclaration', n.from, n.to, {
+      id: ctx.node('Identifier', oc.from, decl.from, { name: `${owner.tag}::${name}` }),
+      params: [], ctype: func(type, []), returnType: type, variadic: false, static: false,
+      owner, methodName: name, isCtor: false, isDtor: false, initList: [], access, virtual: false, override: false,
+      constMethod: /\)\s*const\b/.test(text(ctx, decl)), conversion: type, explicit: ks.some(k => k.name === 'ExplicitFunctionSpecifier'),
       body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
     });
   }

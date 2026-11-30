@@ -44,3 +44,7 @@ sort(v.begin(), v.end(), count);     //       フィールドを書き換えう�
 
 - `sort` の比べ方の種類に `functor` が増えた（`e.compare.kind`）
 - 画面は変えていない
+
+## 追記（2026-11-30）：型変換の演算子
+
+型変換の演算子（`operator int()`）は ADR-015（Phase 10）で対応した。

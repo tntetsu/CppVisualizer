@@ -722,6 +722,34 @@ test('ADR-014 例 3：operator() がなければ g++ と同じ文面で止める
   assert.match(e2.message, /operator\(\) に const を付けます/);
 });
 
+// ── ADR-015：型変換の演算子と C++ のキャスト（Phase 10） ──────────────────────────
+
+const meterPre = 'class Meter {\n    int v;\npublic:\n    Meter(int x) : v(x) {}\n    operator int() const {\n        return v;\n    }\n};\nclass Flag {\n    bool on;\npublic:\n    Flag(bool b) : on(b) {}\n    explicit operator bool() const {\n        return on;\n    }\n};\nint twice(int x) {\n    return 2 * x;\n}';
+
+test('ADR-015 例 1：クラスの値を数として使うと、型変換の演算子のフレームになり、式評価には元の式の場所に変換した値の行が出る', () => {
+  const src = cppProg('    Meter m(5);\n    int b = m + 1;\n    int c = twice(m);\n    cout << m << " " << b << " " << c << endl;', meterPre);
+  assert.equal(cppOut(src), '5 6 10\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  assert.ok(dbg.trace.some(e => e.callStack.at(-1)?.name === 'Meter::operator int'), 'Meter::operator int のフレームがない');
+  const line = src.split('\n').findIndex(l => l.trim() === 'int b = m + 1;') + 1;
+  const rows = dbg.trace.filter(e => e.loc?.line === line && e.phase === 'exit' && e.callStack.length === 1).map(e => `${e.nodeType}=${vm.literal(e.value)}`);
+  assert.deepEqual(rows.slice(0, 3), ['CallExpression=5', 'Literal=1', 'BinaryExpression=6']);
+});
+
+test('ADR-015 例 2：explicit operator bool は、条件の中と static_cast でだけ使える（暗黙の変換は、書き方を添えて止める）', () => {
+  assert.equal(cppOut(cppProg('    Flag f(true);\n    if (f) {\n        cout << "on" << endl;\n    }\n    bool g = static_cast<bool>(f);\n    cout << g << !f << endl;', meterPre)), 'on\n10\n');
+  const e = cppError(cppProg('    Flag f(true);\n    bool b = f;', meterPre));
+  assert.equal(e.gcc, "cannot convert 'Flag' to 'bool' in initialization");
+  assert.match(e.message, /operator bool は explicit なので、static_cast<bool>\(…\) と書いて変換します/);
+});
+
+test('ADR-015 例 3：int(x)・static_cast<int>(x) は (int)x と同じ。型変換の演算子が 2 つで決まらなければ g++ と同じ文面で止める', () => {
+  assert.equal(cppOut(cppProg('    double d = 2.7;\n    cout << int(d) << static_cast<int>(d) << (int)d << endl;', '')), '222\n');
+  const pre = 'class Two {\npublic:\n    operator int() const {\n        return 1;\n    }\n    operator double() const {\n        return 2;\n    }\n};';
+  assert.equal(cppError(cppProg('    Two t;\n    long x = t;', pre)).gcc, "conversion from 'Two' to 'long int' is ambiguous");
+  assert.equal(cppOut(cppProg('    Two t;\n    double y = t;\n    int z = t;\n    cout << y << z << endl;', pre)), '21\n');   // 同じ型があれば、それを使う
+});
+
 // ── ADR-011 の追記：紛らわしい構文エラーを直す（メンバーの初期値・空の { }・初期化つきのキャプチャ） ──
 
 test('ADR-011 例 8：メンバーの初期値（int count = 10;）は、コンストラクタの初期化子の並びになければ使われる', () => {

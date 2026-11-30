@@ -57,7 +57,7 @@ test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイ�
   const files = ['CLAUDE.md', 'docs/harness-plan.md', 'docs/handoff.md', 'docs/handoff-history.md', 'docs/sources-of-truth.md',
     ...readdirSync(join(ROOT, 'docs/harness')).map(f => `docs/harness/${f}`),
     ...readdirSync(join(ROOT, 'docs/adr')).map(f => `docs/adr/${f}`),
-    ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d-report\.md$/.test(f)).map(f => `docs/${f}`)];
+    ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d+-report\.md$/.test(f)).map(f => `docs/${f}`)];
   // 段階 C で作るまでの予定のもの（作ったら、ここから外す）
   const planned = new Set(['tests/format.test.js']);
   const missing = [];

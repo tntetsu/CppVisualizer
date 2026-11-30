@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-014 -->
+<!-- 反映済み: ADR-015 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -59,7 +59,7 @@ Not supported yet: casts to pointer-to-function types, pointers to arrays, varia
 
 **C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort` (also with a comparison function or lambda, called in the same order as libstdc++), `reverse`, `max`, `min` and `swap` from `<algorithm>`, lambda expressions (captures `[x]`, `[&x]`, `[=]`, `[&]`), classes (`public`/`private`/`protected`, member functions, constructors, destructors), inheritance and virtual functions (`virtual`, `override`, pure virtual functions, virtual destructors), operator overloading (`+`, `==`, `<`, `+=`, `cout << obj` and so on), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
 
-Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[]`, `operator=`, `++`) and function objects (classes with `operator()`, which can also be passed to `sort` as the comparison) are also supported.
+Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[]`, `operator=`, `++`) function objects (classes with `operator()`, which can also be passed to `sort` as the comparison), conversion operators (`operator int()`, `explicit operator bool()`), and the casts `int(x)` and `static_cast<int>(x)` are also supported.
 
 Not supported yet: multiple inheritance, template definitions, `mutable` lambdas and lambdas with `auto` parameters, code that uses iterators, other containers such as `set`.
 

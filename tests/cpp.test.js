@@ -70,6 +70,20 @@ test('ADR-014：private の operator() を sort に渡すと止める（g++ は�
   assert.equal(e.loc.line, 11);
 });
 
+test('ADR-015：まだ対応していない：数の型でない型への型変換の演算子・クラスの外での定義・数の型でない型への static_cast', () => {
+  const cases = [
+    ['#include <string>\nclass N {\npublic:\n    operator string() const {\n        return "n";\n    }\n};', '    N n;\n    string s = n;', /数の型でない型（string）への型変換の演算子 はまだ対応していません/, 'operator string'],
+    ['class M {\n    int v = 1;\npublic:\n    operator int() const;\n};\nM::operator int() const {\n    return v;\n}', '    M m;\n    int x = m;\n    cout << x << endl;', /operator int\(\) const; はまだ対応していません/, 'operator int() const;'],
+    ['', '    int a = 1;\n    void *p = &a;\n    int *q = static_cast<int *>(p);\n    cout << *q << endl;', /数の型でない型（int \*）への static_cast はまだ対応していません/, 'static_cast'],
+  ];
+  for (const [pre, body, re, mark] of cases) {
+    const src = prog(body, pre);
+    const e = unsupported(src);
+    assert.match(e.message, re);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);
+  }
+});
+
 test('cerr：コンソールには出すが、標準出力には入れない', () => {
   const r = runC(prog('    cout << "out" << endl;\n    cerr << "err" << endl;'), { lang: 'cpp' });
   assert.equal(Buffer.from(r.stdout).toString(), 'out\n');

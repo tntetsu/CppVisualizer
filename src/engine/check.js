@@ -152,6 +152,63 @@ class Checker {
     return null;
   }
 
+  /** クラス（と基底クラス）の型変換の演算子（operator int() など。ADR-015）。派生クラスの同じ名前のものを先に */
+  conversions(st) {
+    return classConversions(st);
+  }
+
+  /**
+   * クラスの値の式 e を、型変換の演算子で数の型 to にする（ADR-015）：e のノードを operator int() の呼び出しに書き換える
+   * （実行は演算子の関数の呼び出しと同じ。式評価のビューには、e の場所に変換した値の行が出る）。
+   * mode：'implicit'（初期化・代入・引数・return・演算。explicit の演算子は使わない）・'context'（条件。explicit operator bool も使う）・
+   * 'explicit'（キャスト）。to が null なら、変換の先を決めない（演算のオペランド：演算子が 1 つのときだけ）。
+   * 使える演算子がなければ false。2 つ以上で決まらなければ g++ と同じ文面で止める
+   */
+  convertClass(e, to, mode, at, ambiguousEn) {
+    const from = decay(e.ctype);
+    if (this.ast.lang !== 'cpp' || !isStruct(from) || !from.cls) return false;
+    const cands = this.conversions(from).filter(c => mode !== 'implicit' || !c.explicit);
+    if (!cands.length) return false;
+    // g++ の選び方：返す型から to への変換が「同じ型」「格上げ（bool・char・short → int、float → double）」「そのほか」の順に良い
+    const rank = (t) => (to === null ? 2 : sameType(t, to) ? 0 : (to === T.int && isInteger(t) && t.size < 4) || (to === T.double && t === T.float) ? 1 : 2);
+    const best = Math.min(...cands.map(c => rank(c.type)));
+    const picks = cands.filter(c => rank(c.type) === best);
+    if (picks.length > 1) {
+      throw this.error(`${typeName(from)} には型変換の演算子が ${picks.length} つあり、どれを使うか決まりません（${picks.map(c => c.name).join('・')}）`, at,
+        ambiguousEn ?? `conversion from '${gppTypeName(from)}' to '${gppTypeName(to)}' is ambiguous`);
+    }
+    const c = picks[0];
+    if (!this.accessible(c.owner, c.ov.access)) {
+      throw this.error(`${c.owner.tag}::${c.name} は ${c.ov.access} なので、クラスの外からは使えません`, at,
+        `'${c.owner.tag}::${c.name}()${c.ov.node?.constMethod ? ' const' : ''}' is ${c.ov.access} within this context`);
+    }
+    const inner = { ...e };
+    for (const k of Object.keys(e)) delete e[k];
+    Object.assign(e, {
+      type: 'CallExpression', loc: inner.loc, end: inner.end, range: inner.range, callee: inner, arguments: [],
+      opCall: { key: c.ov.key ?? c.name, owner: c.owner, obj: inner, args: [] }, conversion: c.name, ctype: c.type,
+    });
+    return true;
+  }
+
+  /**
+   * 演算子の関数がないとき、クラスのオペランドを型変換の演算子で数にして、ふつうの演算子にする（m + 1・!m・cout << m・x += m。ADR-015）。
+   * 変換したら true（呼んだ側は、オペランドの型を求め直す）
+   */
+  conversionOperands(e, op, operands, types) {
+    if (['()', '[]', '=', '++', '--'].includes(op)) return false;
+    const isCls = (t) => isStruct(t) && !!t.cls;
+    const assignOp = /^[^=!<>]=$|^(<<|>>)=$/.test(op);
+    if (assignOp && isCls(types[0])) return false;   // m += 1 は、m を数にしても入れる場所がない
+    const cls = operands.filter((o, i) => isCls(types[i]));
+    const mode = op === '!' ? 'context' : 'implicit';
+    if (!cls.every(o => this.conversions(decay(o.ctype)).some(c => mode !== 'implicit' || !c.explicit))) return false;
+    const opnd = (t) => `'${gppTypeName(t)}'`;
+    const en = `ambiguous overload for 'operator${op}' (operand type${operands.length === 1 ? ' is' : 's are'} ${types.map(opnd).join(' and ')})`;
+    for (const o of cls) this.convertClass(o, op === '!' ? T.bool : null, mode, e, en);
+    return true;
+  }
+
   /**
    * 演算子の多重定義（Phase 7c。ADR-012）：オペランドにクラスのオブジェクトがあれば、operator+ などの関数の呼び出しにする。
    * 左のオペランドのクラスのメンバー関数（オペランドより引数が 1 つ少ない）を先に、なければふつうの関数を探す。
@@ -171,6 +228,7 @@ class Checker {
     }
     const free = this.globals.get(name);
     if (!pick && free?.kind === 'func') pick = tryPick(operands, (free.overloads ?? []).filter(ov => ov.type.params.length === operands.length));
+    if (!pick && this.conversionOperands(e, op, operands, types)) return null;   // 型変換の演算子で数にする（ADR-015）
     if (!pick) {
       const q = (t) => (t === T.ostream ? "'std::ostream' {aka 'std::basic_ostream<char>'}" : t === T.istream ? "'std::istream' {aka 'std::basic_istream<char>'}" : `'${gppTypeName(t)}'`);
       if (op === '()') {   // 関数オブジェクトの呼び出し（ADR-014）：g++ は呼び出しの型の合うものがない、と書く
@@ -739,7 +797,8 @@ class Checker {
   }
 
   cond(e) {
-    const t = this.rvalue(e);
+    let t = this.rvalue(e);
+    if (this.convertClass(e, T.bool, 'context', e)) t = e.ctype;   // if (m)：explicit operator bool も使う（ADR-015）
     this.sequence(e);
     if (isStream(t)) return;   // while (cin >> x)：ストリームが失敗していなければ真（ADR-009）
     if (!isScalar(t)) throw this.error('条件には数かポインタを書きます', e, 'used struct type value where scalar is required');
@@ -834,6 +893,8 @@ class Checker {
    * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
    */
   convertible(e, to, at, what, arg) {
+    // クラスの値 → 数（型変換の演算子。ADR-015）：operator int() の呼び出しにしてから、ふつうに変換する
+    if (isArith(to) && this.convertClass(e, to, 'implicit', at)) return this.convertible(e, to, at, what, arg);
     // 多重定義した関数の名前（twice・&twice）を関数へのポインタに入れる：型の合うものを選ぶ（g++ と同じ。Phase 6a）
     const fnRef = e.type === 'UnaryExpression' && e.operator === '&' ? e.argument : e;
     if (fnRef.type === 'Identifier' && fnRef.overloadSet && isPointer(to) && isFunc(to.to)) {
@@ -882,6 +943,14 @@ class Checker {
       return;
     }
     if (isArith(to) && isArith(from)) return;
+    if (this.ast.lang === 'cpp' && isStruct(from) && !isStruct(to)) {
+      // C++ のクラスの値 → 数・ポインタ（型変換の演算子がない・explicit しかない。ADR-015）：g++ の cannot convert の文面
+      const ex = isArith(to) && from.cls ? this.conversions(from).find(c => c.explicit) : null;
+      const hint = ex ? `（${ex.name} は explicit なので、static_cast<${typeName(ex.type).replace(/\b_Bool\b/, 'bool')}>(…) と書いて変換します${ex.type === T.bool ? '。if などの条件にはそのまま書けます' : ''}）`
+        : isArith(to) ? `（クラスに operator ${typeName(to).replace(/\b_Bool\b/, 'bool')}() を書くと、変換できます）` : '';
+      const where = { init: ' in initialization', return: ' in return', assign: ' in assignment' }[what] ?? '';
+      throw this.error(`${typeName(from)} の値を ${typeName(to).replace(/\b_Bool\b/, 'bool')} に変換できません${hint}`, at, `cannot convert '${gppTypeName(from)}' to '${gppTypeName(to)}'${where}`);
+    }
     if (isPointer(to) && isPointer(from) && (isVoid(to.to) || sameType(to, from))) return;
     if (isPointer(to) && isPointer(from) && isStruct(to.to) && isBaseOf(to.to, from.to)) return;   // 派生クラスへのポインタ → 基底クラスへのポインタ（Phase 7）
     if (isPointer(to) && isInteger(from) && isNullConstant(e)) return;
@@ -1115,10 +1184,11 @@ class Checker {
           if (!e.argument.lvalue && !isFunc(t)) throw this.error('& は変数・配列の要素などに付けます', e, 'lvalue required as unary \'&\' operand');
           return ptr(t);
         }
-        const t = this.rvalue(e.argument);
+        let t = this.rvalue(e.argument);
         if ((op === '-' || op === '!' || op === '+') && this.ast.lang === 'cpp') {   // -v・!v（operator-()。Phase 7c）
           const oc = this.operatorCall(e, op, [e.argument]);
           if (oc) return oc;
+          t = decay(e.argument.ctype);   // 型変換の演算子で数にしたとき（ADR-015）
         }
         if (op === '*') {
           if (!isPointer(t)) throw this.error(`* はポインタに付けます（${typeName(t)} には付けられません）`, e, `invalid type argument of unary '*' (have '${typeName(t)}')`);
@@ -1145,10 +1215,11 @@ class Checker {
       }
       case 'AssignmentExpression': {
         const lt = this.lvalue(e.left, e.operator);
-        const rt = this.rvalue(e.right);
+        let rt = this.rvalue(e.right);
         if (this.ast.lang === 'cpp' && (e.operator !== '=' || (isStruct(lt) && lt.cls && this.methodOwner(lt, 'operator=')))) {   // a += b（operator+=。Phase 7c）・a = b（operator=。Phase 8）
           const oc = this.operatorCall(e, e.operator, [e.left, e.right]);
           if (oc) return oc;
+          rt = decay(e.right.ctype);   // 型変換の演算子で数にしたとき（x += m。ADR-015）
         }
         if (e.operator === '=') {
           this.convertible(e.right, lt, e, 'assign');
@@ -1164,10 +1235,12 @@ class Checker {
         const b = this.rvalue(e.right);
         const oc = this.ast.lang === 'cpp' ? this.operatorCall(e, e.operator, [e.left, e.right]) : null;
         if (oc) return oc;
-        return this.binaryType(e.operator, a, b, e);
+        return this.binaryType(e.operator, decay(e.left.ctype), decay(e.right.ctype), e);   // 型変換の演算子で数にしたとき（ADR-015）
       }
       case 'LogicalExpression': {
-        const a = this.rvalue(e.left), b = this.rvalue(e.right);
+        let a = this.rvalue(e.left), b = this.rvalue(e.right);
+        if (this.convertClass(e.left, T.bool, 'context', e.left)) a = e.left.ctype;   // m && n（ADR-015）
+        if (this.convertClass(e.right, T.bool, 'context', e.right)) b = e.right.ctype;
         if (!isScalar(a) || !isScalar(b)) throw this.error(`${e.operator} の両側は数かポインタにします`, e, `invalid operands to binary ${e.operator}`);
         return T.int;
       }
@@ -1181,8 +1254,9 @@ class Checker {
         throw this.error('? : の 2 つの値の型が合いません', e, 'type mismatch in conditional expression');
       }
       case 'CastExpression': {
-        const from = this.rvalue(e.argument);
+        let from = this.rvalue(e.argument);
         const to = e.targetType;
+        if (isArith(to) && this.convertClass(e.argument, to, 'explicit', e)) from = e.argument.ctype;   // (int)m・int(m)・static_cast<int>(m)（ADR-015）
         if (isVoid(to)) return to;
         if (!isScalar(to)) throw this.error(`${typeName(to)} へのキャストはできません`, e, 'conversion to non-scalar type requested');
         if (!isScalar(from)) throw this.error(`${typeName(from)} の値はキャストできません`, e, `aggregate value used where ${isFloating(to) ? 'a floating-point' : 'an integer'} was expected`);
@@ -1766,6 +1840,19 @@ const CPP_FUNCS = {
   stod: { params: ['text'], ret: T.double },
 };
 
+/** クラス（と基底クラス）の型変換の演算子の一覧（ADR-015）。派生クラスの同じ名前のものを先に */
+function classConversions(st) {
+  const out = [];
+  for (let t = st; t; t = t.base) {
+    for (const [name, ovs] of t.cls?.ovs ?? []) {
+      if (!name.startsWith('operator ') || out.some(c => c.name === name)) continue;
+      const ov = ovs[0];
+      out.push({ name, ov, owner: t, type: ov.type.ret, explicit: !!ov.node?.explicit });
+    }
+  }
+  return out;
+}
+
 /**
  * 引数 a を引数の型 p に渡すときの順位（多重定義の選び方。0：完全に一致、1：格上げ、2：変換、Infinity：渡せない）
  */
@@ -1783,6 +1870,13 @@ function convRank(a, p) {
   if (isStruct(p) && isBaseOf(p, from)) return 2;   // 派生クラスの値 → 基底クラス（Phase 7）
   if (isPointer(p) && isPointer(from) && isStruct(p.to) && isBaseOf(p.to, from.to)) return 2;
   if (isStringType(p)) return strLike(from) ? 2.5 : Infinity;   // char * → std::string（コンストラクタによる変換。標準の変換より後）
+  if (isStruct(from) && from.cls && isArith(p)) {
+    // 型変換の演算子による変換（ユーザー定義の変換。標準の変換より後。ADR-015）：同じ演算子を通るなら、そのあとの標準の変換で比べる
+    const cs = classConversions(from).filter(c => !c.explicit);
+    if (!cs.length) return Infinity;
+    const after = Math.min(...cs.map(c => convRank({ ctype: c.type, lvalue: false }, p)));
+    return 2.5 + after / 10;
+  }
   if (isArith(from) && isArith(p)) {
     if (p === T.int && isInteger(from) && from.rank < T.int.rank) return 1;   // bool・char・short → int
     if (p === T.double && from === T.float) return 1;

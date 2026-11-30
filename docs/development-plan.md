@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-014 -->
+<!-- 反映済み: ADR-015 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -62,6 +62,7 @@ C と C++ のプログラムの実行過程を可視化する。出発点は [Py
 | **7. 継承・仮想関数・演算子の多重定義** | 7a：継承（`public` の単一継承・`protected`・基底クラスの初期化・`Base::f()`）。7b：仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）。7c：演算子の多重定義 | 本物の `g++` との比較テスト（出力・gdb の変数の状態）がすべて通る | **済み（2026-11-30）**：7a・7b（ADR-011）、7c（ADR-012）。[phase7-report.md](phase7-report.md) |
 | **8. 参照を返す関数** | `int &first(…)`・`Vec &operator+=`・`int &operator[]`・`Vec &operator=`・`++`・`--` | 本物の `g++` との比較テストがすべて通る | **済み（2026-11-30）**：ADR-013、[phase8-report.md](phase8-report.md) |
 | **9. 関数オブジェクト** | `operator()`（`add5(3)`・`Add(10)(1)`・`Counter c; c();`）、`sort` の比べ方に関数オブジェクト | 本物の `g++` との比較テスト（出力・gdb の変数の状態）がすべて通る | **済み（2026-11-30）**：ADR-014、[phase9-report.md](phase9-report.md) |
+| **10. 型変換の演算子** | `operator int()`・`explicit operator bool()`（初期化・代入・引数・`return`・条件・演算子・キャストで変換する）、C++ のキャスト `int(x)`・`static_cast<int>(x)` | 本物の `g++` との比較テスト（出力・gdb の変数の状態・エラーの文面）がすべて通る | **済み（2026-11-30）**：ADR-015、[phase10-report.md](phase10-report.md) |
 
 ### ハーネス（2026-11-27）
 
