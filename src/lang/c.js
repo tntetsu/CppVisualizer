@@ -49,9 +49,14 @@ class CVisualizerDebugger extends CDebugger {
   }
 }
 
+/** C++ の参照（ADR-009 の追記 5a）：トレースの時点の参照先の値を持つ。ビューは参照先の値として見せ、メモリのビューは参照先へ矢印を引く */
+const isRefVal = (v) => v?.__type__ === 'CRef';
+const unref = (v) => (isRefVal(v) ? v.value : v);
+
 /** C の値の見せ方（JSVisualizer の ValueModel） */
 export const cValueModel = {
   kind(v) {
+    if (isRefVal(v)) return cValueModel.kind(v.value);
     if (v === undefined) return 'undefined';
     if (v === null) return 'none';
     if (v === UNINIT) return 'other';
@@ -68,8 +73,9 @@ export const cValueModel = {
     if (isStructVal(v)) return 'object';
     return 'other';
   },
-  numberValue: (v) => (v instanceof CChar ? v.code : Number(v)),
+  numberValue: (v) => (unref(v) instanceof CChar ? unref(v).code : Number(unref(v))),
   literal(v) {
+    if (isRefVal(v)) return cValueModel.literal(v.value);
     if (v === undefined) return 'void';
     if (v === null) return 'NULL';
     if (v === UNINIT) return '?';
@@ -85,26 +91,31 @@ export const cValueModel = {
     return String(v);
   },
   entries(v) {
+    v = unref(v);
     if (isArr(v)) return v.map((x, i) => [i, x]);
     if (isStructVal(v)) return Object.entries(v.fields);
     return [];
   },
   length(v) {
+    v = unref(v);
     if (isArr(v)) return v.length;
     if (isStructVal(v)) return Object.keys(v.fields).length;
     return 0;
   },
   label(v) {
+    v = unref(v);
     const c = v.__c;
     if (!c) return 'Object';
     const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : c.leaked ? ' (not freed)' : '';
-    const where = { heap: 'malloc ', rodata: 'string literal ' }[c.region] ?? '';
+    // ヒープの箱は、確保の仕方（malloc・C++ の new・new[]。ADR-009 の追記 5a）
+    const where = c.region === 'heap' ? `${c.allocKind ?? 'malloc'} ` : { rodata: 'string literal ' }[c.region] ?? '';
     return `${where}${typeName(c.ctype)}${freed}`;
   },
   shortLabel(v) {
     return v.__c ? typeName(v.__c.ctype) : 'Object';
   },
   brackets(v) {
+    v = unref(v);
     if (isArr(v)) return ['{', '}'];   // C の配列の初期化子の書き方
     if (isStructVal(v)) return [`${typeName(v.__c.ctype)}{`, '}'];
     return ['{', '}'];
@@ -113,6 +124,7 @@ export const cValueModel = {
   // ── メモリ・オブジェクトのビューの C の見せ方（JSVisualizer の ValueModel の省略できる関数。Phase 1） ──
   /** ポインタの指す先：{ target, key }（箱とその中のマス）か { variable, frame }（変数）。ポインタでなければ null */
   pointer(v) {
+    if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
     if (!isPtr(v)) return null;
     const t = pointee(v);
     if (t.variable !== undefined) return { variable: t.variable, frame: t.frameId };

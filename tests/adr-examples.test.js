@@ -341,3 +341,41 @@ test('ADR-008 例 5：変数・構造体を指すポインタ、配列の 1 つ�
   const src = endProg('    int x = 1;\n    int *px = &x;\n    struct P *s = malloc(sizeof(struct P));\n    int a[2] = {1, 2};\n    int *e = a + 2;\n    int *n = NULL;\n    free(s);', pre);
   for (const name of ['px', 's', 'e', 'n']) assert.equal(vm.arrayView(valueAtEnd(src, name)), null, name);
 });
+
+// ── ADR-009：C++ を同じ評価器に足す（5a の前半：参照・多重定義・new/delete） ──
+
+const cppProg = (body, pre = '') => `#include <iostream>\n#include <cstdlib>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    int end = 0;\n    return end;\n}\n`;
+const cppOut = (src) => Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString();
+const cppError = (src) => { try { runC(src, { lang: 'cpp' }); } catch (e) { return e; } assert.fail('止まらなかった'); };
+
+test('ADR-009 例 1：int &r = x; の r は x の別の名前。参照の引数は呼び出し元の変数を書き換える。式の結果には結び付けられない', () => {
+  assert.equal(cppOut(cppProg('    int x = 1;\n    int &r = x;\n    r = 10;\n    inc(x);\n    cout << x << endl;', 'void inc(int &a) {\n    a++;\n}')), '11\n');
+  // 変数のビュー：r の値は、その時点の x の値。型は int &
+  const dbg = new CDebugger(cppProg('    int x = 1;\n    int &r = x;\n    r = 10;'), { lang: 'cpp' });
+  const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  const r = ev.frameEnvs.at(-1).r;
+  assert.equal(vm.literal(r), '10');
+  assert.equal(ev.callStack.at(-1).varTypes.r, 'int &');
+  const e = cppError(cppProg('    int x = 1;\n    inc(x + 1);', 'void inc(int &a) {\n    a++;\n}'));
+  assert.equal(e.gcc, "cannot bind non-const lvalue reference of type 'int&' to an rvalue of type 'int'");
+});
+
+test('ADR-009 例 2：多重定義は引数の型で選ぶ。決まらないときは止める', () => {
+  const pre = 'void show(int x) {\n    cout << "int" << endl;\n}\nvoid show(double x) {\n    cout << "double" << endl;\n}\nvoid show(char c) {\n    cout << "char" << endl;\n}';
+  assert.equal(cppOut(cppProg("    show(1);\n    show(2.5);\n    show('z');", pre)), 'int\ndouble\nchar\n');
+  assert.equal(cppError(cppProg('    long n = 5;\n    show(n);', pre)).gcc, "call of overloaded 'show(long int&)' is ambiguous");
+});
+
+test('ADR-009 例 3：new[] の箱はヒープの側に「new[] int [3]」。new[] を delete で解放すると止める。解放し忘れは delete で、と知らせる', () => {
+  const dbg = new CDebugger(cppProg('    int *a = new int[3];\n    a[0] = 1;'), { lang: 'cpp', noticeLang: 'ja' });
+  const ev = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(vm.label(vm.pointer(ev.frameEnvs.at(-1).a).target), 'new[] int [3]');
+  assert.match(dbg.consoleLogs.at(-1).text, /delete していない領域/);
+  const e = cppError(cppProg('    int *a = new int[3];\n    delete a;'));
+  assert.equal(e.cause.kind, 'bad-free');
+  assert.match(e.cause.english, /alloc-dealloc-mismatch \(operator new\[\] vs operator delete\)/);
+});
+
+test('ADR-009 例 4：C++ では void * を暗黙に別のポインタにできない', () => {
+  assert.equal(cppError(cppProg('    int *p = malloc(sizeof(int));\n    free(p);')).gcc, "invalid conversion from 'void*' to 'int*' [-fpermissive]");
+});

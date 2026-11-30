@@ -53,6 +53,8 @@ def is_pattern(v):
 def srepr(v, depth=0):
     t = v.type.strip_typedefs()
     code = t.code
+    if code == gdb.TYPE_CODE_REF:   # C++ の参照：参照先の値（ADR-009）
+        return srepr(v.referenced_value(), depth)
     if code == gdb.TYPE_CODE_ARRAY:
         if depth >= 3:
             return '[…]'
@@ -71,6 +73,11 @@ def srepr(v, depth=0):
     if code in (gdb.TYPE_CODE_INT, gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_BOOL, gdb.TYPE_CODE_ENUM):
         return str(int(v))
     return str(v)
+
+
+def fname(frame):
+    """関数の名前（C++ では gdb が main()・show(int) と引数の型を付けるので、( から後ろを外す。ADR-009）"""
+    return frame.function().name.split('(')[0]
 
 
 def user_frames():
@@ -153,10 +160,10 @@ def main():
         if len(stack) < depth:
             while len(stack) < depth:
                 call_count += 1
-                stack.append((frames[depth - 1 - len(stack)].function().name, call_count))
-        elif stack and stack[-1][0] != frames[0].function().name:
+                stack.append((fname(frames[depth - 1 - len(stack)]), call_count))
+        elif stack and stack[-1][0] != fname(frames[0]):
             call_count += 1
-            stack[-1] = (frames[0].function().name, call_count)
+            stack[-1] = (fname(frames[0]), call_count)
         fn, cid = stack[-1]
         line = frames[0].find_sal().line
         seen = lines_seen.setdefault(cid, set())

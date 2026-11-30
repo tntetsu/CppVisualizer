@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { runGcc } from './tools/gcc-oracle.js';
+import { runGcc, runGpp } from './tools/gcc-oracle.js';
 import { runC } from '../src/engine/c-debugger.js';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -23,6 +23,23 @@ for (const dir of dirs) {
       const real = runGcc(src, stdin);
       assert.equal(real.compileError, null, `gcc がコンパイルできない：${real.compileError}`);
       const mine = runC(src, { stdin, maxSteps: 2_000_000 });
+      assert.equal(Buffer.from(mine.stdout).toString('utf8'), real.stdout.toString('utf8'));
+      assert.equal(mine.exitCode, real.exitCode);
+    });
+  }
+}
+
+// C++（ADR-009）：tests/cpp-cases/*.cpp と samples/cpp/*.cpp を g++ と比べる
+const cppDirs = ['tests/cpp-cases', 'samples/cpp'].map(d => join(ROOT, d)).filter(existsSync);
+for (const dir of cppDirs) {
+  for (const f of readdirSync(dir).filter(x => x.endsWith('.cpp')).sort()) {
+    test(`g++ と同じ出力・終了コード: ${dir.slice(ROOT.length + 1)}/${f}`, () => {
+      const src = readFileSync(join(dir, f), 'utf8');
+      const stdinFile = join(dir, f.replace(/\.cpp$/, '.stdin'));
+      const stdin = existsSync(stdinFile) ? readFileSync(stdinFile, 'utf8') : '';
+      const real = runGpp(src, stdin);
+      assert.equal(real.compileError, null, `g++ がコンパイルできない：${real.compileError}`);
+      const mine = runC(src, { stdin, lang: 'cpp', maxSteps: 2_000_000 });
       assert.equal(Buffer.from(mine.stdout).toString('utf8'), real.stdout.toString('utf8'));
       assert.equal(mine.exitCode, real.exitCode);
     });

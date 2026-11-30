@@ -21,25 +21,30 @@ const files = ['samples/c', 'tests/cases']
   // exit() で終わるプログラムは対象外（gdb がプログラムの終わりを途中で見失う）
   .filter(f => f.endsWith('.c') && !/exit/.test(f)).sort();
 
-const stdinFile = (f) => join(ROOT, f.replace(/\.c$/, '.stdin'));
+// C++（ADR-009）：C++ のケース・サンプルも g++ + gdb と比べる
+const cppFiles = ['tests/cpp-cases', 'samples/cpp'].filter(d => existsSync(join(ROOT, d)))
+  .flatMap(d => readdirSync(join(ROOT, d)).map(f => join(d, f))).filter(f => f.endsWith('.cpp')).sort();
+const isCpp = (f) => f.endsWith('.cpp');
+
+const stdinFile = (f) => join(ROOT, f.replace(/\.cpp$|\.c$/, '.stdin'));
 const stdinOf = (f) => (existsSync(stdinFile(f)) ? readFileSync(stdinFile(f), 'utf8') : '');
 
 const results = new Map();
 {
-  const queue = [...files];
+  const queue = [...files, ...cppFiles];
   await Promise.all(Array.from({ length: Math.min(cpus().length, 8) }, async () => {
     while (queue.length) {
       const f = queue.shift();
-      results.set(f, await gdbChanges(readFileSync(join(ROOT, f), 'utf8'), stdinOf(f)));
+      results.set(f, await gdbChanges(readFileSync(join(ROOT, f), 'utf8'), stdinOf(f), { cpp: isCpp(f) }));
     }
   }));
 }
 
-for (const f of files) {
+for (const f of [...files, ...cppFiles]) {
   test(`変数の状態の変化：${f}`, () => {
     const expected = results.get(f);
     assert.equal(expected.error, null);
-    const { trace } = runC(readFileSync(join(ROOT, f), 'utf8'), { maxSteps: 2_000_000, stdin: stdinOf(f) });
+    const { trace } = runC(readFileSync(join(ROOT, f), 'utf8'), { maxSteps: 2_000_000, stdin: stdinOf(f), lang: isCpp(f) ? 'cpp' : 'c' });
     assert.deepEqual(stateChanges(trace), expected.changes);
   });
 }

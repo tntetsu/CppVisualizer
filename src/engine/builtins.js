@@ -448,6 +448,10 @@ export const BUILTINS = {
     if (b.__c.freed) {
       throw new CRuntimeError('double-free', '同じ領域を 2 回 free しようとしました（二重解放）', ctx.loc, 'attempting double-free');
     }
+    if (b.__c.allocKind) {   // C++：new で確保した領域は delete で（ADR-009 の追記 5a）
+      throw new CRuntimeError('bad-free', `${b.__c.allocKind} で確保した領域を free しようとしました（${b.__c.allocKind === 'new[]' ? 'delete[]' : 'delete'} で解放します）`, ctx.loc,
+        `alloc-dealloc-mismatch (operator ${b.__c.allocKind} vs free)`);
+    }
     b.__c.freed = true;
     return undefined;
   },

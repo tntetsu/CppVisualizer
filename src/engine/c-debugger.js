@@ -31,7 +31,7 @@ export const C_NODE_CATEGORIES = Object.freeze({
 /** malloc で確保して free していない領域（プログラムの終わりに知らせる） */
 function leaksOf(rt) {
   return rt.alloc.heapBlocks.filter(b => !b.__c.freed)
-    .map(b => ({ bytes: b.__c.bytes, id: b.__c.id, line: b.__c.allocLine ?? null, type: typeName(b.__c.ctype) }));
+    .map(b => ({ bytes: b.__c.bytes, id: b.__c.id, line: b.__c.allocLine ?? null, type: typeName(b.__c.ctype), how: b.__c.allocKind ?? 'malloc' }));
 }
 
 /**
@@ -53,8 +53,11 @@ export function leakNotice(leaks, lang) {
     const items = shown.map(g => `${g.count > 1 ? `${g.count} x ` : ''}${g.type} allocated at line ${g.line}`).join('; ');
     return `warning: memory leak: ${total} bytes in ${leaks.length} block${leaks.length > 1 ? 's were' : ' was'} not freed (${items}${more ? '; …' : ''})`;
   }
-  const items = shown.map(g => `${g.line} 行目の malloc で確保した ${g.type}${g.count > 1 ? ` × ${g.count}` : ''}`).join('、');
-  return `⚠ free していない領域が ${leaks.length} つあります（合わせて ${total} バイト）：${items}${more ? ' など' : ''}。使い終わった領域は free で解放します`;
+  // C++ の new で確保した領域は delete で解放する（ADR-009 の追記 5a）
+  const byNew = leaks.every(l => l.how !== 'malloc'), byMalloc = leaks.every(l => l.how === 'malloc');
+  const items = shown.map(g => `${g.line} 行目の ${leaks.find(l => l.line === g.line && l.type === g.type).how} で確保した ${g.type}${g.count > 1 ? ` × ${g.count}` : ''}`).join('、');
+  const release = byMalloc ? 'free' : byNew ? 'delete' : 'free・delete';
+  return `⚠ ${release} していない領域が ${leaks.length} つあります（合わせて ${total} バイト）：${items}${more ? ' など' : ''}。使い終わった領域は ${release} で解放します`;
 }
 
 /**
@@ -123,7 +126,7 @@ export class CDebugger extends TraceDebugger {
 
   constructor(source, options = {}) {
     const maxSteps = options.maxSteps ?? 100_000;
-    const { ast, trace, consoleLogs, exitCode, leaks } = runC(source, { maxSteps, stdin: options.stdin ?? '', noticeLang: options.noticeLang ?? null });
+    const { ast, trace, consoleLogs, exitCode, leaks } = runC(source, { maxSteps, stdin: options.stdin ?? '', noticeLang: options.noticeLang ?? null, lang: options.lang ?? 'c' });
     super({ source, trace, ast, consoleLogs, maxSteps });
     this.exitCode = exitCode;
     this.leaks = leaks;

@@ -1,12 +1,21 @@
 # 引継ぎ
 
-## 0. 最新（2026-11-30。Phase 4 のあと）
+## 0. 最新（2026-11-30。Phase 5a の途中）
+
+**Phase 5（C++）を始めた**（ADR-009）。進め方は 5a（土台）・5b（クラス）・5c（`vector`・`map`・例外）・5d（アプリ）。C の `qsort` は後回し（C++ の関数を値として渡す仕組みとまとめる。利用者の了承済み）。
+
+- 5a の前半は済み：言語の切り替え（`lang: 'cpp'`）、`using namespace std;`・`std::`、`cout`/`cin`/`cerr`/`endl`（`src/engine/iostream.js`）、参照（`CRef`）、多重定義（引数の型を含めた鍵）、`new`/`delete`（ASan の文面の組の違い）、`struct` の名前だけで型、`void *` の暗黙の変換はエラー、`'a'` は `char`
+- 本物との比較：`tests/cpp-cases/*.cpp`（出力・`g++`）、`tests/cpp-compile-errors/*.cpp`（エラーの行と文面）、`tests/line-state.test.js`（`g++` + `gdb`。C++ の関数名の `(…)` を外して比べる）、`tests/notices.test.js`（`g++ -Wall`）
+- C++ 版のサイトは、作っている間は `web/cpp/`（`scripts/build.mjs` の `SITES`）。撮影は `node scripts/shot.mjs <サンプル|x.cpp> --cpp`。サイトの直下は C 版への案内のまま（5d で C++ 版にする）
+- 次にやること：5a の後半（`std::string`（値の型。`s[i]`・`size`・`substr`・`find`・`+`・比べる・`getline`・`to_string`）、範囲 `for`・`auto`）。そのあと 5b
+
+## 0''. Phase 4 のあと（2026-11-30）
 
 - **配列タブで、ポインタの指す配列を見せる**（ADR-008、画面は JSVisualizer の ADR-057、タグ `multilang-2026.11.30.2`）：`int *a = malloc(…)`・引数 `int arr[]` を配列として、`p = a + 2` をマス目の下の印として描く。文字のマスを `'c'` と書く
 - **他のリポジトリに回す課題の台帳**（HAR-016）：`../agentic-coding-notes/cross-repo/`。セッションの始まりに hook が、このリポジトリに関係する「まだ」の項目を見せる。報告書・ADR で他のリポジトリに回す課題を書くときは、台帳に載せて番号（`XR-NNN`）で指す（テストが強制）。2026-11-30 時点の「まだ」：XR-001（学期後のマージ）・XR-003（静的な領域の欄）・XR-006（HEAP の箱の番号）・XR-007（構造体の配列のマスの幅）
 - hook の修正：heredoc で書いたコミットのメッセージの「test:dom」を読むようにした（HAR-016）
 
-## 0'. Phase 4 を終えたとき（2026-11-30）
+## 0'''. Phase 4 を終えたとき（2026-11-30）
 
 **Phase 4（C のアプリ）は済み**（[phase4-report.md](phase4-report.md)）。次は **Phase 5（C++）**。2026-11-30 にリポジトリを公開し、https://tntetsu.github.io/CppVisualizer/c/ に公開した（公開は `gh workflow run ci.yml` の手動の実行。push では公開しない）。
 

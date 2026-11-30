@@ -28,6 +28,8 @@ const WEB = join(ROOT, 'web');
 /** サイト：入口・サンプルのディレクトリ・出力先・画面の名前 */
 export const SITES = [
   { id: 'c', title: 'CVisualizer', entry: 'src/app-c.js', samples: 'samples/c', ext: '.c', manual: 'manual/c', out: join(WEB, 'c') },
+  // C++ 版（Phase 5）：作っている間は web/cpp/（公開するサイトの直下には 5d で移す。直下は C 版への案内のまま）
+  { id: 'cpp', title: 'CppVisualizer', entry: 'src/app-cpp.js', samples: 'samples/cpp', ext: '.cpp', manual: null, out: join(WEB, 'cpp') },
 ];
 
 /**
@@ -104,9 +106,11 @@ export async function build() {
       .replace('<h1 class="app-title">JSVisualizer</h1>', `<h1 class="app-title">${site.title}</h1>`);
     writeFileSync(join(site.out, 'index.html'), html);
     copyFileSync(join(JSV, 'web/style.css'), join(site.out, 'style.css'));
-    const manual = join(ROOT, site.manual);
-    for (const f of ['manual.html', 'manual.en.html']) copyFileSync(join(manual, f), join(site.out, f));
-    for (const lang of ['ja', 'en']) cpSync(join(manual, lang), join(site.out, 'manual', lang), { recursive: true });
+    if (site.manual) {
+      const manual = join(ROOT, site.manual);
+      for (const f of ['manual.html', 'manual.en.html']) copyFileSync(join(manual, f), join(site.out, f));
+      for (const lang of ['ja', 'en']) cpSync(join(manual, lang), join(site.out, 'manual', lang), { recursive: true });
+    }
     // ?code= で読める形でもサンプルを書き出す（確認用）
     const { samples } = readSamples(site);
     for (const s of samples) writeFileSync(join(site.out, `samples/${s.id}.json`), JSON.stringify({ title: s.id, code: s.code }));

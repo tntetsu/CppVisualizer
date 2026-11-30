@@ -34,7 +34,8 @@ const isAssign = (e) => e?.type === 'AssignmentExpression' && e.operator === '='
 /** 式に副作用（代入・++/--・呼び出し）があるか */
 function hasSideEffect(e) {
   if (!e || typeof e !== 'object') return false;
-  if (['AssignmentExpression', 'UpdateExpression', 'CallExpression'].includes(e.type)) return true;
+  if (['AssignmentExpression', 'UpdateExpression', 'CallExpression', 'NewExpression', 'DeleteExpression'].includes(e.type)) return true;
+  if (e.type === 'BinaryExpression' && e.stream) return true;   // C++ の cout << x・cin >> x（入出力。ADR-009）
   return children(e).some(hasSideEffect);
 }
 
@@ -157,6 +158,8 @@ class NoticeCollector {
   unused() {
     for (const [info, u] of this.uses) {
       if (!info.local || info.param || u.reads > 0) continue;
+      // 参照（int &e = a[1];）への代入は、結び付けた先を書き換えるので「使った」（g++ も警告しない。ADR-009）
+      if (info.type?.kind === 'ref' && u.sets > 0) continue;
       const name = info.name;
       const at = { line: info.loc.line };
       if (u.sets > 0) {
@@ -224,6 +227,7 @@ class NoticeCollector {
         `この文は何もしません（${hint}）`));
       return;
     }
+    if (e.type === 'BinaryExpression' && e.stream) return;   // cout << x; の値（ストリーム）は使わなくてよい
     if (e.type === 'UnaryExpression' && e.operator === '*' || e.type === 'BinaryExpression' || e.type === 'MemberExpression') {
       const hint = e.type === 'UnaryExpression' ? '（ポインタを進めるだけなら * は要りません）' : '';
       this.add(notice(e, 'unused-value', 'value computed is not used', `計算した値が使われていません${hint}`));

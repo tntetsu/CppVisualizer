@@ -55,6 +55,38 @@ const cases = [
   ['値を返さずに終わった関数の値を使う', prog('    int x = f(1);', 'int f(int n) {\n    if (n > 5) return 1;\n}'), 'other', 6],
 ];
 
+// C++（ADR-009 の追記 5a）：new と delete の組・二重の delete・delete したあとの使用・参照の先
+const cpp = (body, pre = '') => `#include <iostream>\n#include <cstdlib>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
+const cppCases = [
+  ['new[] を delete で解放', cpp('    int *a = new int[3];\n    delete a;'), 'bad-free', 7],
+  ['new を delete[] で解放', cpp('    int *p = new int(1);\n    delete[] p;'), 'bad-free', 7],
+  ['malloc を delete で解放', cpp('    int *p = (int *)malloc(sizeof(int));\n    delete p;'), 'bad-free', 7],
+  ['new を free で解放', cpp('    int *p = new int(1);\n    free(p);'), 'bad-free', 7],
+  ['二重の delete', cpp('    int *p = new int(1);\n    delete p;\n    delete p;'), 'double-free', 8],
+  ['delete したあとの使用', cpp('    int *p = new int(1);\n    delete p;\n    cout << *p << endl;'), 'use-after-free', 8],
+  ['new[] の範囲の外', cpp('    int *a = new int[2];\n    a[2] = 1;\n    delete[] a;'), 'out-of-bounds', 7],
+  ['new T[n] の値を入れていない要素', cpp('    int *a = new int[2];\n    cout << a[1] << endl;\n    delete[] a;'), 'uninit', 7],
+  ['new で確保していないものの delete', cpp('    int x = 1;\n    delete &x;'), 'bad-free', 7],
+  ['終わった関数の変数への参照', cpp('    int *p = f();\n    int &r = *p;\n    cout << r << endl;', 'int *f() {\n    int x = 5;\n    return &x;\n}'), 'dangling', 10],
+];
+for (const [name, src, kind, line] of cppCases) {
+  test(`未定義動作を見つける（C++）：${name}`, () => {
+    let r;
+    try { runC(src, { lang: 'cpp' }); } catch (e) { r = { kind: e.cause?.kind, line: e.cause?.loc?.line, message: e.message }; }
+    assert.ok(r, '未定義動作で止まらなかった');
+    assert.equal(r.kind, kind, r.message);
+    assert.equal(r.line, line, r.message);
+  });
+}
+
+test('C++ の解放し忘れ：new で確保した領域は delete で、と知らせる（ADR-009 の追記 5a）', () => {
+  const r = runC(cpp('    int *p = new int(3);\n    int *a = new int[4];\n    cout << *p << endl;'), { lang: 'cpp', noticeLang: 'ja' });
+  const last = r.consoleLogs.at(-1).text;
+  assert.match(last, /delete していない領域が 2 つ/);
+  assert.match(last, /6 行目の new で確保した int \[1\]/);
+  assert.match(last, /7 行目の new\[\] で確保した int \[4\]/);
+});
+
 for (const [name, src, kind, line] of cases) {
   test(`未定義動作を見つける：${name}`, () => {
     const r = ub(src);

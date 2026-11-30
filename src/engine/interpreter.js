@@ -8,19 +8,26 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, ptr, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote,
+  T, ptr, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
-  ptrAddr, decodeBytes,
+  ptrAddr, decodeBytes, isVarRef,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay } from './check.js';
+import { createStreams, isStreamValue, streamBytes, streamRead } from './iostream.js';
 
 const MAX_CALL_DEPTH = 2000;
 
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {
+  // 参照（ADR-009 の追記 5a）：その時点の参照先の値を持たせる（ビューは参照先の値を見せる）
+  if (val?.__type__ === 'CRef') {
+    let v;
+    try { v = locate(val.ptr, val.to, null).get(); } catch { v = UNINIT; }
+    return { __type__: 'CRef', ptr: val.ptr, to: val.to, value: clone(v) };
+  }
   if (Array.isArray(val) && val.__c) {
     const c = [];
     seen.set(val, c);
@@ -86,6 +93,7 @@ export function createRuntime(recorder, ast, { stdin = '' } = {}) {
     alloc: new Allocator(),
     rand: createRand(),
     input: new InputBuffer(stdin),
+    streams: createStreams(),
     callCount: 0,
     globalTypes: {},
     strings: new Map(),
@@ -94,6 +102,11 @@ export function createRuntime(recorder, ast, { stdin = '' } = {}) {
     write(bytes) {
       rt.stdout.push(...bytes);
       const text = decoder.decode(Uint8Array.from(bytes), { stream: true });
+      if (text) recorder.write(text);
+    },
+    // cerr：コンソールには出すが、標準出力（本物と比べる出力）には入れない
+    writeErr(bytes) {
+      const text = new TextDecoder('utf-8').decode(Uint8Array.from(bytes));
       if (text) recorder.write(text);
     },
   };
@@ -113,6 +126,7 @@ function uninitError(where, loc) {
 /** 条件として真か */
 function truthy(v, loc) {
   if (v === UNINIT) throw uninitError(null, loc);
+  if (isStreamValue(v)) return !v.fail;   // while (cin >> x)（ADR-009）
   if (typeof v === 'boolean') return v;
   if (v instanceof CChar) return v.code !== 0;
   if (typeof v === 'bigint') return v !== 0n;
@@ -361,6 +375,7 @@ function addrOf(node, env, rt, d, cd) {
       if (!s) throw new CCompileError(`${node.name} が見つかりません`, node.loc, `'${node.name}' undeclared`);
       const v = s.bindings.get(node.name);
       const type = s.types.get(node.name);
+      if (v?.__type__ === 'CRef') return v.ptr;   // 参照：結び付けた先の場所
       if (isContainer(v)) return makePtr(v, 0, type);
       return makePtr(varRef(s, node.name, type, rt.alloc), 0, type);
     }
@@ -439,7 +454,9 @@ function _eval(node, env, rt, depth, callDepth) {
         const name = decl.id.name;
         const type = decl.ctype;
         // 初期化子を評価してから変数を作る（初期化の途中の値を見せない。gdb でも、戻り値の構造体は変数に直接書かれる）
-        const v = decl.init ? initialValue(env, type, decl.init, rt, d, callDepth) : undefined;
+        const v = !decl.init ? undefined
+          : isRef(type) ? refTo(decl.init, type, env, rt, d, callDepth)
+            : initialValue(env, type, decl.init, rt, d, callDepth);
         declareVar(env, name, type, rt, node.global || node.static ? 'zero' : 'uninit');
         if (decl.init) {
           if (isArray(type) || isStruct(type)) assignAggregate(env.bindings.get(name), v);
@@ -528,6 +545,7 @@ function _eval(node, env, rt, depth, callDepth) {
       return node.value;
 
     case 'Identifier': {
+      if (node.stream) return rt.streams[node.stream];
       if (node.enumValue !== undefined) return node.enumValue;
       if (node.funcName) return fnValue(node.funcName, rt);
       const s = scopeOf(node.name, env);
@@ -535,6 +553,7 @@ function _eval(node, env, rt, depth, callDepth) {
       if (!s) throw uninitError(node.name, node.loc);
       const v = s.bindings.get(node.name);
       if (v === UNINIT) throw uninitError(node.name, node.loc);
+      if (v?.__type__ === 'CRef') return load(v.ptr, v.to, node.loc);   // 参照：結び付けた先の値
       return v;
     }
 
@@ -545,7 +564,9 @@ function _eval(node, env, rt, depth, callDepth) {
       }
       return unary(node, env, rt, d, callDepth);
 
-    case 'BinaryExpression': return binary(node, val(node.left), val(node.right), node.loc);
+    case 'BinaryExpression':
+      if (node.stream) return streamOp(node, env, rt, d, callDepth);
+      return binary(node, val(node.left), val(node.right), node.loc);
 
     case 'LogicalExpression': {
       const a = truthy(val(node.left), node.left.loc);
@@ -601,8 +622,97 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'CallExpression': return call(node, env, rt, d, callDepth);
+    case 'NewExpression': return newExpr(node, env, rt, d, callDepth);
+    case 'DeleteExpression': return deleteExpr(node, val(node.argument), rt);
   }
   throw new CCompileError(`まだ対応していない構文です（${node.type}）`, node.loc, `unsupported ${node.type}`);
+}
+
+/**
+ * 参照を式 node に結び付ける（ADR-009 の追記 5a）。node.refBind が 'lvalue' なら式の場所に、'temp'（const の参照）なら
+ * 式の結果を入れた一時的な場所に。{ __type__: 'CRef', ptr, to } を返す（スコープに置き、読み書きはその場所を通す）
+ */
+function refTo(node, type, env, rt, d, cd) {
+  let p;
+  if (node.refBind === 'lvalue') {
+    rt.recorder.record(node, env, d, cd, () => { p = addrOf(node, env, rt, d, cd); return locate(p, type.to, node.loc).get(); });
+  } else {
+    const v = convert(rv(node, env, rt, d, cd), decay(node.ctype), type.to, node.loc);
+    const boxType = array(type.to, 1);
+    const box = makeStorage(boxType, 'zero', rt.alloc.meta(boxType, 'stack', null));
+    box[0] = v;
+    p = makePtr(box, 0, type.to);
+  }
+  return { __type__: 'CRef', ptr: makePtr(p.base, p.offset, type.to), to: type.to };
+}
+
+/** new T・new T(値)・new T[n]（ADR-009 の追記 5a）。malloc と同じヒープの箱に、確保の仕方（new・new[]）を記録する */
+function newExpr(node, env, rt, d, cd) {
+  const t = node.allocType;
+  let n = 1;
+  if (node.count) {
+    const c = rv(node.count, env, rt, d, cd);
+    n = Number(c);
+    if (n < 0) throw new CRuntimeError('other', `new T[n] の n が負の数（${n}）です`, node.count.loc, 'std::bad_array_new_length');
+    if (n * t.size > 1 << 24) throw new CRuntimeError('other', `確保する大きさ（${n * t.size} バイト）が大きすぎます`, node.loc, 'requested allocation size exceeds maximum supported size');
+  }
+  const init = node.init?.length === 1 ? convert(rv(node.init[0], env, rt, d, cd), decay(node.init[0].ctype), t, node.loc) : undefined;
+  const type = !node.count && isStruct(t) ? t : array(t, n);
+  const meta = rt.alloc.meta(type, 'heap', null);
+  meta.bytes = n * t.size;
+  meta.allocLine = node.loc?.line ?? null;
+  meta.allocKind = node.count ? 'new[]' : 'new';
+  // new T() と new T(値) は値を入れる。new T・new T[n] の数の箱は値が決まらない（C と同じく ? と見せ、読めば止める）
+  const block = makeStorage(type, node.init ? 'zero' : 'uninit', meta);
+  if (init !== undefined) block[0] = init;
+  rt.alloc.heapBlocks.push(block);
+  return makePtr(block, 0, t);
+}
+
+/** delete p・delete[] p（ADR-009 の追記 5a）。new と delete、new[] と delete[] の組が合わないのは未定義動作（ASan と同じ文面） */
+function deleteExpr(node, p, rt) {
+  if (p === null) return undefined;
+  if (p === UNINIT) throw new CRuntimeError('uninit', '値を入れていないポインタを delete しようとしました', node.loc, 'delete of an uninitialized pointer');
+  const b = p.base;
+  const op = node.isArray ? 'delete[]' : 'delete';
+  if (isVarRef(b) || b.__c.region !== 'heap' || p.offset !== 0) {
+    throw new CRuntimeError('bad-free', `new で確保した領域の先頭でないものを ${op} しようとしました`, node.loc, 'attempting free on address which was not malloc()-ed');
+  }
+  if (b.__c.freed) throw new CRuntimeError('double-free', `同じ領域を 2 回 ${op} しようとしました（二重解放）`, node.loc, 'attempting double-free');
+  const kind = b.__c.allocKind ?? 'malloc';
+  const want = node.isArray ? 'new[]' : 'new';
+  if (kind !== want) {
+    const how = { malloc: 'malloc', new: 'new', 'new[]': 'new[]' }[kind];
+    const fix = kind === 'malloc' ? 'malloc の領域は free で解放します' : kind === 'new[]' ? 'new[] の領域は delete[] で解放します' : 'new の領域は delete で解放します（[] を付けない）';
+    throw new CRuntimeError('bad-free', `${how} で確保した領域を ${op} しようとしました（${fix}）`, node.loc,
+      `alloc-dealloc-mismatch (${kind === 'malloc' ? 'malloc' : `operator ${kind}`} vs operator ${op})`);
+  }
+  b.__c.freed = true;
+  return undefined;
+}
+
+/** cout << x・cin >> x（ADR-009）。ストリームを返す */
+function streamOp(node, env, rt, d, cd) {
+  const s = rv(node.left, env, rt, d, cd);
+  if (node.stream === 'out') {
+    const v = rv(node.right, env, rt, d, cd);
+    const bytes = streamBytes(v, decay(node.right.ctype), node.loc);
+    if (s.name === 'cerr') rt.writeErr(bytes); else rt.write(bytes);
+    return s;
+  }
+  const p = addrOf(node.right, env, rt, d, cd);
+  if (s.fail) return s;   // 失敗したストリームからは読まない（変数は変えない）
+  const t = node.right.ctype;
+  const r = streamRead(rt.input, t);
+  if (r.codes) {
+    // char の配列：読んだ文字と \0（入りきらなければ範囲の外の書き込み）
+    r.codes.forEach((c, i) => store(makePtr(p.base, p.offset + i, T.char), T.char, new CChar((c << 24) >> 24), node.loc));
+    store(makePtr(p.base, p.offset + r.codes.length, T.char), T.char, new CChar(0), node.loc);
+    return s;
+  }
+  if (!r.ok) { s.fail = true; if (r.eof) s.eof = true; }
+  if (r.value !== undefined) store(p, t, convert(r.value, isFloating(t) ? T.double : t.size === 8 ? T.long : r.value instanceof CChar ? T.char : T.int, t, node.loc), node.loc);
+  return s;
 }
 
 function unary(node, env, rt, d, cd) {
@@ -722,7 +832,7 @@ function fnValue(name, rt) {
   let v = rt.fnValues.get(name);
   if (!v) {
     const fn = rt.functions.get(name);
-    v = { __type__: 'JSFunction', name, params: fn ? fn.params.map(p => p.name) : [] };
+    v = { __type__: 'JSFunction', name: fn?.id.name ?? name, params: fn ? fn.params.map(p => p.name) : [] };   // 多重定義の鍵でなく、関数の名前で見せる
     rt.fnValues.set(name, v);
   }
   return v;
@@ -736,13 +846,14 @@ function defaultPromotion(t) {
 
 function call(node, env, rt, d, cd) {
   const callee = node.callee;
-  const name = callee.name;
+  const name = callee.fnKey ?? callee.name;
   const builtin = callee.builtin;
   const ft = callee.ctype;
   // 呼び出し先を、引数より先に呼び出しの最初の子として記録する（JavaVisualizer の ADR-003 追記）
   rt.recorder.record(callee, env, d, cd, () => (builtin ? BUILTINS[builtin] : fnValue(name, rt)));
   const argTypes = node.arguments.map((a, i) => (i < ft.params.length ? ft.params[i] : defaultPromotion(decay(a.ctype))));
   const args = node.arguments.map((a, i) => {
+    if (isRef(argTypes[i])) return refTo(a, argTypes[i], env, rt, d, cd);   // 参照の引数：呼び出し元の場所に結び付ける
     const v = rv(a, env, rt, d, cd);
     return isStruct(argTypes[i]) ? v : convert(v, decay(a.ctype), argTypes[i], a.loc);
   });
@@ -825,7 +936,8 @@ function staticBlocks(node, out = [], owner = null) {
 }
 
 function runProgram(node, env, rt, d, cd) {
-  for (const item of node.body) if (item.type === 'FunctionDeclaration') rt.functions.set(item.id.name, item);
+  // 多重定義した関数（C++）は、引数の型を含めた鍵（check.js の addOverload）で引く
+  for (const item of node.body) if (item.type === 'FunctionDeclaration') rt.functions.set(item.key ?? item.id.name, item);
   // グローバル変数（main の前に、0 で埋めてから初期化）
   for (const item of node.body) if (item.type === 'VariableDeclaration') evaluate(item, rt.global, rt, d, cd);
   // 関数の中の static の変数（グローバル変数と同じく、main の前に 0 で埋めてから初期化する。見えるのはその関数の中だけ）

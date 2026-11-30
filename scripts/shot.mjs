@@ -1,7 +1,8 @@
 /**
  * shot.mjs — C 版の 1 つの場面のスクリーンショット（docs/harness-plan.md 1-2）
  *
- *   node scripts/shot.mjs <サンプル | ファイル.c> [--human N] [--expr N] [--end] [--human-back N] [--tab memory] [--lang en] [-o 出力.png]
+ *   node scripts/shot.mjs <サンプル | ファイル.c | ファイル.cpp> [--human N] [--expr N] [--end] [--human-back N] [--tab memory] [--lang en] [--cpp] [-o 出力.png]
+ * C++ 版（web/cpp/）は、.cpp のファイル・samples/cpp のサンプル・--cpp で開く
  *
  * 例：node scripts/shot.mjs 30_pointers_swap --human 6 --tab memory -o /tmp/claude-xxx/swap.png
  *     node scripts/shot.mjs tests/cases/02_pointers.c --end --human-back 1 --tab memory
@@ -25,7 +26,9 @@ if (!target || target.startsWith('-')) {
   console.error(USAGE);
   process.exit(2);
 }
-if (!existsSync(target) && !existsSync(join(ROOT, 'samples/c', `${target}.c`))) {
+// C++ 版：--cpp か、.cpp のファイル・samples/cpp のサンプル
+const cppSite = args.includes('--cpp') || target.endsWith('.cpp') || existsSync(join(ROOT, 'samples/cpp', `${target}.cpp`));
+if (!existsSync(target) && !existsSync(join(ROOT, 'samples/c', `${target}.c`)) && !existsSync(join(ROOT, 'samples/cpp', `${target}.cpp`))) {
   console.error(`サンプル・ファイル ${target} がありません（サンプルは samples/c/ の名前から .c を除いたもの）\n${USAGE}`);
   process.exit(2);
 }
@@ -39,7 +42,7 @@ const site = await openSite({ port: 8162 });
 const page = await site.open({
   ...(existsSync(target) ? { code: readFileSync(target, 'utf8') } : { sample: target }),
   human: Number(opt('--human', 0)), expr: Number(opt('--expr', 0)), end: args.includes('--end'),
-  humanBack: Number(opt('--human-back', 0)), tab: opt('--tab'), lang: opt('--lang'),
+  humanBack: Number(opt('--human-back', 0)), tab: opt('--tab'), lang: opt('--lang'), site: cppSite ? 'cpp' : 'c',
 });
 await page.screenshot({ path: out });
 const step = await page.locator('#step-counter').textContent().catch(() => '');

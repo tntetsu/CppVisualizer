@@ -11,6 +11,7 @@ import { generalDigits } from '../../src/engine/format.js';
 
 /** trace_states.py の srepr と同じ書き方 */
 export function srepr(v, depth = 0) {
+  if (v?.__type__ === 'CRef') return srepr(v.value, depth);   // C++ の参照：その時点の参照先の値（gdb も参照先の値を読む）
   if (v === UNINIT) return '?';
   if (v === null) return 'NULL';
   if (isPtr(v)) return '<ptr>';

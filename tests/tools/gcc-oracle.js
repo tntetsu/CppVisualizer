@@ -21,23 +21,38 @@ export const GCC_FLAGS = ['-std=c17', '-O0', '-g', '-w'];
  * @returns {{ compileError: string|null, stdout: Buffer, stderr: string, exitCode: number, signal: string|null }}
  */
 export function runGcc(source, stdin = '', { flags = [] } = {}) {
-  const key = createHash('sha256').update([...GCC_FLAGS, ...flags].join(' ')).update('\0').update(source).update('\0').update(stdin).digest('hex').slice(0, 24);
+  return compileAndRun('gcc', GCC_FLAGS, 'main.c', source, stdin, flags);
+}
+
+/** C++ の比べる相手（ADR-009）。g++ -std=c++17 -O0 -g */
+export const GPP_FLAGS = ['-std=c++17', '-O0', '-g', '-w'];
+
+/** 本物の g++ でコンパイル・実行した結果（runGcc と同じ形。ファイル名は main.cpp） */
+export function runGpp(source, stdin = '', { flags = [] } = {}) {
+  return compileAndRun('g++', GPP_FLAGS, 'main.cpp', source, stdin, flags);
+}
+
+function compileAndRun(cc, baseFlags, file, source, stdin, flags) {
+  const key = createHash('sha256').update([cc, ...baseFlags, ...flags].join(' ')).update('\0').update(source).update('\0').update(stdin).digest('hex').slice(0, 24);
   mkdirSync(CACHE, { recursive: true });
-  const cacheFile = join(CACHE, `gcc-${key}.json`);
+  // gcc の鍵は、以前と同じ（キャッシュを捨てないように、コンパイラの名前を鍵に入れない）
+  const cacheFile = join(CACHE, cc === 'gcc'
+    ? `gcc-${createHash('sha256').update([...baseFlags, ...flags].join(' ')).update('\0').update(source).update('\0').update(stdin).digest('hex').slice(0, 24)}.json`
+    : `gpp-${key}.json`);
   if (existsSync(cacheFile)) {
     const c = JSON.parse(readFileSync(cacheFile, 'utf8'));
     return { ...c, stdout: Buffer.from(c.stdout, 'base64') };
   }
   const dir = mkdtempSync(join(tmpdir(), 'cppv-'));
   try {
-    writeFileSync(join(dir, 'main.c'), source);
-    const cc = spawnSync('gcc', [...GCC_FLAGS, ...flags, '-o', join(dir, 'a.out'), join(dir, 'main.c'), '-lm'], { encoding: 'utf8' });
+    writeFileSync(join(dir, file), source);
+    const c = spawnSync(cc, [...baseFlags, ...flags, '-o', join(dir, 'a.out'), join(dir, file), '-lm'], { encoding: 'utf8' });
     let result;
-    if (cc.status !== 0) {
-      result = { compileError: cc.stderr.replaceAll(join(dir, 'main.c'), 'main.c'), stdout: Buffer.alloc(0), stderr: '', exitCode: -1, signal: null };
+    if (c.status !== 0) {
+      result = { compileError: c.stderr.replaceAll(join(dir, file), file), stdout: Buffer.alloc(0), stderr: '', exitCode: -1, signal: null };
     } else {
       const r = spawnSync(join(dir, 'a.out'), [], { input: stdin, timeout: 10_000 });
-      result = { compileError: null, stdout: r.stdout, stderr: r.stderr.toString().replaceAll(join(dir, 'main.c'), 'main.c'), exitCode: r.status ?? -1, signal: r.signal };
+      result = { compileError: null, stdout: r.stdout, stderr: r.stderr.toString().replaceAll(join(dir, file), file), exitCode: r.status ?? -1, signal: r.signal };
     }
     writeFileSync(cacheFile, JSON.stringify({ ...result, stdout: result.stdout.toString('base64') }));
     return result;
@@ -71,7 +86,7 @@ export function gccWarnings(source, flags) {
 
 /** gcc の最初のエラーの行と文面（"main.c:3:5: error: …"） */
 export function firstGccError(stderr) {
-  const m = stderr.match(/main\.c:(\d+):(\d+): error: (.*)/);
+  const m = stderr.match(/main\.c(?:pp)?:(\d+):(\d+): error: (.*)/);
   return m ? { line: Number(m[1]), message: m[3] } : null;
 }
 
@@ -79,16 +94,18 @@ export function firstGccError(stderr) {
  * gcc の警告を、実際にコンパイルして集める（-Wreturn-type などは -fsyntax-only では出ない）。
  * { line, message, flag }（flag は [-Wparentheses] の parentheses）の列。結果は tests/.cache/ に残す
  */
-export function gccCompileWarnings(source, flags = ['-Wall']) {
-  const key = createHash('sha256').update(['cwarn-v1', ...GCC_FLAGS, ...flags].join(' ')).update('\0').update(source).digest('hex').slice(0, 24);
+export function gccCompileWarnings(source, flags = ['-Wall'], { cpp = false } = {}) {
+  // g++（C++。ADR-009）のときは、鍵の頭と、コンパイラ・規格・ファイル名を変える（gcc の鍵は以前のまま）
+  const key = createHash('sha256').update([cpp ? 'cppwarn-v1' : 'cwarn-v1', ...GCC_FLAGS, ...flags].join(' ')).update('\0').update(source).digest('hex').slice(0, 24);
   mkdirSync(CACHE, { recursive: true });
   const cacheFile = join(CACHE, `gcccw-${key}.json`);
   if (existsSync(cacheFile)) return JSON.parse(readFileSync(cacheFile, 'utf8'));
   const dir = mkdtempSync(join(tmpdir(), 'cppv-'));
+  const file = cpp ? 'main.cpp' : 'main.c';
   try {
-    writeFileSync(join(dir, 'main.c'), source);
-    const cc = spawnSync('gcc', ['-std=c17', '-O0', ...flags, '-c', '-o', join(dir, 'main.o'), join(dir, 'main.c')], { encoding: 'utf8' });
-    const out = [...cc.stderr.matchAll(/main\.c:(\d+):\d+: warning: (.*?) \[-W([\w-]+)=?\]$/gm)]
+    writeFileSync(join(dir, file), source);
+    const cc = spawnSync(cpp ? 'g++' : 'gcc', [cpp ? '-std=c++17' : '-std=c17', '-O0', ...flags, '-c', '-o', join(dir, 'main.o'), join(dir, file)], { encoding: 'utf8' });
+    const out = [...cc.stderr.matchAll(/main\.c(?:pp)?:(\d+):\d+: warning: (.*?) \[-W([\w-]+)=?\]$/gm)]
       .map(m => ({ line: Number(m[1]), message: m[2].replace(/[‘’]/g, "'"), flag: m[3] }));
     writeFileSync(cacheFile, JSON.stringify(out));
     return out;

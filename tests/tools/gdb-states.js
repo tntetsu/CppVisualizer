@@ -14,17 +14,21 @@ const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const CACHE = join(ROOT, 'tests/.cache');
 const SCRIPT = join(ROOT, 'tests/tools/trace_states.py');
 const FLAGS = ['-std=c17', '-O0', '-g', '-w', '-ftrivial-auto-var-init=pattern'];
+/** C++（ADR-009）：g++ -std=c++17 で同じように */
+const CPP_FLAGS = ['-std=c++17', '-O0', '-g', '-w', '-ftrivial-auto-var-init=pattern'];
 
 /** @returns {Promise<{changes: string[], error: string|null}>} */
-export function gdbChanges(source, stdin = '') {
-  const key = createHash('sha256').update(readFileSync(SCRIPT)).update('\0').update(FLAGS.join(' ')).update('\0').update(source).update('\0').update(stdin).digest('hex').slice(0, 24);
+export function gdbChanges(source, stdin = '', { cpp = false } = {}) {
+  const flags = cpp ? CPP_FLAGS : FLAGS;
+  const file = cpp ? 'main.cpp' : 'main.c';
+  const key = createHash('sha256').update(readFileSync(SCRIPT)).update('\0').update(flags.join(' ')).update('\0').update(source).update('\0').update(stdin).digest('hex').slice(0, 24);
   mkdirSync(CACHE, { recursive: true });
   const cacheFile = join(CACHE, `gdb-${key}.json`);
   if (existsSync(cacheFile)) return Promise.resolve(JSON.parse(readFileSync(cacheFile, 'utf8')));
   const dir = mkdtempSync(join(tmpdir(), 'cppv-gdb-'));
-  writeFileSync(join(dir, 'main.c'), source);
+  writeFileSync(join(dir, file), source);
   writeFileSync(join(dir, 'stdin.txt'), stdin);
-  const cc = spawnSync('gcc', [...FLAGS, '-o', join(dir, 'a.out'), join(dir, 'main.c'), '-lm'], { encoding: 'utf8' });
+  const cc = spawnSync(cpp ? 'g++' : 'gcc', [...flags, '-o', join(dir, 'a.out'), join(dir, file), '-lm'], { encoding: 'utf8' });
   if (cc.status !== 0) {
     rmSync(dir, { recursive: true, force: true });
     return Promise.resolve({ changes: [], error: `gcc: ${cc.stderr}` });
@@ -32,7 +36,7 @@ export function gdbChanges(source, stdin = '') {
   return new Promise((res) => {
     const p = spawn('gdb', ['-batch', '-nx', '-x', SCRIPT, '--args', join(dir, 'a.out')], {
       cwd: dir,
-      env: { ...process.env, TRACE_SRC: 'main.c', TRACE_STDIN: join(dir, 'stdin.txt'), TRACE_OUT: join(dir, 'out.json') },
+      env: { ...process.env, TRACE_SRC: file, TRACE_STDIN: join(dir, 'stdin.txt'), TRACE_OUT: join(dir, 'out.json') },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     let err = '';

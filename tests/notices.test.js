@@ -31,6 +31,18 @@ for (const f of files) {
   });
 }
 
+// C++（ADR-009）：C++ のケース・サンプルの注意を、g++ -Wall の警告と比べる
+const cppFiles = ['tests/cpp-cases', 'samples/cpp'].filter(d => existsSync(join(ROOT, d)))
+  .flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.cpp')).sort().map(f => `${d}/${f}`));
+for (const f of cppFiles) {
+  test(`注意が g++ の警告と同じ：${f}`, () => {
+    const src = readFileSync(join(ROOT, f), 'utf8');
+    const gpp = gccCompileWarnings(src, ['-Wall'], { cpp: true }).filter(w => IMPLEMENTED.has(w.flag)).map(w => `${w.line} ${w.message}`).sort();
+    const ours = collectNotices(check(parse(src, { lang: 'cpp' }))).map(n => `${n.line} ${n.en}`).sort();
+    assert.deepEqual(ours, gpp);
+  });
+}
+
 for (const f of readdirSync(join(ROOT, 'tests/notices')).filter(x => x.endsWith('.c')).sort()) {
   test(`注意のあるプログラムは止めずに実行し、出力は gcc と同じ：${f}`, () => {
     const src = readFileSync(join(ROOT, 'tests/notices', f), 'utf8');

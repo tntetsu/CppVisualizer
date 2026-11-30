@@ -52,6 +52,23 @@ for (const [k, [size, signed, rank]] of Object.entries(INT_INFO)) {
 T.float = Object.freeze(new CType('float', { size: 4, align: 4, floating: true, name: 'float' }));
 T.double = Object.freeze(new CType('double', { size: 8, align: 8, floating: true, name: 'double' }));
 T.void = Object.freeze(new CType('void', { size: 1, align: 1, name: 'void' }));
+// C++ の入出力のストリーム（ADR-009）：cout・cerr は ostream、cin は istream、endl は書き方の指定（manipulator）
+T.ostream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::ostream', dir: 'out' }));
+T.istream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::istream', dir: 'in' }));
+T.manip = Object.freeze(new CType('manip', { size: 8, align: 8, name: 'std::ostream& (*)(std::ostream&)' }));
+export const isStream = (t) => t?.kind === 'stream';
+
+const refCache = new Map();
+/** C++ の参照の型（int &・const int &。ADR-009 の追記 5a）。大きさは参照する型と同じ（sizeof(r) は sizeof(int)） */
+export function ref(to, isConst = false) {
+  const key = to;
+  let m = refCache.get(key);
+  if (!m) refCache.set(key, (m = {}));
+  const k = isConst ? 'c' : 'm';
+  if (!m[k]) m[k] = Object.freeze(new CType('ref', { to, isConst, size: to.size, align: to.align }));
+  return m[k];
+}
+export const isRef = (t) => t?.kind === 'ref';
 
 const ptrCache = new WeakMap();
 /** to を指すポインタの型 */
@@ -159,6 +176,7 @@ export function typeName(t, name = '') {
     case 'array': return typeName(t.of, `${name}[${t.length ?? ''}]`);
     case 'func': return typeName(t.ret, `${name}(${t.params.map(p => typeName(p)).join(', ')}${t.variadic ? ', ...' : ''})`);
     case 'struct': return `${t.alias ?? (t.tag ? `struct ${t.tag}` : 'struct {...}')}${inner(name)}`;
+    case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
     default: return `${t.name}${inner(name)}`;
   }
 }

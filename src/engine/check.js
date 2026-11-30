@@ -12,7 +12,7 @@
 import { CCompileError } from './errors.js';
 import {
   T, ptr, func, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
-  promote, usualArith, typeName, gccTypeName, sameType,
+  promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -67,12 +67,26 @@ class Checker {
     for (const [name, value] of this.ast.enumConsts) this.globals.set(name, { kind: 'enum', type: T.int, value });
     // 関数は、定義より前で使ってよい（プロトタイプがなくても）。Phase 2 で、宣言の前の呼び出しの扱いを gcc に合わせる
     for (const item of this.ast.body) {
+      if (this.ast.lang === 'cpp') {
+        // C++：同じ名前の関数を、引数の型を変えて何度も宣言・定義できる（多重定義。ADR-009 の追記 5a）
+        if (item.type === 'FunctionPrototypes') for (const pr of item.prototypes) this.addOverload(pr, false);
+        if (item.type === 'FunctionDeclaration') this.addOverload(item, true);
+        continue;
+      }
       if (item.type === 'FunctionPrototypes') {
         for (const pr of item.prototypes) if (!this.globals.has(pr.id.name)) this.globals.set(pr.id.name, { kind: 'func', type: pr.ctype, defined: false });
       }
       if (item.type === 'FunctionDeclaration') {
         if (this.globals.get(item.id.name)?.defined) throw this.error(`関数 ${item.id.name} の定義が 2 つあります`, item, `redefinition of '${item.id.name}'`);
         this.globals.set(item.id.name, { kind: 'func', type: item.ctype, defined: true, node: item });
+      }
+    }
+    // 多重定義した関数は、引数の型を含めた鍵で区別する（実行の関数の表・呼び出し）。1 つだけなら名前のまま
+    for (const info of this.globals.values()) {
+      if (info.kind !== 'func' || !info.overloads) continue;
+      for (const ov of info.overloads) {
+        ov.key = info.overloads.length > 1 ? `${ov.node.id.name}(${ov.type.params.map(p => typeName(p)).join(', ')})` : ov.node.id.name;
+        for (const n of ov.nodes) n.key = ov.key;
       }
     }
     for (const item of this.ast.body) {
@@ -87,7 +101,69 @@ class Checker {
     if (main.type.ret !== T.int) throw this.error('main 関数は int を返す関数にします（int main(void) と書き、終わりに return 0; を書きます）', main.node, "return type of 'main' is not 'int'");
   }
 
+  /** C++ の関数の宣言・定義を、同じ名前の関数の組（多重定義）に足す */
+  addOverload(node, defined) {
+    const name = node.id.name;
+    let info = this.globals.get(name);
+    if (info && info.kind !== 'func') throw this.error(`${name} はすでに宣言されています`, node, `'${name}' redeclared as different kind of entity`);
+    if (!info) this.globals.set(name, (info = { kind: 'func', type: node.ctype, defined: false, overloads: [] }));
+    const same = info.overloads.find(ov => ov.type.params.length === node.ctype.params.length
+      && ov.type.params.every((p, i) => sameType(p, node.ctype.params[i])));
+    const sig = `${name}(${node.ctype.params.map(p => gccTypeName(p)).join(', ')})`;
+    if (same) {
+      if (!sameType(same.type.ret, node.ctype.ret)) {
+        throw this.error(`関数 ${name} は、引数が同じで戻り値の型が違う宣言があります（戻り値の型だけでは区別できません）`, node,
+          `ambiguating new declaration of '${gccTypeName(node.ctype.ret)} ${sig}'`);
+      }
+      if (defined && same.defined) throw this.error(`関数 ${name} の定義が 2 つあります`, node, `redefinition of '${gccTypeName(node.ctype.ret)} ${sig}'`);
+      same.nodes.push(node);
+      if (defined) { same.defined = true; same.node = node; }
+    } else {
+      info.overloads.push({ type: node.ctype, defined, node, nodes: [node] });
+    }
+    if (defined) info.defined = true;
+    if (name === 'main' && defined) info.node = node;
+  }
+
+  /**
+   * 多重定義した関数のうち、引数に合うものを選ぶ（ADR-009 の追記 5a）。g++ と同じ考え方で、引数ごとに
+   * 完全に一致（0）・格上げ（1：char・short・bool → int、float → double）・変換（2）を比べ、どの引数でも負けず、
+   * どれかで勝つものを選ぶ。合うものがない・1 つに決まらないときは g++ と同じ文面で止める
+   */
+  resolveOverload(e, info) {
+    for (const a of e.arguments) if (a.ctype === undefined) this.expr(a);
+    const argText = e.arguments.map(a => (a.isString ? 'const char*' : a.lvalue && !isArray(a.ctype) ? `${gppTypeName(a.ctype)}&` : gppTypeName(decay(a.ctype)))).join(', ');
+    const viable = [];
+    for (const ov of info.overloads) {
+      const ps = ov.type.params;
+      if (ps.length !== e.arguments.length) continue;
+      const ranks = e.arguments.map((a, i) => convRank(a, ps[i]));
+      if (ranks.every(r => r < Infinity)) viable.push({ ov, ranks });
+    }
+    if (!viable.length) {
+      throw this.error(`関数 ${e.callee.name} に、引数（${argText}）に合うものがありません`, e, `no matching function for call to '${e.callee.name}(${argText})'`);
+    }
+    const better = (x, y) => x.ranks.every((r, i) => r <= y.ranks[i]) && x.ranks.some((r, i) => r < y.ranks[i]);
+    const best = viable.filter(x => viable.every(y => y === x || better(x, y)));
+    // ポインタと整数の間の変換（順位 3）しかない候補：g++ は選んだうえで、できない変換として知らせる
+    const bad = best.length === 1 ? best[0].ranks.findIndex(r => r === 3) : -1;
+    if (bad >= 0) {
+      const a = e.arguments[bad], p = best[0].ov.type.params[bad];
+      const from = a.isString ? 'const char*' : gppTypeName(decay(a.ctype));
+      throw this.error(`${from} の値は ${typeName(p)} に変換できません（関数 ${e.callee.name} の ${bad + 1} 番目の引数）`, a, `invalid conversion from '${from}' to '${gppTypeName(p)}' [-fpermissive]`);
+    }
+    if (best.length !== 1) {
+      throw this.error(`関数 ${e.callee.name} の呼び出しで、どの ${e.callee.name} を呼ぶか決まりません（引数の型を合わせます）`, e, `call of overloaded '${e.callee.name}(${argText})' is ambiguous`);
+    }
+    return best[0].ov;
+  }
+
   functionDef(fn) {
+    if (isRef(fn.returnType)) {
+      const err = this.error('参照を返す関数は、まだ対応していません', fn, 'functions returning references are not supported yet');
+      err.unsupported = true;
+      throw err;
+    }
     this.fn = fn;
     this.scopes.push(new Map());
     for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam }, p);
@@ -108,6 +184,11 @@ class Checker {
       // スコープ → 関数 → 構文木をたどる）
       d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
       this.declare(d.id.name, d.binding, d);
+      if (isRef(d.ctype)) {
+        if (!d.init) throw this.error(`参照 ${d.id.name} には、宣言のときに結び付ける変数を書きます（int &${d.id.name} = x;）`, d, `'${d.id.name}' declared as reference but not initialized`);
+        d.init.refBind = this.bindRef(d.init, d.ctype, d.init);
+        continue;
+      }
       if (d.init) this.initializer(d.init, d.ctype, d);
     }
   }
@@ -212,6 +293,7 @@ class Checker {
   cond(e) {
     const t = this.rvalue(e);
     this.sequence(e);
+    if (isStream(t)) return;   // while (cin >> x)：ストリームが失敗していなければ真（ADR-009）
     if (!isScalar(t)) throw this.error('条件には数かポインタを書きます', e, 'used struct type value where scalar is required');
   }
 
@@ -268,7 +350,8 @@ class Checker {
         case 'UnaryExpression': return e.operator === '&' ? place(e.argument) : val(e.argument);
         case 'UpdateExpression': return write(e, e.argument, none());
         case 'AssignmentExpression': return write(e, e.left, val(e.right));
-        case 'BinaryExpression': return unseq(e, val(e.left), val(e.right));
+        // ストリームの << と >> は、C++17 から左から順（cout << i++ << i は決まっている）
+        case 'BinaryExpression': return e.stream ? union(val(e.left), val(e.right)) : unseq(e, val(e.left), val(e.right));
         case 'MemberExpression': return e.computed ? unseq(e, val(e.object), val(e.property)) : val(e.object);
         case 'CastExpression': return val(e.argument);
         case 'LogicalExpression': return union(val(e.left), val(e.right));
@@ -305,6 +388,11 @@ class Checker {
   convertible(e, to, at, what, arg) {
     const from = decay(e.ctype);
     if (isArray(e.ctype) && !e.isString) e.showDecayed = true;   // 先頭の要素へのポインタとして見せる（ADR-006）
+    if (isPointer(to) && isPointer(from) && isVoid(from.to) && !isVoid(to.to) && this.ast.lang === 'cpp') {
+      // C++ では void * から別のポインタへは、暗黙に変換できない（(int *)malloc(…) と書く。ADR-009 の追記 5a）
+      throw this.error(`void * の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません（C++ では (${typeName(to)})malloc(…) のように型を書きます。new を使うこともできます）`, at,
+        `invalid conversion from 'void*' to '${gppTypeName(to)}' [-fpermissive]`);
+    }
     if (isPointer(to) && isPointer(from) && isVoid(from.to)) {
       // void * → T *：malloc などの戻り値なら、確保する領域の型にする（memory.js）
       let c = e;
@@ -361,7 +449,11 @@ class Checker {
         if (e.isString) e.lvalue = true;
         return e.ctype;
       case 'Identifier': {
-        const info = this.lookup(e.name);
+        const info = e.std ? null : this.lookup(e.name);
+        if (this.ast.lang === 'cpp' && !info) {
+          const st = this.stdName(e);
+          if (st) return st;
+        }
         if (!info) {
           if (BUILTIN_SIGS[e.name]) return this.builtinType(e);
           if (UNSUPPORTED_LIBRARY.has(e.name)) {
@@ -375,6 +467,7 @@ class Checker {
         if (info.kind === 'func') { e.funcName = e.name; return info.type; }
         e.binding = info;   // どの宣言の名前か（notices.js が使う）
         e.lvalue = true;
+        if (isRef(info.type)) { e.refVar = true; return info.type.to; }
         return info.type;
       }
       case 'MemberExpression': {
@@ -408,6 +501,27 @@ class Checker {
         return f.type;
       }
       case 'CallExpression': return this.call(e);
+      case 'NewExpression': {
+        // new T・new T(値)・new T[n]（ADR-009 の追記 5a）
+        const t = e.allocType;
+        if (isVoid(t)) throw this.error('void の領域は new で作れません', e, "invalid use of 'void'");
+        if (e.count) {
+          const ct = this.rvalue(e.count);
+          if (!isInteger(ct)) throw this.error('new T[n] の n には整数を書きます', e.count, `size in array new must have integral type`);
+        }
+        if (e.init) {
+          if (e.init.length > 1 || (e.init.length === 1 && !isArith(t) && !isPointer(t))) {
+            throw this.error('new T(値) の値は 1 つだけ書けます（数・ポインタの型）', e, 'new initializer expression list treated as compound expression');
+          }
+          if (e.init.length === 1) { this.rvalue(e.init[0]); this.convertible(e.init[0], t, e.init[0], 'init'); }
+        }
+        return ptr(t);
+      }
+      case 'DeleteExpression': {
+        const t = this.rvalue(e.argument);
+        if (!isPointer(t)) throw this.error('delete には、new で確保した領域を指すポインタを渡します', e, `type '${gppTypeName(t)}' argument given to 'delete', expected pointer`);
+        return T.void;
+      }
       case 'UnaryExpression': {
         const op = e.operator;
         if (op === '&') {
@@ -447,7 +561,9 @@ class Checker {
         return lt;
       }
       case 'BinaryExpression': {
-        const a = this.rvalue(e.left), b = this.rvalue(e.right);
+        const a = this.rvalue(e.left);
+        if (isStream(a) && (e.operator === '<<' || e.operator === '>>')) return this.streamOp(e, a);
+        const b = this.rvalue(e.right);
         return this.binaryType(e.operator, a, b, e);
       }
       case 'LogicalExpression': {
@@ -529,6 +645,66 @@ class Checker {
     throw bad();
   }
 
+  /**
+   * 参照 r（型 rt）を式 e に結び付けられるか（ADR-009 の追記 5a）。'lvalue'（変数そのものに結び付ける）か
+   * 'temp'（const の参照：式の結果を入れた一時的な場所に結び付ける）を返す。e の型はもう求めてある
+   */
+  bindRef(e, rt, at) {
+    if (e.ctype === undefined) this.expr(e);
+    this.sequence(e);
+    const to = rt.to, from = e.ctype;
+    if (e.lvalue && !isArray(from) && sameType(from, to)) return 'lvalue';
+    const g = (t) => gppTypeName(t);
+    if (!rt.isConst) {
+      throw this.error(e.lvalue
+        ? `${typeName(rt)} の参照は、${typeName(to)} の変数にしか結び付けられません（${typeName(from)} の値です）`
+        : `${typeName(rt)} の参照は、変数に結び付けます（式の結果には結び付けられません。const ${typeName(to)} & なら結び付けられます）`, at,
+        `cannot bind non-const lvalue reference of type '${g(to)}&' to ${e.lvalue ? 'a value' : 'an rvalue'} of type '${g(decay(from))}'`);
+    }
+    this.convertible(e, to, at, 'init');
+    return 'temp';
+  }
+
+  /** C++ の標準ライブラリの名前（cout・cin・cerr・endl）。using namespace std; か std:: が要る（ADR-009） */
+  stdName(e) {
+    const STREAMS = { cout: T.ostream, cerr: T.ostream, cin: T.istream, endl: T.manip };
+    if (!(e.name in STREAMS)) {
+      if (e.std) throw this.error(`std::${e.name} は標準ライブラリにありません（まだ対応していません）`, e, `'${e.name}' is not a member of 'std'`);
+      return null;
+    }
+    if (!e.std && !this.ast.usingStd) {
+      throw this.error(`${e.name} を使うには、std::${e.name} と書くか、using namespace std; を書きます`, e, `'${e.name}' was not declared in this scope`);
+    }
+    if (!this.ast.includes.includes('iostream')) {
+      throw this.error(`${e.name} を使うには #include <iostream> が必要です`, e, e.std ? `'${e.name}' is not a member of 'std'` : `'${e.name}' was not declared in this scope`);
+    }
+    e.stream = e.name;
+    return STREAMS[e.name];
+  }
+
+  /** ストリームの << と >>（cout << x・cin >> x）。式の値はストリーム（ADR-009） */
+  streamOp(e, s) {
+    if (s.dir === 'out' && e.operator === '<<') {
+      const b = this.rvalue(e.right);
+      if (!isArith(b) && !isPointer(b) && b !== T.manip) {
+        throw this.error(`${typeName(b)} の値は cout に書けません`, e, `no match for 'operator<<' (operand types are 'std::ostream' {aka 'std::basic_ostream<char>'} and '${gppTypeName(b)}')`);
+      }
+      e.stream = 'out';
+      return s;
+    }
+    if (s.dir === 'in' && e.operator === '>>') {
+      const b = this.expr(e.right);
+      const charArray = isArray(b) && isCharType(b.of);
+      if (!e.right.lvalue || !(isArith(b) || charArray) || b === T.bool) {
+        throw this.error('cin >> のあとには、値を入れる変数を書きます', e, `no match for 'operator>>' (operand types are 'std::istream' {aka 'std::basic_istream<char>'} and '${gppTypeName(b)}')`);
+      }
+      e.stream = 'in';
+      return s;
+    }
+    throw this.error(`${s.dir === 'out' ? 'cout には <<' : 'cin には >>'} を使います`, e,
+      `no match for 'operator${e.operator}' (operand types are '${s.name}' and '${typeName(this.rvalue(e.right))}')`);
+  }
+
   builtinType(e) {
     e.builtin = e.name;
     const s = BUILTIN_SIGS[e.name];
@@ -541,13 +717,22 @@ class Checker {
 
   call(e) {
     if (e.callee.type !== 'Identifier') throw this.error('関数の名前を呼び出してください（関数へのポインタはまだ対応していません）', e, 'called object is not a function or function pointer');
-    const ft = this.expr(e.callee);
+    let ft = this.expr(e.callee);
+    const finfo = e.callee.funcName ? this.lookup(e.callee.name) : null;
+    // 同じ名前の関数が 2 つ以上のときだけ選ぶ（1 つなら、g++ と同じく、その関数への渡し方の誤りとして知らせる）
+    if (finfo?.overloads?.length > 1) {
+      const ov = this.resolveOverload(e, finfo);
+      ft = e.callee.ctype = ov.type;
+      e.callee.fnKey = ov.key;
+    }
     if (!isFunc(ft)) throw this.error(`${e.callee.name} は関数ではありません`, e, `called object '${e.callee.name}' is not a function or function pointer`);
     const n = e.arguments.length, np = ft.params.length;
     if (n < np || (n > np && !ft.variadic)) {
       throw this.error(`関数 ${e.callee.name} の引数の数が合いません（${np} 個のところに ${n} 個）`, e, `too ${n < np ? 'few' : 'many'} arguments to function '${e.callee.name}'`);
     }
     e.arguments.forEach((a, i) => {
+      // 参照の引数：呼び出し元の場所に結び付ける（配列を先頭のポインタにしない）
+      if (i < np && isRef(ft.params[i])) { this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: e.callee.name });
@@ -557,6 +742,35 @@ class Checker {
     if (ff && e.arguments[ff.fmt]?.isString) this.formatArgs(e, ff);
     return ft.ret;
   }
+}
+
+/**
+ * 引数 a を引数の型 p に渡すときの順位（多重定義の選び方。0：完全に一致、1：格上げ、2：変換、Infinity：渡せない）
+ */
+function convRank(a, p) {
+  const at = a.ctype;
+  if (isRef(p)) {
+    if (a.lvalue && !isArray(at) && sameType(at, p.to)) return 0;
+    if (!p.isConst) return Infinity;
+    return convRank({ ...a, lvalue: false }, p.to);
+  }
+  const from = decay(at);
+  if (sameType(from, p)) return 0;
+  if (isArith(from) && isArith(p)) {
+    if (p === T.int && isInteger(from) && from.rank < T.int.rank) return 1;   // bool・char・short → int
+    if (p === T.double && from === T.float) return 1;
+    return 2;
+  }
+  if (isPointer(p) && isPointer(from) && (isVoid(p.to) || sameType(p.to, from.to))) return 2;
+  if (isPointer(p) && isInteger(from) && isNullConstant(a)) return 2;
+  if (p === T.bool && isPointer(from)) return 2;
+  if ((isPointer(from) && isInteger(p)) || (isInteger(from) && isPointer(p))) return 3;   // g++ は -fpermissive の候補にする
+  return Infinity;
+}
+
+/** g++ の診断の型の書き方（int*・const char*。ポインタの * の前に空白を置かない） */
+export function gppTypeName(t) {
+  return gccTypeName(t).replace(/ \*/g, '*');
 }
 
 /** ヌルポインタの定数（0・NULL）か */

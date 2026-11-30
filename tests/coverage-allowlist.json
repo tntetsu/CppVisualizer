@@ -15,10 +15,6 @@
     {
       "code": "throw bad();",
       "why": "binaryType の終わり。パーサーが作る 2 項演算子は、上の case ですべて扱っている（守りの行）"
-    },
-    {
-      "code": "return none();",
-      "why": "sequence の val の終わり。式の種類は上の case ですべて扱っている（{ … } の初期化子には sequence を呼ばない）。守りの行"
     }
   ],
   "src/engine/format.js": [
@@ -121,6 +117,16 @@
     {
       "code": "return false;",
       "why": "sameType の終わり（種類が同じで、同じオブジェクトでない基本の型・構造体）。基本の型は 1 つずつしか作らず、構造体は同じタグなら同じオブジェクトなので、比べる所では来ない（守りの行）"
+    }
+  ],
+  "src/engine/iostream.js": [
+    {
+      "code": "return enc(String(v));",
+      "why": "cout << に書ける型（数・bool・char・ポインタ・endl）は上ですべて扱い、ほかの型は静的な検査（streamOp）が先に止める（守りの行）"
+    },
+    {
+      "code": "return { ok: false };",
+      "why": "cin >> で読める型（数・char・char の配列）は上ですべて扱い、ほかの型は静的な検査（streamOp）が先に止める（守りの行）"
     }
   ]
 }

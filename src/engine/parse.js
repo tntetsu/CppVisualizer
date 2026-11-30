@@ -16,7 +16,8 @@ import { parser as cppParser } from '@lezer/cpp';
 import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
-import { T, CType, ptr, array, func, struct, defineStruct, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
+import { CChar } from './memory.js';
+import { T, CType, ptr, ref, isRef, array, func, struct, defineStruct, isArray, isFunc, isInteger, isWide, typeName } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -54,6 +55,19 @@ const HEADER_MACROS = {
 };
 /** 対応している標準のヘッダー */
 export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h']);
+/**
+ * C++ で対応しているヘッダー（ADR-009）。C のヘッダーの C++ の名前（<cstdio>）は、C のヘッダーと同じ関数・マクロにする。
+ * C++ では NULL は 0（void * から別のポインタへは、暗黙に変換できないので）
+ */
+export const CPP_HEADERS = {
+  iostream: null, string: null,
+  cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
+  cctype: 'ctype.h', ctime: 'time.h',
+  'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
+  'stddef.h': 'stddef.h', 'ctype.h': 'ctype.h', 'time.h': 'time.h',
+};
+/** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
+export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 
 const TYPE_WORDS = new Set(['void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned', '_Bool', 'const', 'volatile', 'struct', 'union', 'enum']);
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|=']);
@@ -74,9 +88,11 @@ const STATEMENT_TYPES = new Set([
 
 /** 読むときの状態（typedef の名前・構造体のタグ・列挙の定数・マクロ） */
 class Ctx {
-  constructor(src, pm) {
+  constructor(src, pm, lang = 'c') {
     this.src = src;
     this.pm = pm;
+    this.lang = lang;
+    this.usingStd = false;     // using namespace std;（C++）
     this.typedefs = new Map();
     this.structs = new Map();
     this.enumConsts = new Map();
@@ -108,7 +124,13 @@ class Ctx {
 
   include(header) {
     this.includes.add(header);
-    for (const [k, v] of Object.entries(HEADER_MACROS[header] ?? {})) if (!this.macros.has(k)) this.defineMacro(k, null, v, 0);
+    for (const [k, v] of Object.entries(HEADER_MACROS[header] ?? {})) {
+      if (this.macros.has(k)) continue;
+      // C++ では NULL は 0（void * は別のポインタに暗黙に変換できない）。bool・true・false は言語の語
+      if (this.lang === 'cpp' && k === 'NULL') { this.defineMacro(k, null, '0', 0); continue; }
+      if (this.lang === 'cpp' && header === 'stdbool.h') continue;
+      this.defineMacro(k, null, v, 0);
+    }
   }
 
   /** src の [from, to) の字句（マクロを展開したもの） */
@@ -246,7 +268,12 @@ class ExprParser {
   /** ( の次が型の名前か（キャスト・sizeof(型)） */
   typeAhead(k = 1) {
     const tk = this.peek(k);
-    return !!tk && tk.t === 'id' && (TYPE_WORDS.has(tk.v) || this.ctx.isTypeName(tk.v));
+    return !!tk && tk.t === 'id' && (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v));
+  }
+
+  /** 型の語（int・struct など。C++ では bool も） */
+  isTypeWord(v) {
+    return TYPE_WORDS.has(v) || (this.ctx.lang === 'cpp' && v === 'bool');
   }
 
   parseUnary() {
@@ -271,6 +298,30 @@ class ExprParser {
         const argument = this.parseUnary();
         return this.node('UpdateExpression', tk.from, argument.range[1], { operator: tk.v, prefix: true, argument });
       }
+    }
+    if (this.ctx.lang === 'cpp' && tk.t === 'id' && tk.v === 'new') {
+      // new T・new T(値)・new T[n]（ADR-009 の追記 5a）
+      this.next();
+      const allocType = this.parseTypeName({ noArray: true });
+      let count = null, init = null, to = this.toks[this.i - 1].to;
+      if (this.at('[')) {
+        this.next();
+        count = this.parseExpr(1);
+        to = this.expect(']').to;
+      } else if (this.at('(')) {
+        this.next();
+        init = [];
+        if (!this.at(')')) do init.push(this.parseExpr(2)); while (this.at(',') && this.next());
+        to = this.expect(')').to;
+      }
+      return this.node('NewExpression', tk.from, to, { allocType, count, init });
+    }
+    if (this.ctx.lang === 'cpp' && tk.t === 'id' && tk.v === 'delete') {
+      this.next();
+      let isArray = false;
+      if (this.at('[')) { this.next(); this.expect(']'); isArray = true; }
+      const argument = this.parseUnary();
+      return this.node('DeleteExpression', tk.from, argument.range[1], { isArray, argument });
     }
     if (tk.t === 'id' && tk.v === 'sizeof') {
       this.next();
@@ -323,12 +374,23 @@ class ExprParser {
     const tk = this.next();
     switch (tk.t) {
       case 'id':
-        if (TYPE_WORDS.has(tk.v) || this.ctx.isTypeName(tk.v)) {
+        if (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v)) {
           // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
           if (this.at('(') && this.peek(1)?.v === '*') {
             throw this.ctx.unsupported('かっこの付いた宣言（配列へのポインタ int (*p)[3]・関数へのポインタ）', tk.from, 'parenthesized declarators');
           }
           throw this.ctx.syntaxError(`型の名前 ${tk.v} は、ここには書けません`, tk.from, `expected expression before '${tk.v}'`);
+        }
+        if (this.ctx.lang === 'cpp') {
+          if (tk.v === 'true' || tk.v === 'false') return this.node('Literal', tk.from, tk.to, { value: tk.v === 'true', raw: tk.v, ctype: T.bool });
+          if (tk.v === 'nullptr') return this.node('Literal', tk.from, tk.to, { value: 0, raw: tk.v, ctype: T.int, isNullptr: true });
+          // std::cout（名前空間 std の名前）
+          if (tk.v === 'std' && this.at('::')) {
+            this.next();
+            const name = this.next();
+            if (name?.t !== 'id') throw this.ctx.syntaxError('std:: のあとに名前が必要です', tk.to, "expected unqualified-id before ';' token");
+            return this.node('Identifier', tk.from, name.to, { name: name.v, std: true });
+          }
         }
         return this.node('Identifier', tk.from, tk.to, { name: tk.v });
       case 'num': return this.numberLiteral(tk);
@@ -370,7 +432,9 @@ class ExprParser {
     let v = 0;
     for (const c of codes) v = ((v << 8) | c) | 0;
     if (codes.length === 1) v = (codes[0] << 24) >> 24;
-    return this.node('Literal', tk.from, tk.to, { value: v, raw: tk.v, ctype: T.int, isChar: true });
+    // C++ では 'a' の型は char（cout << 'a' は文字を書く）。2 文字以上は int のまま
+    const ctype = this.ctx.lang === 'cpp' && codes.length === 1 ? T.char : T.int;
+    return this.node('Literal', tk.from, tk.to, { value: ctype === T.char ? new CChar(v) : v, raw: tk.v, ctype, isChar: true });
   }
 
   numberLiteral(tk) {
@@ -407,9 +471,9 @@ class ExprParser {
   }
 
   /** 型の名前（キャスト・sizeof の中）：int・unsigned long・struct Node *・int [3]・char ** */
-  parseTypeName() {
+  parseTypeName({ noArray = false } = {}) {
     const words = [];
-    while (this.peek()?.t === 'id' && (TYPE_WORDS.has(this.peek().v) || (!words.some(w => w.t === 'base') && this.ctx.isTypeName(this.peek().v)))) {
+    while (this.peek()?.t === 'id' && (this.isTypeWord(this.peek().v) || (!words.some(w => w.t === 'base') && this.ctx.isTypeName(this.peek().v)))) {
       const w = this.next();
       if (w.v === 'struct' || w.v === 'enum' || w.v === 'union') {
         const tag = this.peek();
@@ -429,7 +493,7 @@ class ExprParser {
       type = ptr(type);
     }
     const dims = [];
-    while (this.at('[')) {
+    while (!noArray && this.at('[')) {
       this.next();
       const e = this.parseExpr(1);
       this.expect(']');
@@ -474,6 +538,11 @@ function tagType(ctx, kw, tag, pos) {
   let st = ctx.structs.get(tag);
   if (!st) {
     st = struct(tag);
+    // C++：struct Point の Point だけで型の名前になる（型の書き方も Point。ADR-009 の追記 5a）
+    if (ctx.lang === 'cpp') {
+      st.alias = tag;
+      if (!ctx.typedefs.has(tag)) ctx.typedefs.set(tag, st);
+    }
     ctx.structs.set(tag, st);
   }
   return st;
@@ -538,7 +607,7 @@ function constValue(ctx, e) {
     '<': (a, b) => BigInt(a < b), '>': (a, b) => BigInt(a > b), '<=': (a, b) => BigInt(a <= b), '>=': (a, b) => BigInt(a >= b),
     '==': (a, b) => BigInt(a === b), '!=': (a, b) => BigInt(a !== b), '&&': (a, b) => BigInt(!!a && !!b), '||': (a, b) => BigInt(!!a || !!b) };
   switch (e.type) {
-    case 'Literal': return isInteger(e.ctype) ? BigInt(e.value) : null;
+    case 'Literal': return isInteger(e.ctype) ? BigInt(e.value instanceof CChar ? e.value.code : e.value) : null;
     case 'Identifier': return ctx.enumConsts.has(e.name) ? BigInt(ctx.enumConsts.get(e.name)) : null;
     case 'SizeofExpression': {
       const t = e.argType ?? staticTypeOf(e.argument);
@@ -676,7 +745,7 @@ export function parse(source, { lang = 'c' } = {}) {
   const masked = lang === 'c' ? maskCppKeywords(source) : source;
   const cppTree = cppParser.parse(masked);
   const pm = positionMapper(source);
-  const ctx = new Ctx(source, pm);
+  const ctx = new Ctx(source, pm, lang);
 
   // 字句の誤り（閉じていない文字列など）を先に見る（`@lezer/cpp` はその先を誤って読むので）
   try { tokenize(source); } catch (e) {
@@ -708,7 +777,7 @@ export function parse(source, { lang = 'c' } = {}) {
   for (const n of kids(tree.topNode)) body.push(...conv.top(n));
   return {
     type: 'Program', body, loc: { line: 1, column: 1 }, end: null, range: [0, source.length], source,
-    includes: [...ctx.includes], structs: ctx.structs, enumConsts: ctx.enumConsts, lang,
+    includes: [...ctx.includes], structs: ctx.structs, enumConsts: ctx.enumConsts, lang, usingStd: ctx.usingStd,
   };
 }
 
@@ -726,6 +795,7 @@ class Converter {
       case 'StructSpecifier': case 'EnumSpecifier': this.baseType([n]); return [];
       case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', n.from, 'unions');
       case ';': return [];
+      case 'UsingDeclaration': this.using(n); return [];
     }
     if (n.name.startsWith('Preproc')) { this.preproc(n); return []; }
     // x = 3;（関数の外の代入）：gcc は型のない宣言（int x = 3）と読んで警告する（gcc 14 からはエラー）
@@ -734,11 +804,24 @@ class Converter {
       /^\s*[A-Za-z_]\w*\s*=[^=]/.test(src) ? 'data definition has no type or storage class' : 'expected declaration');
   }
 
+  /** using namespace std;（C++。ほかの using はまだ） */
+  using(n) {
+    const ctx = this.ctx;
+    if (/^using\s+namespace\s+std\s*;$/.test(text(ctx, n).trim())) { ctx.usingStd = true; return; }
+    throw ctx.unsupported(`using（${text(ctx, n).trim()}）`, n.from, `this using-declaration`);
+  }
+
   preproc(n) {
     const ctx = this.ctx;
     const line = text(ctx, n).trim();
     let m;
     if ((m = line.match(/^#\s*include\s*<([^>]+)>/))) {
+      if (ctx.lang === 'cpp') {
+        if (!(m[1] in CPP_HEADERS)) throw ctx.unsupported(`ヘッダー <${m[1]}>`, n.from, `the header <${m[1]}>`);
+        ctx.includes.add(m[1]);
+        if (CPP_HEADERS[m[1]]) ctx.include(CPP_HEADERS[m[1]]);
+        return;
+      }
       if (!KNOWN_HEADERS.has(m[1])) throw ctx.unsupported(`ヘッダー <${m[1]}>`, n.from, `the header <${m[1]}>`);
       ctx.include(m[1]);
       return;
@@ -794,6 +877,8 @@ class Converter {
         default: throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, s)}）`, s.from, `expected declaration specifiers before '${text(ctx, s)}'`);
       }
     }
+    // const の有無（参照の宣言が使う。const int &r は式の結果にも結び付けられる。ADR-009 の追記 5a）
+    this.lastConst = specs.some(s => text(ctx, s) === 'const' || (s.name === 'TypeQualifier' && text(ctx, s) === 'const'));
     return specifierType(ctx, words, specs[0]?.from ?? 0);
   }
 
@@ -892,7 +977,14 @@ class Converter {
         return { ...r, params, variadic, plist };
       }
       case 'ParenthesizedDeclarator': throw ctx.unsupported('かっこの付いた宣言子（関数へのポインタなど）', d.from, 'parenthesized declarators');
-      case 'ReferenceDeclarator': throw ctx.syntaxError('C では参照（&）は使えません', d.from, "expected identifier or '(' before '&' token");
+      case 'ReferenceDeclarator': {
+        if (ctx.lang !== 'cpp') throw ctx.syntaxError('C では参照（&）は使えません', d.from, "expected identifier or '(' before '&' token");
+        if (isRef(base)) throw ctx.syntaxError('参照の参照は作れません', d.from, 'cannot declare reference to reference');
+        // const int &r（const の付いた型への参照）は、値（式の結果）にも結び付けられる
+        const r = ref(base, this.lastConst);
+        const inner = kids(d).find(k => this.isDeclarator(k));
+        return inner ? this.declarator(inner, r) : { name: null, type: r, nameNode: null };
+      }
       case 'InitDeclarator': return this.declarator(kids(d)[0], base);
     }
     throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected identifier or '(' before '${text(ctx, d)}'`);
@@ -926,7 +1018,7 @@ class Converter {
   functionDef(n) {
     const ctx = this.ctx;
     const ks = kids(n);
-    const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator'].includes(k.name));
+    const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator', 'ReferenceDeclarator'].includes(k.name));
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
     // f(void) { … }（戻り値の型がない）：C89 では int とみなしたが、C99 からは誤り（gcc 14 からはエラー）
