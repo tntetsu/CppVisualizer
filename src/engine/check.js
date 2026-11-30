@@ -145,6 +145,44 @@ class Checker {
     return null;
   }
 
+  /**
+   * 演算子の多重定義（Phase 7c。ADR-012）：オペランドにクラスのオブジェクトがあれば、operator+ などの関数の呼び出しにする。
+   * 左のオペランドのクラスのメンバー関数（オペランドより引数が 1 つ少ない）を先に、なければふつうの関数を探す。
+   * クラスのオブジェクトがなければ null（ふつうの演算子）。合う関数がなければ g++ と同じ文面で止める
+   */
+  operatorCall(e, op, operands) {
+    const name = `operator${op}`;
+    const types = operands.map(o => decay(o.ctype));
+    const isCls = (t) => isStruct(t) && !!t.cls;
+    if (!types.some(isCls)) return null;
+    const tryPick = (args, ovs) => { try { return this.pickOverload(args, ovs, name, e); } catch { return null; } };
+    let pick = null, owner = null;
+    const mo = isCls(types[0]) ? this.methodOwner(types[0], name) : null;
+    if (mo) {
+      pick = tryPick(operands.slice(1), mo.cls.ovs.get(name).filter(ov => ov.type.params.length === operands.length - 1));
+      if (pick) owner = mo;
+    }
+    const free = this.globals.get(name);
+    if (!pick && free?.kind === 'func') pick = tryPick(operands, (free.overloads ?? []).filter(ov => ov.type.params.length === operands.length));
+    if (!pick) {
+      const q = (t) => (t === T.ostream ? "'std::ostream' {aka 'std::basic_ostream<char>'}" : t === T.istream ? "'std::istream' {aka 'std::basic_istream<char>'}" : `'${gppTypeName(t)}'`);
+      const opText = operands.length === 1 ? `${op}${typeName(types[0])}` : `${typeName(types[0])} ${op} ${typeName(types[1])}`;
+      const ja = types[0] === T.ostream
+        ? `${typeName(types[1])} を cout に書く関数がありません（ostream &operator<<(ostream &os, const ${typeName(types[1])} &v) を書きます）`
+        : `${opText} の演算子の関数（${name}）がありません`;
+      throw this.error(ja, e, `no match for '${name}' (operand ${operands.length === 1 ? 'type is' : 'types are'} ${types.map(q).join(' and ')})`);
+    }
+    if (owner && !this.accessible(owner, pick.access)) {
+      throw this.error(`${owner.tag}::${name} は ${pick.access} なので、クラスの外からは使えません`, e,
+        `'${gppTypeName(pick.type.ret)} ${owner.tag}::${name}(${pick.type.params.map(gppTypeName).join(', ')})${pick.node?.constMethod ? ' const' : ''}' is ${pick.access} within this context`);
+    }
+    const args = owner ? operands.slice(1) : operands;
+    this.checkArgs(args, pick.type, pick.params, name);   // 演算子の関数には既定値の引数を書けない（C++ の決まり）
+    e.opCall = { key: pick.key ?? name, owner, obj: owner ? operands[0] : null, args };
+    if (isStruct(pick.type.ret) && this.needsDtor(pick.type.ret)) e.tempDtor = true;
+    return isRef(pick.type.ret) ? pick.type.ret.to : pick.type.ret;
+  }
+
   /** メンバーを使えるか（private：宣言したクラスの中だけ。protected：そのクラスと派生クラスの中だけ） */
   accessible(owner, access) {
     if (!access || access === 'public') return true;
@@ -436,7 +474,7 @@ class Checker {
   }
 
   functionDef(fn) {
-    if (isRef(fn.returnType)) {
+    if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {   // ostream& は返せる（operator<<。Phase 7c）
       const err = this.error('参照を返す関数は、まだ対応していません', fn, 'functions returning references are not supported yet');
       err.unsupported = true;
       throw err;
@@ -610,6 +648,10 @@ class Checker {
           return;
         }
         const ret = this.fn.returnType;
+        if (s.argument && isRef(ret) && isStream(ret.to)) {   // return os;（ostream& を返す。Phase 7c）
+          if (!isStream(this.rvalue(s.argument))) throw this.error('ostream & を返す関数は、ストリーム（os・cout）を返します', s, `invalid initialization of reference of type 'std::ostream&'`);
+          return;
+        }
         if (s.argument) {
           const t = this.rvalue(s.argument);
           this.sequence(s.argument);
@@ -1022,6 +1064,10 @@ class Checker {
           return ptr(t);
         }
         const t = this.rvalue(e.argument);
+        if ((op === '-' || op === '!' || op === '+') && this.ast.lang === 'cpp') {   // -v・!v（operator-()。Phase 7c）
+          const oc = this.operatorCall(e, op, [e.argument]);
+          if (oc) return oc;
+        }
         if (op === '*') {
           if (!isPointer(t)) throw this.error(`* はポインタに付けます（${typeName(t)} には付けられません）`, e, `invalid type argument of unary '*' (have '${typeName(t)}')`);
           if (isVoid(t.to)) throw this.error('void * のポインタの先は読めません（型を付けたポインタにします）', e, "dereferencing 'void *' pointer");
@@ -1044,6 +1090,10 @@ class Checker {
       case 'AssignmentExpression': {
         const lt = this.lvalue(e.left, e.operator);
         const rt = this.rvalue(e.right);
+        if (e.operator !== '=' && this.ast.lang === 'cpp') {   // a += b（operator+=。Phase 7c）
+          const oc = this.operatorCall(e, e.operator, [e.left, e.right]);
+          if (oc) return oc;
+        }
         if (e.operator === '=') {
           this.convertible(e.right, lt, e, 'assign');
         } else {
@@ -1056,6 +1106,8 @@ class Checker {
         const a = this.rvalue(e.left);
         if (isStream(a) && (e.operator === '<<' || e.operator === '>>')) return this.streamOp(e, a);
         const b = this.rvalue(e.right);
+        const oc = this.ast.lang === 'cpp' ? this.operatorCall(e, e.operator, [e.left, e.right]) : null;
+        if (oc) return oc;
         return this.binaryType(e.operator, a, b, e);
       }
       case 'LogicalExpression': {
@@ -1146,6 +1198,7 @@ class Checker {
     if (e.ctype === undefined) this.expr(e);
     this.sequence(e);
     const to = rt.to, from = e.ctype;
+    if (isStream(to) && from === to) return 'stream';   // ストリームの参照：ストリームそのものを渡す（Phase 7c）
     if (e.lvalue && !isArray(from) && (sameType(from, to) || (isStruct(to) && isBaseOf(to, from)))) return 'lvalue';   // 派生クラスの変数も基底クラスの参照に（Phase 7）
     const g = (t) => gppTypeName(t);
     if (!rt.isConst) {
@@ -1182,6 +1235,7 @@ class Checker {
       throw this.error(`${name} の範囲が正しくありません`, e, `no matching function for call to '${name}(${gppTypeName(tx)}, ${gppTypeName(ty)})'`);
     }
     if (e.arguments.length === 3) this.comparator(e, e.arguments[2], elem);
+    else if (name === 'sort' && isStruct(elem) && elem.cls && this.lessOperator(e, elem)) { /* operator< で比べる（Phase 7c） */ }
     else if (name === 'sort' && !(isArith(elem) || isStringType(elem))) {
       throw this.error(`sort で並べられるのは数と文字列です（${typeName(elem)} には比べ方がありません。sort(…, 比べ方の関数) と書きます）`, e, `no match for 'operator<' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(elem)}')`);
     }
@@ -1204,11 +1258,7 @@ class Checker {
     const bad = (ft) => this.error(`sort の比べ方の関数は、要素（${tn(elem)}）を 2 つ受け取って bool を返す関数にします`
       + `（${ft ? `${tn(ft)} は合いません` : '関数ではありません'}。例：bool 名前(${tn(elem)} a, ${tn(elem)} b)）`, c,
       `no match for call to '(${ft ? gppTypeName(ptr(ft)) : gppTypeName(decay(c.ctype))}) (${gppTypeName(elem)}&, ${gppTypeName(elem)}&)'`);
-    if (isStruct(elem) && (this.needsDtor(elem) || this.ctorsOf(elem)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, elem)))) {
-      const err = this.error(`コピーのコンストラクタ・デストラクタのあるクラス（${typeName(elem)}）の sort は、まだ対応していません`, e, `std::sort of a class with a user-declared copy constructor or destructor is not supported yet`);
-      err.unsupported = true;
-      throw err;
-    }
+    this.sortableClass(e, elem);
     let ft;
     if (c.type === 'Identifier' && this.lookup(c.name)?.kind === 'func') {
       const info = this.lookup(c.name);
@@ -1228,6 +1278,33 @@ class Checker {
       if (!fits(ft)) throw bad(ft);
     }
     e.compare.params = ft.params;
+  }
+
+  /** sort で並べるクラス：コピーのコンストラクタ・デストラクタを書いたクラスは、ライブラリが作るコピーの呼び出しを本物どおりに見せられない */
+  sortableClass(e, elem) {
+    if (isStruct(elem) && (this.needsDtor(elem) || this.ctorsOf(elem)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, elem)))) {
+      const err = this.error(`コピーのコンストラクタ・デストラクタのあるクラス（${typeName(elem)}）の sort は、まだ対応していません`, e, `std::sort of a class with a user-declared copy constructor or destructor is not supported yet`);
+      err.unsupported = true;
+      throw err;
+    }
+  }
+
+  /**
+   * 比べ方の関数を渡さない sort のクラスの要素：operator<（メンバーかふつうの関数）で比べる（libstdc++ と同じ。Phase 7c）。
+   * なければ false（呼んだ側が g++ と同じ文面で止める）
+   */
+  lessOperator(e, elem) {
+    const a = { type: 'Identifier', ctype: elem, lvalue: true, loc: e.loc };
+    const pick = (args, ovs) => { try { return ovs.length ? this.pickOverload(args, ovs, 'operator<', e) : null; } catch { return null; } };
+    const mo = this.methodOwner(elem, 'operator<');
+    const m = mo && pick([a], mo.cls.ovs.get('operator<').filter(ov => ov.type.params.length === 1));
+    const free = this.globals.get('operator<');
+    const f = !m && free?.kind === 'func' ? pick([a, a], (free.overloads ?? []).filter(ov => ov.type.params.length === 2)) : null;
+    const ov = m ?? f;
+    if (!ov) return false;
+    this.sortableClass(e, elem);
+    e.compare = { kind: 'operator', key: ov.key ?? 'operator<', owner: m ? mo : null, params: ov.type.params };
+    return true;
   }
 
   /** auto x = 式;・auto &r = 変数;（初期化子の型。配列は先頭のポインタ、const・参照は外す。ADR-009 の追記 5a） */
@@ -1419,6 +1496,11 @@ class Checker {
   streamOp(e, s) {
     if (s.dir === 'out' && e.operator === '<<') {
       const b = this.rvalue(e.right);
+      if (isStruct(b) && b.cls) {   // cout << v（ostream& operator<<(ostream&, const V&)。Phase 7c）
+        const oc = this.operatorCall(e, '<<', [e.left, e.right]);
+        e.stream = 'out';
+        return isStream(oc) ? oc : s;
+      }
       if (!isArith(b) && !isPointer(b) && b !== T.manip && !isStringType(b)) {
         throw this.error(`${typeName(b)} の値は cout に書けません`, e, `no match for 'operator<<' (operand types are 'std::ostream' {aka 'std::basic_ostream<char>'} and '${gppTypeName(b)}')`);
       }
@@ -1592,6 +1674,7 @@ const CPP_FUNCS = {
 function convRank(a, p) {
   const at = a.ctype;
   if (isRef(p)) {
+    if (isStream(p.to) && at === p.to) return 0;   // ostream &os に cout・os << … の結果（Phase 7c）
     if (a.lvalue && !isArray(at) && sameType(at, p.to)) return 0;
     if (a.lvalue && isStruct(p.to) && isBaseOf(p.to, at)) return 2;   // 派生クラスの変数 → 基底クラスの参照（変換。Phase 7）
     if (!p.isConst) return Infinity;
@@ -1619,7 +1702,7 @@ export function gppTypeName(t) {
   if (isStringType(t)) return 'std::string';
   if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
   if (isMap(t)) return `std::map<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
-  return gccTypeName(t).replace(/ \*/g, '*');
+  return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&');   // g++ は int*・const V& と書く
 }
 
 /** g++ の診断の、引用符で囲んだ型（std::string は 'std::string' {aka 'std::__cxx11::basic_string<char>'}） */

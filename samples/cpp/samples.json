@@ -119,6 +119,10 @@
           "Inheritance & virtual"
         ],
         [
+          "42_operators",
+          "Operator overloading"
+        ],
+        [
           "39_overload",
           "Overloading"
         ],

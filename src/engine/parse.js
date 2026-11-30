@@ -884,6 +884,10 @@ export function parse(source, { lang = 'c' } = {}) {
   };
 }
 
+/** 多重定義できる演算子（Phase 7c。ADR-012）。[]・()・=・++ などは、参照を返す関数がまだ使えないので扱わない */
+export const OVERLOADABLE = new Set(['operator+', 'operator-', 'operator*', 'operator/', 'operator%', 'operator==', 'operator!=', 'operator<', 'operator>',
+  'operator<=', 'operator>=', 'operator+=', 'operator-=', 'operator*=', 'operator/=', 'operator<<', 'operator!']);
+
 /**
  * 配置のうえで C の構造体と同じ単純なクラスか（g++ の「レイアウトのための POD」）：基底クラス・仮想関数・コンストラクタ・
  * デストラクタを持たず、フィールドがすべて public で、フィールドのクラスも単純なもの。そうでないクラスを基底にすると、
@@ -906,7 +910,6 @@ const isStructType = (t) => t?.kind === 'struct';
  */
 const CPP_UNSUPPORTED = {
   friend: ['friend', 'friend declarations'],
-  OperatorName: ['演算子の多重定義（operator+ など）', 'operator overloading'],
   TemplateDeclaration: ['テンプレートの定義（template <…>）', 'templates'],
   NamespaceDefinition: ['名前空間の定義（namespace）', 'namespace definitions'],
 };
@@ -1063,12 +1066,15 @@ class Converter {
           // std::string（C++。ADR-009 の追記 5a）。ほかの名前空間の型はまだ
           const name = text(ctx, s).replace(/\s+/g, '');
           if (ctx.lang === 'cpp' && name === 'std::string') { words.push({ t: 'base', type: T.string }); break; }
+          if (ctx.lang === 'cpp' && (name === 'std::ostream' || name === 'std::istream')) { words.push({ t: 'base', type: name === 'std::ostream' ? T.ostream : T.istream }); break; }
           if (ctx.lang === 'cpp' && EXCEPTIONS[name.replace(/^std::/, '')] && name.startsWith('std::')) { words.push({ t: 'base', type: EXCEPTIONS[name.slice(5)] }); break; }
           throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
         }
         case 'TypeIdentifier': {
           const name = text(ctx, s);
           if (ctx.lang === 'cpp' && name === 'string' && ctx.usingStd && !ctx.typedefs.has(name)) { words.push({ t: 'base', type: T.string }); break; }
+          // ostream &os（operator<< の引数・戻り値。Phase 7c）
+          if (ctx.lang === 'cpp' && (name === 'ostream' || name === 'istream') && ctx.usingStd && !ctx.typedefs.has(name)) { words.push({ t: 'base', type: name === 'ostream' ? T.ostream : T.istream }); break; }
           if (ctx.lang === 'cpp' && EXCEPTIONS[name] && ctx.usingStd && !ctx.typedefs.has(name)) { words.push({ t: 'base', type: EXCEPTIONS[name] }); break; }
           if (TYPE_WORDS.has(name)) { words.push({ t: 'word', v: name, from: s.from }); break; }   // _Bool（lezer は型の名前と読む）
           if (!ctx.typedefs.has(name)) throw ctx.syntaxError(`型 ${name} が見つかりません`, s.from, `unknown type name '${name}'`);
@@ -1204,6 +1210,7 @@ class Converter {
     const name = d.name;
     const isCtor = name === owner.tag, isDtor = name === `~${owner.tag}`;
     const virt = ks.slice(0, di).some(k => k.name === 'virtual');
+    const constMethod = /\)\s*const\b/.test(text(ctx, ks[di]));   // int get() const（g++ の文面に const を付ける）
     const override = /\b(override|final)\b/.test(text(ctx, ks[di]));
     if (specs.length === 0 && !isCtor && !isDtor) throw ctx.syntaxError('関数の戻り値の型がありません', n.from, `ISO C++ forbids declaration of '${name}' with no type`);
     // 初期化リスト（: count(0), name(n)）
@@ -1222,7 +1229,7 @@ class Converter {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
       params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
       ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
-      owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override,
+      owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override, constMethod,
       body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
     });
   }
@@ -1290,6 +1297,11 @@ class Converter {
       case 'Identifier': case 'FieldIdentifier': case 'TypeIdentifier':
         return { name: text(ctx, d), type: base, nameNode: d };
       case 'DestructorName': return { name: text(ctx, d).replace(/\s+/g, ''), type: base, nameNode: d };
+      case 'OperatorName': {   // operator+ など（演算子の多重定義。Phase 7c。ADR-012）
+        const name = text(ctx, d).replace(/\s+/g, '');
+        if (!OVERLOADABLE.has(name)) throw ctx.unsupported(`演算子 ${name} の多重定義`, d.from, `overloading ${name}`);
+        return { name, type: base, nameNode: d };
+      }
       case 'ScopedIdentifier': {   // Counter::add（クラスの外のメンバー関数の定義。C++）
         const sk = kids(d);
         return { name: text(ctx, sk.at(-1)).replace(/\s+/g, ''), type: base, nameNode: d, owner: text(ctx, sk[0]) };

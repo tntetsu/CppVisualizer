@@ -27,13 +27,13 @@ test('まだ対応していない：using namespace std; のほかの using', ()
 });
 
 // 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
-test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・演算子の多重定義・テンプレート・名前空間', () => {
+test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・operator[]・テンプレート・名前空間', () => {
   const cases = [
     ['class A {\npublic:\n    int x;\n};\nclass C {\npublic:\n    int z;\n};\nclass B : public A, public C {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /多重継承（基底クラスを 2 つ以上書くこと） はまだ対応していません/, ': public'],
     ['class A {\npublic:\n    int x;\n};\nclass B : private A {\npublic:\n    int y;\n};', '    B b;\n    b.y = 1;\n    cout << b.y << endl;', /private の継承（public で継承します） はまだ対応していません/, ': private'],
     ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    B b;\n    cout << b.f() << endl;', /仮想関数のないクラスを基底にして、派生クラスで仮想関数を足すこと/, 'class B'],
     ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
-    ['struct P {\n    int x;\n};\nP operator+(P a, P b) {\n    P r = {a.x + b.x};\n    return r;\n}', '    P a = {1};\n    P c = a + a;\n    cout << c.x << endl;', /演算子の多重定義（operator\+ など） はまだ対応していません/, 'operator'],
+    ['struct A {\n    int v[3];\n    int operator[](int i) const {\n        return v[i];\n    }\n};', '    A a = {{1, 2, 3}};\n    cout << a[1] << endl;', /演算子 operator\[\] の多重定義 はまだ対応していません/, 'operator['],
     ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],
 
     ['namespace my {\nint f() {\n    return 1;\n}\n}', '    cout << my::f() << endl;', /名前空間の定義（namespace） はまだ対応していません/, 'namespace my'],
@@ -118,4 +118,11 @@ test('sort の比べ方の関数の誤り：引数の数・型の合わない関
   assert.match(err(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), 3);')).message, /関数ではありません/);
   const cls = 'class T {\npublic:\n    int v;\n    ~T() {\n    }\n};\nbool lt(const T &a, const T &b) {\n    return a.v < b.v;\n}';
   assert.match(unsupported(v('    vector<T> a(2);\n    sort(a.begin(), a.end(), lt);', cls)).message, /コピーのコンストラクタ・デストラクタのあるクラス（T）の sort は、まだ対応していません/);
+});
+
+test('演算子の多重定義の誤り：private の演算子の関数・cout に書けない vector（ADR-012）', () => {
+  const err = (src) => { try { runC(src, { lang: 'cpp' }); } catch (e) { return e; } assert.fail('止まらなかった'); };
+  const pre = 'class V {\n    int x;\n    V operator+(const V &o) const {\n        return o;\n    }\npublic:\n    V() : x(1) {}\n};';
+  assert.equal(err(prog('    V a;\n    V b = a + a;', pre)).gcc, "'V V::operator+(const V&) const' is private within this context");
+  assert.match(err(prog('    vector<int> v = {1};\n    cout << v << endl;', '#include <vector>')).message, /vector<int> の値は cout に書けません/);
 });

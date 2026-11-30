@@ -633,3 +633,42 @@ test('ADR-011 例 7：デストラクタが virtual でない基底クラスへ�
   const e = cppError(cppProg('    B *p = new D();\n    delete p;', pre));
   assert.match(e.message, /B のデストラクタが virtual でないので、D の部分が壊されません/);
 });
+
+// ── ADR-012：演算子の多重定義（Phase 7c） ──────────────────────────────────────
+
+const vecOpPre = 'struct Vec {\n    int x;\n    int y;\n    Vec operator+(const Vec &o) const {\n        Vec r = {x + o.x, y + o.y};\n        return r;\n    }\n};\nostream &operator<<(ostream &os, const Vec &v) {\n    os << "(" << v.x << ", " << v.y << ")";\n    return os;\n}';
+
+test('ADR-012 例 1：a + b はメンバー関数 Vec::operator+ の呼び出し（フレームの this は a、引数 o は b）', () => {
+  const src = cppProg('    Vec a = {1, 2};\n    Vec b = {3, 4};\n    Vec c = a + b;\n    cout << c.x << c.y << endl;', vecOpPre);
+  assert.equal(cppOut(src), '46\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const ev = dbg.trace.find(e => e.callStack.at(-1)?.name === 'Vec::operator+');
+  assert.equal(vm.literal(ev.frameEnvs.at(-1).this), '&a');
+  assert.equal(vm.literal(ev.frameEnvs.at(-1).o), '&b');   // 参照の引数：b の箱への矢印
+});
+
+test('ADR-012 例 2：cout << v は operator<<(cout, v) の呼び出し。返した os に << が続く', () => {
+  const src = cppProg('    Vec v = {1, 2};\n    cout << "v = " << v << "!" << endl;', vecOpPre);
+  assert.equal(cppOut(src), 'v = (1, 2)!\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const ev = dbg.trace.find(e => e.callStack.at(-1)?.name === 'operator<<');
+  assert.equal(vm.literal(ev.frameEnvs.at(-1).os), 'cout');
+});
+
+test('ADR-012 例 3：比べ方の関数を渡さない sort は、クラスの operator< を libstdc++ と同じ順に呼ぶ', () => {
+  const pre = '#include <vector>\n#include <algorithm>\nstruct P {\n    int v;\n    bool operator<(const P &o) const {\n        cout << v << "," << o.v << " ";\n        return v < o.v;\n    }\n};';
+  assert.equal(cppOut(cppProg('    vector<P> ps = {{5}, {3}, {8}, {1}, {9}};\n    sort(ps.begin(), ps.end());', pre)), '3,5 8,3 8,5 1,3 9,1 9,8 ');
+});
+
+test('ADR-012 例 4：演算子の関数がなければ、g++ と同じ文面で止める', () => {
+  const e = cppError(cppProg('    Vec a = {1, 2};\n    Vec c = a - a;', vecOpPre));
+  assert.equal(e.gcc, "no match for 'operator-' (operand types are 'Vec' and 'Vec')");
+  const e2 = cppError(cppProg('    Vec a = {1, 2};\n    cout << a << endl;', 'struct Vec {\n    int x;\n    int y;\n};'));
+  assert.match(e2.message, /Vec を cout に書く関数がありません（ostream &operator<<\(ostream &os, const Vec &v\) を書きます）/);
+});
+
+test('ADR-012 例 5：式評価で cout << endl の endl は endl と書く（これまで [object Object] と書いていた）', () => {
+  const dbg = new CDebugger(cppProg('    cout << 1 << endl;', ''), { lang: 'cpp' });
+  const ev = dbg.trace.find(e => e.value?.__type__ === 'CManip');
+  assert.equal(vm.literal(ev.value), 'endl');
+});

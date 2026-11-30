@@ -74,6 +74,8 @@ def srepr(v, depth=0):
             return '[' + ', '.join(srepr((start + i).dereference(), depth + 1) for i in range(n)) + ']'
         except gdb.error:
             return '?'
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(basic_)?[io]stream', str(t.unqualified())):   # ostream &os（Phase 7c）
+        return '<stream>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない
         return '<exception>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::map<'):   # std::map：{キー: 値, …}（libstdc++ の表示の仕組みで読む）
@@ -278,6 +280,14 @@ def main():
             callback_bps.add(gdb.Breakpoint(name, internal=True).number)
         except gdb.error:
             pass
+    # 演算子の関数（operator< は比べ方の関数を渡さない sort の中から呼ばれる。Phase 7c）
+    if SRC.endswith('.cpp'):
+        before = {b.number for b in gdb.breakpoints()}
+        try:
+            gdb.execute(f'rbreak {SRC}:operator', to_string=True)
+        except gdb.error:
+            pass
+        callback_bps.update(b.number for b in gdb.breakpoints() if b.number not in before)
     # ラムダ式の本体（sort などのライブラリの中から呼ばれる。Phase 6b）：gdb は本体の関数を名前で引けないので、本体の最初の行に置く
     for line in lambda_body_lines():
         try:
@@ -312,7 +322,7 @@ def main():
                 f = gdb.newest_frame()
                 # ライブラリから呼ばれた比べ方の関数の入口。戻り先がたまたま 1 行のラムダ式の行の先頭（main の側の
                 # ブレークポイント）だったときは、呼んだ関数へ戻っただけなので数えない
-                if hit['callback'] and is_user(f) and fname(f) in callback_names:
+                if hit['callback'] and is_user(f) and (fname(f) in callback_names or 'operator' in fname(f)):
                     new_call = True
                     continue
                 sal = f.find_sal()

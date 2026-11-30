@@ -56,9 +56,9 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 まだ使えないもの：関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、`goto`、ファイルの読み書き。
 
-**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、例外（`try`／`catch`／`throw` と標準の例外）。
+**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
 
-まだ使えないもの：多重継承、演算子の多重定義、テンプレートの定義、`mutable`・`auto` の引数のラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
+まだ使えないもの：多重継承、`operator[]`・`operator=` の多重定義、参照を返す関数、テンプレートの定義、`mutable`・`auto` の引数のラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
 
 ## 動かし方
 

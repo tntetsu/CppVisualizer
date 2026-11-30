@@ -8,7 +8,7 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf,
+  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -693,6 +693,7 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'MemberExpression':
     case 'UnaryExpression':
+      if (node.opCall) return callOperator(node, env, rt, d, callDepth);   // -v（operator-。Phase 7c）
       if (node.type === 'UnaryExpression' && node.operator === '*' && isFunc(node.ctype)) return fnTarget(val(node.argument), node.loc);   // (*f)：指す関数
       if (node.type === 'MemberExpression' || node.operator === '*') {
         return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);
@@ -700,6 +701,7 @@ function _eval(node, env, rt, depth, callDepth) {
       return unary(node, env, rt, d, callDepth);
 
     case 'BinaryExpression':
+      if (node.opCall) return callOperator(node, env, rt, d, callDepth);   // a + b・cout << v（演算子の多重定義。Phase 7c）
       if (node.stream) return streamOp(node, env, rt, d, callDepth);
       return binary(node, val(node.left), val(node.right), node.loc);
 
@@ -715,6 +717,7 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'AssignmentExpression': {
+      if (node.opCall) return callOperator(node, env, rt, d, callDepth);   // a += b（operator+=。Phase 7c）
       const p = addrOf(node.left, env, rt, d, callDepth);
       const lt = node.left.ctype;
       if (node.operator === '=') {
@@ -974,7 +977,8 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
   const size = Math.max(elem.size, 1);
   const c = node.compare;
   const closure = c.kind === 'closure' ? cmp : null;
-  const fn = closure ? null : rt.functions.get(fnTarget(cmp, node.loc).key);
+  // operator<（比べ方の関数を渡さない sort。Phase 7c）・関数・関数へのポインタ
+  const fn = closure ? null : rt.functions.get(c.kind === 'operator' ? c.key : fnTarget(cmp, node.loc).key);
   const agg = isStruct(elem);
   const read = (i) => holder[from + i];
   const write = (i, v) => { if (agg) assignAggregate(holder[from + i], v); else holder[from + i] = copyValue(v); };
@@ -993,7 +997,13 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
     const v = typeof x === 'number' ? read(x) : x.v;
     return isStruct(p) || isStringType(p) ? copyValue(v) : convert(v, elem, p, node.loc);
   };
+  // 比べる値の場所（メンバーの operator< の this）
+  const place = (x) => (typeof x === 'number' ? makePtr(holder, (from + x) * size, elem) : arg(x, ref(elem)).ptr);
   const less = (a, b) => {
+    if (c.kind === 'operator' && c.owner) {   // a.operator<(b)
+      const r = callFunction(fn, [arg(b, c.params[0])], rt, d, cd, node.loc, { discarded: false }, makePtr(place(a).base, place(a).offset, c.owner));
+      return truthy(r, node.loc);
+    }
     const args = [arg(a, c.params[0]), arg(b, c.params[1])];
     const r = closure ? callClosure(closure, args, rt, d, cd, node.loc) : callFunction(fn, args, rt, d, cd, node.loc, { discarded: false });
     return truthy(r, node.loc);
@@ -1835,6 +1845,30 @@ function callClosure(cl, args, rt, d, cd, loc, callNode = null) {
   const L = cl.lambda;
   L.fnObj ??= { id: { name: cl.name }, params: L.params, body: L.body, returnType: L.returnType, bodyEnd: L.bodyEnd, loc: L.loc, lambda: true };
   return callFunction(L.fnObj, args, rt, d, cd, loc, callNode, null, null, cl.captures);
+}
+
+/**
+ * 演算子の関数を呼ぶ（Phase 7c。ADR-012）。メンバー関数なら左のオペランドが this。ostream & の引数には、ストリームそのものを渡す
+ */
+function callOperator(node, env, rt, d, cd) {
+  const oc = node.opCall;
+  const fn = rt.functions.get(oc.key);
+  let thisPtr = null;
+  if (oc.owner) {
+    const p = oc.obj.lvalue ? addrOf(oc.obj, env, rt, d, cd) : makePtr(rv(oc.obj, env, rt, d, cd), 0, oc.owner);
+    thisPtr = makePtr(p.base, p.offset, oc.owner);
+  }
+  const ps = fn.ctype.params;
+  const args = oc.args.map((a, i) => {
+    const p = ps[i];
+    if (isRef(p) && isStream(p.to)) return rv(a, env, rt, d, cd);
+    if (isRef(p)) return refTo(a, p, env, rt, d, cd);
+    const v = rv(a, env, rt, d, cd);
+    return isStruct(p) ? v : convert(v, decay(a.ctype), p, a.loc);
+  });
+  const r = callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
+  if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
+  return r;
 }
 
 /** 関数へのポインタの指す関数（ヌル・値のないポインタは、本物では落ちる。未定義動作として止める） */
