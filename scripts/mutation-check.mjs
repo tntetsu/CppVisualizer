@@ -169,6 +169,11 @@ const MUTATIONS = [
   // ポートがふさがっていたら次のポート（HAR-023）
   { name: '道具：ポートがふさがっていても次のポートを試さない', file: 'scripts/lib/serve-free.mjs',
     from: "if (!/address already in use/.test(e.message) || i === tries - 1) throw e;", to: 'throw e;', test: 'tests/harness.test.js' },
+  // 画面の回帰テストのキャッシュ（HAR-024）
+  { name: 'キャッシュ：画面の未追跡のファイルを鍵に入れない', file: 'scripts/lib/dom-cache.mjs',
+    from: "for (const f of gitOut(dir, 'ls-files', '--others', '--exclude-standard')", to: "for (const f of gitOut(dir, 'ls-files', '--others', '--exclude-standard', '--', '/nothing')", test: 'tests/harness.test.js' },
+  { name: 'キャッシュ：古い鍵を消さない', file: 'scripts/lib/dom-cache.mjs',
+    from: 'for (const { k } of keys.slice(KEEP))', to: 'for (const { k } of [])', test: 'tests/harness.test.js' },
   // 引継ぎ（HAR-020）
   { name: 'hook：引継ぎより新しい作業中のファイルを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },

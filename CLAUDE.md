@@ -94,7 +94,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 npm install                     # 兄弟ディレクトリに ../JSInterpreter-core・../JSVisualizer-multilang が必要（file: 依存）
 npm test                        # 全テスト（本物との比較に gcc・gdb が必要。結果は tests/.cache/ に残す）
 npm run coverage:check          # カバレッジの抜けの確認（2 分ほど）
-npm run test:dom                # 画面の回帰テスト（HEAD と作業中のソースを比べる。C 版・C++ 版。ポート 8129・8130）
+npm run test:dom                # 画面の回帰テスト（HEAD と作業中のソースを比べる。C 版・C++ 版。ポート 8129・8130）（比べる相手の記録は ~/.cache/cppvisualizer/test-dom/ に置いて再利用する。--no-cache で撮り直す。HAR-024）
 node scripts/build.mjs --serve  # ビルドして確認 http://127.0.0.1:8125/（C++ 版）・/c/（C 版）（Python は 8123、Java は 8124）
 node scripts/run.mjs main.c [入力]       # エンジンだけで実行（.cpp なら C++ として）
 node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのスクリーンショットとブラウザのエラー（ポート 8128）

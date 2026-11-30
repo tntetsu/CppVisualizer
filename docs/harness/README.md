@@ -61,6 +61,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [021](HAR-021-sources-of-truth.md) | 引継ぎ（357 行・過去の節 15 個）と CLAUDE.md のステータス（2,179 字）が経緯で膨らみ、毎回読む文書に古い手順が混じっていた。写しの文書がどの決定まで追いついたかが分からず、日本語マニュアルの直し漏れを公開した（HAR-019） | `docs/sources-of-truth.md`・反映済みの印・`docs/handoff-history.md`・`tests/docs.test.js` | 済み |
 | [022](HAR-022-docs-only-commit.md) | 文書だけのコミットでは hook が何も確かめず、文書のテストが失敗したまま push した（CI で失敗） | `commit-gate.py` が文書を変えたコミットの前に文書のテストを流す・`tests/docs.test.js` の他のリポジトリの見分け | 済み |
 | [023](HAR-023-port-fallback.md) | 道具のポートが決め打ちで、同時に動いていた JavaVisualizer のセッションと同じポートを使い、`test:dom` が止まった | `scripts/lib/serve-free.mjs`（ふさがっていたら次のポート）を 7 か所で使う・`tests/harness.test.js` | 済み |
+| [024](HAR-024-test-dom-cache.md) | 画面の回帰テストが、毎回同じ比べる相手（HEAD）を撮り直していた（利用者の提案） | `scripts/lib/dom-cache.mjs`（リポジトリの外の `~/.cache/` に置く）・`capture-dom.mjs`・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 

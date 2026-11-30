@@ -460,3 +460,53 @@ test('HAR-023：配信のサーバーは、ポートがふさがっていたら�
   const direct = files.filter(f => f !== 'scripts/lib/serve-free.mjs' && /\.serve\(\{/.test(readFileSync(join(ROOT, f), 'utf8')));
   assert.deepEqual(direct, []);
 });
+
+// HAR-024：画面の回帰テストの比べる相手の記録を、リポジトリの外に置いて再利用する（利用者の提案）
+test('HAR-024：比べる相手の記録のキャッシュの鍵は、HEAD・兄弟の worktree の作業中の変更・未追跡のファイルで変わる。古い鍵は 3 つまで', async (t) => {
+  const { cacheKey, openCache } = await import('../scripts/lib/dom-cache.mjs');
+  const { symlinkSync: link, utimesSync: touch } = await import('node:fs');
+  const dir = mkdtemp2(join(tmp2(), 'cppv-domcache-'));
+  t.after(() => rm2(dir, { recursive: true, force: true }));
+  const g = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const root = join(dir, 'root'), sib = join(dir, 'sib');
+  for (const d of [root, sib, join(root, 'scripts/lib'), join(root, 'node_modules')]) mkdir2(d, { recursive: true });
+  write2(join(root, 'scripts/lib/dom-capture.mjs'), '// capture\n');
+  write2(join(root, 'package-lock.json'), '{}\n');
+  write2(join(root, 'a.js'), '1\n');
+  write2(join(sib, 'view.js'), 'v1\n');
+  g(root, 'init', '-q'); g(root, 'add', '.'); g(root, 'commit', '-qm', 'x');
+  g(sib, 'init', '-q'); g(sib, 'add', '.'); g(sib, 'commit', '-qm', 'x');
+  link(sib, join(root, 'node_modules/js-visualizer'));
+  const k0 = cacheKey(root, 'HEAD');
+  assert.equal(cacheKey(root, 'HEAD'), k0, '同じなら同じ鍵');
+  write2(join(root, 'a.js'), '2\n');
+  assert.equal(cacheKey(root, 'HEAD'), k0, '比べる相手（HEAD）でない作業中の変更では変わらない');
+  write2(join(sib, 'view.js'), 'v2\n');
+  const k1 = cacheKey(root, 'HEAD');
+  assert.notEqual(k1, k0, '画面の作業中の変更で変わる');
+  write2(join(sib, 'view.js'), 'v1\n');
+  write2(join(sib, 'new.js'), 'n\n');
+  assert.notEqual(cacheKey(root, 'HEAD'), k0, '画面の未追跡のファイルで変わる');
+  rm2(join(sib, 'new.js'));
+  assert.equal(cacheKey(root, 'HEAD'), k0);
+  g(root, 'commit', '-qam', 'y');
+  assert.notEqual(cacheKey(root, 'HEAD'), k0, 'HEAD が変わると変わる');
+  write2(join(root, 'scripts/lib/dom-capture.mjs'), '// capture v2\n');
+  const kTool = cacheKey(root, 'HEAD');
+  write2(join(root, 'scripts/lib/dom-capture.mjs'), '// capture\n');
+  assert.notEqual(kTool, cacheKey(root, 'HEAD'), '撮る道具が変わると変わる');
+  // 置いて読む・使わないとき・古い鍵を消す
+  const top = join(dir, 'cache');
+  const prev = process.env.TEST_DOM_CACHE;
+  process.env.TEST_DOM_CACHE = top;
+  t.after(() => { if (prev === undefined) delete process.env.TEST_DOM_CACHE; else process.env.TEST_DOM_CACHE = prev; });
+  const c = openCache(root, 'HEAD');
+  c.put('cpp:33_class', { a: 'x' });
+  c.putSites({ c: { path: 'c', ids: ['01'] } });
+  assert.deepEqual(c.get('cpp:33_class'), { a: 'x' });
+  assert.deepEqual(c.getSites(), { c: { path: 'c', ids: ['01'] } });
+  assert.equal(openCache(root, 'HEAD', { disabled: true }).get('cpp:33_class'), null);
+  for (const [i, k] of ['old1', 'old2', 'old3'].entries()) { mkdir2(join(top, k)); touch(join(top, k), 1000 + i, 1000 + i); }
+  c.finish();
+  assert.deepEqual(readdirSync(top).sort(), [c.key, 'old2', 'old3'].sort(), '新しいほうから 3 つ');
+});
