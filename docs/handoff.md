@@ -14,10 +14,10 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - JavaVisualizer・PyVisualizer のセッションが同時に作業中のことがある。向こうのリポジトリは書き換えない。agentic-coding-notes は共有なので、push の前に `git pull`
 - **HAR-027（利用者の依頼）は済み・push 済み**（CI 成功）：セッションの始まりに、この「0. 最新」の節を見せる SessionStart の hook `handoff-show.py`（JavaVisualizer の HAR-007 を写した）。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、74 通り）は通した
 
-- **台帳 XR-007・XR-006（利用者の依頼）は済み・コミット済み。push はまだ**（このリポジトリ・画面の作業ブランチ `../JSVisualizer-multilang`（`d407297`・`e03a5c2`）・タグ `multilang-2026.12.01`・agentic-coding-notes。タグの push も要る。push は利用者の確認を取ってから）
+- **台帳 XR-007・XR-006（利用者の依頼）は済み・push・公開済み**（このリポジトリ・画面の作業ブランチ `../JSVisualizer-multilang`（`d407297`・`e03a5c2`）・タグ `multilang-2026.12.01`・agentic-coding-notes。公開したサイトで、`19_linked_list` の HEAP が `#0 value:1` から順に並ぶこと、`11_sort_structs` の配列のマスが 194px なこと、エラー 0 件を確かめた）
   - XR-007：配列タブの構造体のマスを、描く文字の幅に（450px → 190px ほど）。XR-006：HEAP の箱の番号を確保した順に（C の言語プロファイルの `heapOrder`）
   - ゲート：`check-siblings --all`（JS・Python・Java は変わらない）、全テスト・`coverage:check`・`test:dom`（12 本で HEAP の箱の番号だけが変わった。意図した違い）・わざと壊す確認（74 通り）。マニュアルのメモリの画像 4 枚を撮り直した
-  - CI の `VISUALIZER_REF` と CLAUDE.md の「最新」を `multilang-2026.12.01` に上げた。**タグを push しないと CI が失敗する**
+  - CI の `VISUALIZER_REF` と CLAUDE.md の「最新」を `multilang-2026.12.01` に上げた（タグも push 済み。CI は成功）
   - 気づいたこと：マニュアルの画像を撮り直すと、C++ 版の式評価の画像（`view-exprtrace`）で、表が途中で切れた姿が写った（HAR-025 で撮るタイミングが変わったためと思われる）。今回は元の画像を残した。直すかは利用者に聞く
   - 決まり：作業ブランチの worktree は、各言語のセッションから各言語の手順で変える（地図とこのリポジトリの CLAUDE.md に書いた。ほかのリポジトリの CLAUDE.md の写しは、それぞれのセッションで）
 
