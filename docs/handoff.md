@@ -10,9 +10,9 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 
 - Phase 10（型変換の演算子）・HAR-024（画面の回帰テストのキャッシュ）・HAR-025（台帳 XR-011：`?code=` のサンプルを読み終えるまで待つ）は push・公開済み
 - 台帳 XR-010（ポートのぶつかり）：3 つのリポジトリとも済み。このセッションで、画面の回帰テストを 2 つ同時に流して両方通ることを確かめ、台帳に書いた（push 済み）
-- **台帳 XR-012（利用者の依頼）＝ HAR-026 は済み・コミット済み。push はまだ**：運用中のリポジトリを守る hook が、兄弟のタグの一覧（`git -C ../JSInterpreter tag -l`）と heredoc の中身を止めていた。PyVisualizer の直しを写した。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、73 通り）は通した（画面は変えていないので `test:dom` は要らない）。台帳の XR-012 は、JavaVisualizer の側がまだなので「まだ」のまま（agentic-coding-notes でコミット済み、push はまだ）
+- **台帳 XR-012（利用者の依頼）＝ HAR-026 は済み・コミット済み。push はまだ（HAR-027 と一緒に）**：運用中のリポジトリを守る hook が、兄弟のタグの一覧（`git -C ../JSInterpreter tag -l`）と heredoc の中身を止めていた。PyVisualizer の直しを写した。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、73 通り）は通した（画面は変えていないので `test:dom` は要らない）。台帳の XR-012 は、JavaVisualizer の側がまだなので「まだ」のまま（agentic-coding-notes でコミット済み、push はまだ）
 - JavaVisualizer・PyVisualizer のセッションが同時に作業中のことがある。向こうのリポジトリは書き換えない。agentic-coding-notes は共有なので、push の前に `git pull`
-- 参考：JavaVisualizer は「セッションの始まりに引継ぎの 0. 最新を表示する」SessionStart の hook を足した（向こうの HAR-007）。こちらにも入れるかは利用者に聞く
+- **HAR-027（利用者の依頼）は済み・コミット済み。push はまだ**：セッションの始まりに、この「0. 最新」の節を見せる SessionStart の hook `handoff-show.py`（JavaVisualizer の HAR-007 を写した）。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、74 通り）は通した
 
 ### 次のセッションの最初にやること
 

@@ -10,7 +10,7 @@
 
 1 つのリポジトリで C と C++ の両方を扱います。評価器は 1 つ書き、言語プロファイルを C と C++ の 2 つにします。**C を先に作り、C++ はその上に足します**。公開は 2 つのサイトに分けます（C 版は `…/CppVisualizer/c/`。ツールの名前は CVisualizer。C++ 版は `…/CppVisualizer/`）。
 
-多言語化の全体の計画は [PyVisualizer の docs/multilang-plan.md](../PyVisualizer/docs/multilang-plan.md)（4.3 節が C と C++）。このリポジトリの計画は [docs/development-plan.md](docs/development-plan.md)。**作業を始めるときは、まず [docs/handoff.md](docs/handoff.md)（引継ぎ）を読む**。
+多言語化の全体の計画は [PyVisualizer の docs/multilang-plan.md](../PyVisualizer/docs/multilang-plan.md)（4.3 節が C と C++）。このリポジトリの計画は [docs/development-plan.md](docs/development-plan.md)。**作業を始めるときは、まず [docs/handoff.md](docs/handoff.md)（引継ぎ）を読む**（「0. 最新」の節は、SessionStart の hook がセッションの始まりに見せる。HAR-027）。
 
 方針の要点（JavaVisualizer と同じ）：
 

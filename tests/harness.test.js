@@ -552,3 +552,20 @@ test('HAR-025：画面の取り込みは、?code= のサンプルを読み終え
   // ?code= のない URL では待たない
   await waitForCode(p, `${base}/never`, { timeout: 1 });
 });
+
+// HAR-027：引継ぎを書く側は hook が強制する（HAR-020）が、読む側は CLAUDE.md の文章頼みだった（JavaVisualizer の HAR-007 を写した）
+test('HAR-027：セッションの始まりに、引継ぎの「0. 最新」の節だけを見せる', (t) => {
+  const dir = mkdtemp2(join(tmp2(), 'cppv-handoff-show-'));
+  t.after(() => rm2(dir, { recursive: true, force: true }));
+  const show = () => spawnSync('python3', [join(HOOKS, 'handoff-show.py')], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+  assert.equal(show().stdout, '');   // 引継ぎがなければ何も出さない
+  mkdir2(join(dir, 'docs'));
+  write2(join(dir, 'docs/handoff.md'), '# 引継ぎ\n\n前書き\n\n## 0. 最新（x）\n\n### 今の状態\n\n- 作業中 probe\n\n## 1. 古い節\n\n- 出さない\n');
+  const r = show();
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /## 0\. 最新（x）/);
+  assert.match(r.stdout, /作業中 probe/);
+  assert.doesNotMatch(r.stdout, /前書き|古い節|出さない/);
+  const s = JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
+  assert.ok(s.hooks.SessionStart.flatMap(e => e.hooks.map(h => h.command)).some(c => c.includes('handoff-show.py')));
+});

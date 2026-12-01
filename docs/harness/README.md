@@ -23,7 +23,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
 | 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残った課題」「影響」で他のリポジトリに触れる行は台帳の番号を書く（HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
-| 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更（引継ぎに触れないコミット・作業中のファイル）より古ければ、終わらせずに引継ぎを書かせる（HAR-020） | `tests/harness.test.js` |
+| 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更（引継ぎに触れないコミット・作業中のファイル）より古ければ、終わらせずに引継ぎを書かせる（HAR-020）。読む側は、SessionStart の hook [`.claude/hooks/handoff-show.py`](../../.claude/hooks/handoff-show.py) が「0. 最新」の節をセッションの始まりに見せる（HAR-027） | `tests/harness.test.js` |
 | 同じことを書いた文書のうち、どれが正かを決め、写しを古くしない。引継ぎ・CLAUDE.md を、毎回読むべき今のことだけに保つ | [`docs/sources-of-truth.md`](../sources-of-truth.md)（事柄ごとの正と写し）。ADR の写し（README・マニュアル・開発計画書・CLAUDE.md）に「反映済みの印」を書き、最新の ADR と違えば失敗する。引継ぎは「0.」の節 1 つ・80 行まで（過去の分は `docs/handoff-history.md`）、CLAUDE.md のステータスは 600 字まで（HAR-021） | `tests/docs.test.js` |
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節と画像がそろっている。サンプルの数が合っている | テスト（Phase 4） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の処理系と同じに動く | テスト（gcc・gdb・UBSan と比べる） | `tests/oracle.test.js` ほか |
@@ -64,6 +64,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [024](HAR-024-test-dom-cache.md) | 画面の回帰テストが、毎回同じ比べる相手（HEAD）を撮り直していた（利用者の提案） | `scripts/lib/dom-cache.mjs`（リポジトリの外の `~/.cache/` に置く）・`capture-dom.mjs`・`tests/harness.test.js` | 済み |
 | [025](HAR-025-wait-for-code.md) | 画面の取り込みが、`?code=` のサンプルを読み終える前に実行ボタンを押しうる（JavaVisualizer で偽の違いとして見つかった。台帳 XR-011） | `scripts/lib/page-ready.mjs`（選択欄が無効になるまで待つ）を 4 か所で使う・`tests/harness.test.js` | 済み |
 | [026](HAR-026-protect-hook-false-positives.md) | 運用中のリポジトリを守る hook が、兄弟のタグの一覧と heredoc の中身を書き換えと読んで止めた（PyVisualizer で見つかった。台帳 XR-012） | `protect-production.py`（heredoc の中身を除く・改行で区切る・`git tag` の一覧を通す）・`tests/harness.test.js` | 済み |
+| [027](HAR-027-handoff-show-at-start.md) | 引継ぎを書く側は hook が強制するが、読む側は CLAUDE.md の「まず引継ぎを読む」という文章頼みだった（JavaVisualizer の HAR-007 を写した。利用者の依頼） | SessionStart の hook `handoff-show.py`（「0. 最新」の節を見せる）・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 
