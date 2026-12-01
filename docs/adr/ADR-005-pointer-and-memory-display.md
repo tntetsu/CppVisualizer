@@ -74,3 +74,15 @@ add(&head, 1);  add(&head, 2);  add(&head, 3);   // 3 つ目をつなぐ所（ad
 
 - **決定**：C の言語プロファイルに、箱を並べる鍵（`heapOrder`。確保した順の番号 `__c.id`）を足した。画面（JSVisualizer の作業ブランチ）は、言語プロファイルが鍵を持てば、その順に番号を振る（JSVisualizer の ADR-056 の追記）。JS・Python・Java の画面は変わらない
 - **テスト**：`tests/ui-memory.test.js`（ADR-005 の追記。`19_linked_list` の 3 つ目をつなぐ所で `#0` が `value: 1`。直す前の画面で失敗することを確かめた）
+
+## 追記（2026-12-01）：文字列リテラルは HEAP でなく Static の小見出しの下に（台帳 XR-003）
+
+文字列リテラル（`char *s = "hi"` の `"hi"`）は、本物の C では静的な領域にあり、ヒープではない。メモリのビューは、`malloc` の領域と同じ HEAP の欄に描いていた（見出しの `string literal` で区別できるだけ）。利用者の依頼で直した。
+
+```c
+const char *msg = "hi";   int *a = malloc(sizeof(int) * 2);
+// メモリのビュー：右の欄の HEAP に malloc int [2]、その下の小見出し Static に string literal char [3]。msg からの矢印は Static の箱へ
+```
+
+- **決定**：右の欄の中に「Static」の小見出しを足し、文字列リテラルをその下に描く（欄を 3 つに増やすと、スタックとヒープの幅が狭くなり矢印も読みにくくなるので、右の欄の中で分けた）。C の言語プロファイルに `heapSection`（静的な領域 `rodata` の箱は `'static'`）を足し、画面（JSVisualizer の作業ブランチ）は、これがある箱を区分の小見出しの下に描く（JSVisualizer の ADR-056 の追記）。JS・Python・Java の画面は変わらない
+- **テスト**：`tests/ui-memory.test.js`（ADR-005 の追記：malloc の箱は HEAP の直下、文字列リテラルは Static の下、矢印の先は変わらない。直す前の画面で失敗することを確かめた）

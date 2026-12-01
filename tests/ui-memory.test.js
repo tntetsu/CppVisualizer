@@ -121,3 +121,20 @@ test('ADR-011 の追記（台帳 XR-008）：派生クラスの箱は、基底�
   assert.deepEqual(await groupsOf(page.locator('.mv-heap-content .mv-heap-obj')), ['Animal:name', 'Cat:lives']);
   assert.deepEqual(page.errors, []);
 });
+
+test('ADR-005 の追記（台帳 XR-003）：文字列リテラルの箱は、HEAP の箱のあとの「Static」の小見出しの下に描く（malloc の箱は HEAP のまま）', async () => {
+  const page = await memoryAtEnd(prog('    const char *msg = "hi";\n    int *a = malloc(sizeof(int) * 2);\n    a[0] = 1;'));
+  const heap = page.locator('.mv-heap-content');
+  // HEAP の直下：malloc の箱。Static の区分：文字列リテラルの箱
+  const direct = await heap.locator(':scope > .mv-heap-obj .mv-heap-title').allTextContents();
+  const statics = await heap.locator('.mv-heap-section[data-section="static"] .mv-heap-obj .mv-heap-title').allTextContents();
+  assert.equal(direct.length, 1);
+  assert.match(direct[0], /malloc int \[2\]/);
+  assert.equal(statics.length, 1);
+  assert.match(statics[0], /string literal char \[3\]/);
+  assert.equal((await heap.locator('.mv-heap-section-title').textContent()).trim(), 'Static');
+  // 矢印の先は変わらない（msg の行から文字列リテラルの箱へ）
+  const id = await heap.locator('.mv-heap-section .mv-heap-obj').getAttribute('data-heap-id');
+  assert.equal(await rowAttr(page, '1|msg', 'data-ref-cell'), `${id}|0`);
+  assert.deepEqual(page.errors, []);
+});

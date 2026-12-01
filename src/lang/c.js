@@ -211,6 +211,8 @@ export function makeValueModel(nullText) {
       }
       return groups.length ? groups : null;
     },
+    // メモリのビューで HEAP でなく Static の小見出しの下に描く箱：文字列リテラル（静的な領域。台帳 XR-003。ADR-005 の追記）
+    heapSection: (v) => (v?.__c?.region === 'rodata' ? 'static' : null),
     // メモリのビューの HEAP の箱を並べる鍵：確保した順の番号（#0 が最初に確保した箱。台帳 XR-006。ADR-005 の追記）
     heapOrder: (v) => v?.__c?.id ?? null,
   };

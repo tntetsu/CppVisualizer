@@ -21,7 +21,7 @@ on:
 env:
   INTERP_CORE_REF: multilang-core-2026.11.25.2     # JSInterpreter の feature/interp-core（共通コア）
   INTERP_MASTER_REF: multilang-master-2026.11.25.2 # JSInterpreter の master（画面の JS のプロファイルが読み込む JS のエンジンの bundle を作る）
-  VISUALIZER_REF: multilang-2026.12.01.3         # JSVisualizer の feature/multilang（言語プロファイルの画面。ADR-056 とその追記、ADR-057 とその追記、ADR-058）
+  VISUALIZER_REF: multilang-2026.12.01.4         # JSVisualizer の feature/multilang（言語プロファイルの画面。ADR-056 とその追記、ADR-057 とその追記、ADR-058）
 
 permissions:
   contents: read
