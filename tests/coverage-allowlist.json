@@ -45,10 +45,6 @@
       "why": "単項演算子は - + ! ~ & * だけで、上ですべて扱っている（守りの行）"
     },
     {
-      "code": "throw new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）', loc, 'stack overflow');",
-      "why": "呼び出しの深さの上限（2000）より先に、JS のスタックがあふれる（RangeError を c-debugger.js が同じ説明にする。ub.test.js の無限の再帰）。上限は JS のスタックを大きくしたときの守り"
-    },
-    {
       "code": "throw new CRuntimeError('other', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);",
       "why": "対応していないメソッドは、静的な検査（stringMethod の STRING_METHODS）が先に止める（守りの行）"
     },

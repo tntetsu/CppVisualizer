@@ -18,8 +18,11 @@ import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay } from './check.js';
 import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
 import { stdSort } from './stdsort.js';
+import { drive } from './trampoline.js';
 
-const MAX_CALL_DEPTH = 2000;
+// 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間で決める：
+// 記録はイベントごとに全フレームの変数を写して前のイベントと比べるので、時間が深さの 2 乗で増える（止まらない再帰が 1,000 段で数秒）
+export const MAX_CALL_DEPTH = 1000;
 
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {
@@ -56,16 +59,24 @@ export const cloneValue = createCloner(cCloneHook);
  *   言語プロファイルが (&arr[0]) と書き、式評価のビューの (&arr[0])[1] が C として正しく読める
  */
 class CRecorder extends Recorder {
-  record(node, env, depth, callDepth, fn) {
-    if (!node.showDecayed && !node.postfixOperand) return super.record(node, env, depth, callDepth, fn);
-    const enterIdx = this.trace.length;
-    const r = super.record(node, env, depth, callDepth, fn);
-    const exit = this.trace[this.trace[enterIdx].matchIdx];
-    let v = exit?.value;
+  /** 0 でなければ記録しない（コンパイラが作るコードの中・static の変数の初期化。enter は null を返し、exit は何もしない） */
+  muted = 0;
+
+  enter(node, env, depth, callDepth) {
+    if (this.muted) return null;
+    return super.enter(node, env, depth, callDepth);
+  }
+
+  exit(tok, rawValue) {
+    if (!tok) return;
+    super.exit(tok, rawValue);
+    const node = tok.node;
+    if (!node.showDecayed && !node.postfixOperand) return;
+    const exit = this.trace[this.trace.length - 1];
+    let v = exit.value;
     if (node.showDecayed && Array.isArray(v) && v.__c) v = makePtr(v, 0, node.ctype.of);
     if (node.postfixOperand && isPtr(v)) v = { ...v, paren: true };
-    if (exit) exit.value = v;
-    return r;
+    exit.value = v;
   }
 }
 
@@ -385,33 +396,31 @@ function libThrow(name, msg, loc) {
   return new CppThrow(makeExc(name, msg), EXCEPTIONS[name], loc);
 }
 
-export function evaluate(node, env, rt, depth = 0, callDepth = 0) {
+export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
   if (!node) return undefined;
-  let exit = null;
-  const v = rt.recorder.record(node, env, depth, callDepth, () => {
-    try {
-      return _eval(node, env, rt, depth, callDepth);
-    } catch (e) {
-      // exit() と C++ の例外は、このノードの記録を閉じてから投げ直す（トレースの enter と exit の対がそろうように）
-      if (e instanceof ExitSignal || e instanceof CppThrow) { exit = e; return undefined; }
-      throw e;
-    }
-  });
-  if (exit) throw exit;
+  const rec = rt.recorder;
+  const tok = rec.enter(node, env, depth, callDepth);
+  let v;
+  try {
+    v = yield _eval(node, env, rt, depth, callDepth);
+  } catch (e) {
+    // exit() と C++ の例外は、このノードの記録を閉じてから投げ直す（トレースの enter と exit の対がそろうように）
+    if (e instanceof ExitSignal || e instanceof CppThrow) rec.exit(tok, undefined);
+    throw e;
+  }
+  rec.exit(tok, v);
   return v;
 }
 
 /** 式の値（配列は先頭の要素へのポインタに。記録には配列そのものを残す） */
-function rv(node, env, rt, d, cd) {
+function* rv(node, env, rt, d, cd) {
   if (isArray(node.ctype)) {
-    let p = null;
-    rt.recorder.record(node, env, d, cd, () => {
-      p = addrOf(node, env, rt, d, cd);
-      return locate(p, node.ctype, node.loc).get();
-    });
+    const tok = rt.recorder.enter(node, env, d, cd);
+    const p = yield addrOf(node, env, rt, d, cd);
+    rt.recorder.exit(tok, locate(p, node.ctype, node.loc).get());
     return makePtr(p.base, p.offset, node.ctype.of);
   }
-  return evaluate(node, env, rt, d, cd);
+  return yield evaluate(node, env, rt, d, cd);
 }
 
 /** 型 type の場所 p から読む（まだ値がなければ未定義動作） */
@@ -429,16 +438,14 @@ function store(p, type, v, loc) {
 }
 
 /** 左辺値の式の場所（ポインタ）。中の式（添字など）は評価して記録する */
-function addrOf(node, env, rt, d, cd) {
+function* addrOf(node, env, rt, d, cd) {
   const ev = (n) => rv(n, env, rt, d, cd);
   // 参照を返す関数の呼び出し（first(v) = 5・v[i] = 5・(a += b)。Phase 8）：返した参照の場所
   // 式評価のビューには、呼び出しの結果として、返した場所のいまの値を見せる（ADR-013 例 4）
   if (node.refReturn) {
-    let p = null;
-    rt.recorder.record(node, env, d, cd, () => {
-      p = (node.opCall ? callOperator(node, env, rt, d, cd) : call(node, env, rt, d, cd)).ptr;
-      return locate(p, node.ctype, node.loc).get();
-    });
+    const tok = rt.recorder.enter(node, env, d, cd);
+    const p = (node.opCall ? (yield callOperator(node, env, rt, d, cd)) : (yield call(node, env, rt, d, cd))).ptr;
+    rt.recorder.exit(tok, locate(p, node.ctype, node.loc).get());
     return p;
   }
   switch (node.type) {
@@ -460,15 +467,15 @@ function addrOf(node, env, rt, d, cd) {
       break;
     case 'UnaryExpression':
       if (node.operator === '*') {
-        const p = ev(node.argument);
+        const p = yield ev(node.argument);
         if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);   // ヌル・未初期化のポインタの説明
         return makePtr(p.base, p.offset, node.ctype);
       }
       break;
     case 'MemberExpression': {
-      if (node.computed && node.mapIndex) return mapSlot(ev(node.object), node.object.ctype, valueOf(node.property, node.object.ctype.key, env, rt, d, cd), true, node.loc);
+      if (node.computed && node.mapIndex) return (yield mapSlot((yield ev(node.object)), node.object.ctype, (yield valueOf(node.property, node.object.ctype.key, env, rt, d, cd)), true, node.loc));
       if (node.computed) {
-        let a = ev(node.object), i = ev(node.property);
+        let a = (yield ev(node.object)), i = (yield ev(node.property));
         if (node.stringIndex) return makePtr(a, Number(i), T.char);   // s[i]：文字列の中の文字（memory.js の stringElement）
         if (node.vecIndex) return makePtr(a, Number(i) * Math.max(node.ctype.size, 1), node.ctype);   // v[i]（memory.js の descend）
         if (node.swapped) [a, i] = [i, a];
@@ -478,33 +485,33 @@ function addrOf(node, env, rt, d, cd) {
       }
       const f = node.field;
       if (node.arrow) {
-        const p = ev(node.object);
+        const p = yield ev(node.object);
         if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);
         return makePtr(p.base, p.offset + f.offset, f.type);
       }
       if (node.object.lvalue) {
-        const p = addrOf(node.object, env, rt, d, cd);
+        const p = yield addrOf(node.object, env, rt, d, cd);
         return makePtr(p.base, p.offset + f.offset, f.type);
       }
       // 関数の戻り値の構造体のフィールド（f().x）：一時的な箱
-      const v = ev(node.object);
+      const v = yield ev(node.object);
       const tmp = copyAggregate(v, rt.alloc.meta(node.object.ctype, 'stack', null));
       return makePtr(tmp, f.offset, f.type);
     }
   }
   if (node.type === 'CallExpression' && node.mapMethod) {
     let p;
-    mapCall(node, env, rt, d, cd, (q) => { p = q; });
+    yield mapCall(node, env, rt, d, cd, (q) => { p = q; });
     return p;
   }
   if (node.type === 'CallExpression' && node.vectorMethod) {
     let p;
-    vectorCall(node, env, rt, d, cd, (q) => { p = q; });
+    yield vectorCall(node, env, rt, d, cd, (q) => { p = q; });
     return p;
   }
   if (node.type === 'CallExpression' && node.stringMethod) {
     let p;
-    stringCall(node, env, rt, d, cd, (q) => { p = q; });
+    yield stringCall(node, env, rt, d, cd, (q) => { p = q; });
     return p;
   }
   throw new CCompileError('ここには変数・配列の要素など、値を入れる場所を書きます', node.loc, 'lvalue required');
@@ -512,13 +519,13 @@ function addrOf(node, env, rt, d, cd) {
 
 const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal;
 
-function _eval(node, env, rt, depth, callDepth) {
+function* _eval(node, env, rt, depth, callDepth) {
   const d = depth + 1;
   const ev = (n, e = env) => evaluate(n, e, rt, d, callDepth);
   const val = (n, e = env) => rv(n, e, rt, d, callDepth);
 
   switch (node.type) {
-    case 'Program': return runProgram(node, env, rt, d, callDepth);
+    case 'Program': return (yield runProgram(node, env, rt, d, callDepth));
 
     case 'BlockStatement': {
       // static の変数を持つブロック：残るスコープ（runProgram で作った）を、いまのスコープとブロックの間につなぐ
@@ -533,16 +540,16 @@ function _eval(node, env, rt, depth, callDepth) {
           for (const s of node.body) {
             // 関数の中の static の変数は、プログラムの始まりに作ってある（runProgram）。宣言の行には命令がない（gcc も同じ）
             if (s.localStatic) continue;
-            const r = ev(s, benv);
+            const r = yield ev(s, benv);
             if (isSignal(r)) { result = r; break; }
           }
         } catch (e) {
           // 例外がブロックを抜ける：作ったオブジェクトのデストラクタを呼んでから、外へ（C++ の RAII）
-          if (e instanceof CppThrow && !node.functionBody) runDtors(benv, rt, d, callDepth, 'unwind');
+          if (e instanceof CppThrow && !node.functionBody) (yield runDtors(benv, rt, d, callDepth, 'unwind'));
           throw e;
         }
         // ブロックを出る（ふつうに・break・return で）：作ったオブジェクトのデストラクタを、作った逆の順に（関数の本体は callFunction で）
-        if (!node.functionBody) runDtors(benv, rt, d, callDepth);
+        if (!node.functionBody) (yield runDtors(benv, rt, d, callDepth));
         return result;
       } finally {
         if (!node.functionBody) killScope(benv);
@@ -551,8 +558,8 @@ function _eval(node, env, rt, depth, callDepth) {
     }
     case 'EmptyStatement': return undefined;
     case 'ExpressionStatement': {
-      const r = ev(node.expression);
-      destroyTemps(rt, d, callDepth);   // 文の終わり：一時的なオブジェクトのデストラクタ（Counter(3).get(); など）
+      const r = yield ev(node.expression);
+      yield destroyTemps(rt, d, callDepth);   // 文の終わり：一時的なオブジェクトのデストラクタ（Counter(3).get(); など）
       return r;
     }
 
@@ -564,21 +571,21 @@ function _eval(node, env, rt, depth, callDepth) {
         if (decl.ctor !== undefined && !decl.init) {
           // クラスのオブジェクト：箱を作ってから、コンストラクタで初期化する（ADR-009 の追記 5b）
           // 引数を先に求める（作りかけのオブジェクトを、宣言の行で見せない。gdb と同じ）
-          const args = decl.ctor ? argValues(decl.ctorArgs ?? [], rt.functions.get(decl.ctor), decl.defaultArgs ?? [], env, rt, d, callDepth) : null;
+          const args = decl.ctor ? (yield argValues(decl.ctorArgs ?? [], rt.functions.get(decl.ctor), decl.defaultArgs ?? [], env, rt, d, callDepth)) : null;
           declareVar(env, name, type, rt, node.global || node.static ? 'zero' : 'uninit');
           const box = env.bindings.get(name);
           if (decl.ctor) {
             unconstructStrings(box, type);
-            callFunction(rt.functions.get(decl.ctor), args, rt, d, callDepth, decl.loc, null, makePtr(box, 0, type));
-          } else initMembersDefault(box, type, rt, d, callDepth);
+            yield callFunction(rt.functions.get(decl.ctor), args, rt, d, callDepth, decl.loc, null, makePtr(box, 0, type));
+          } else (yield initMembersDefault(box, type, rt, d, callDepth));
           if (decl.needsDtor) env.dtors.push(box);
           continue;
         }
-        const v = decl.mapInit ? buildMap(decl.mapInit, type, env, rt, d, callDepth)
-          : decl.vecInit ? buildVector(decl.vecInit, type, env, rt, d, callDepth)
+        const v = decl.mapInit ? (yield buildMap(decl.mapInit, type, env, rt, d, callDepth))
+          : decl.vecInit ? (yield buildVector(decl.vecInit, type, env, rt, d, callDepth))
           : !decl.init ? undefined
-            : isRef(type) ? refTo(decl.init, type, env, rt, d, callDepth)
-              : initialValue(env, type, decl.init, rt, d, callDepth);
+            : isRef(type) ? (yield refTo(decl.init, type, env, rt, d, callDepth))
+              : (yield initialValue(env, type, decl.init, rt, d, callDepth));
         declareVar(env, name, type, rt, node.global || node.static ? 'zero' : 'uninit');
         if (decl.init || decl.vecInit || decl.mapInit) {
           if (isArray(type) || isStruct(type) || isVector(type) || isMap(type)) assignAggregate(env.bindings.get(name), v);
@@ -586,17 +593,17 @@ function _eval(node, env, rt, depth, callDepth) {
         }
         if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
       }
-      destroyTemps(rt, d, callDepth);
+      yield destroyTemps(rt, d, callDepth);
       return undefined;
     }
 
     case 'IfStatement':
-      if (truthy(val(node.test), node.test.loc)) return ev(node.consequent);
-      return node.alternate ? ev(node.alternate) : undefined;
+      if (truthy((yield val(node.test)), node.test.loc)) return (yield ev(node.consequent));
+      return node.alternate ? (yield ev(node.alternate)) : undefined;
 
     case 'WhileStatement':
-      while (truthy(val(node.test), node.test.loc)) {
-        const r = ev(node.body);
+      while (truthy((yield val(node.test)), node.test.loc)) {
+        const r = yield ev(node.body);
         if (r instanceof BreakSignal) break;
         if (r instanceof ContinueSignal) continue;
         if (isSignal(r)) return r;
@@ -605,23 +612,23 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'DoWhileStatement':
       do {
-        const r = ev(node.body);
+        const r = yield ev(node.body);
         if (r instanceof BreakSignal) break;
         if (r instanceof ContinueSignal) continue;
         if (isSignal(r)) return r;
-      } while (truthy(val(node.test), node.test.loc));
+      } while (truthy((yield val(node.test)), node.test.loc));
       return undefined;
 
     case 'ForStatement': {
       const fenv = new CScope(env, 'block');
       try {
-        if (node.init) ev(node.init, fenv);
+        if (node.init) (yield ev(node.init, fenv));
         for (;;) {
-          if (node.test && !truthy(rv(node.test, fenv, rt, d, callDepth), node.test.loc)) break;
-          const r = ev(node.body, fenv);
+          if (node.test && !truthy((yield rv(node.test, fenv, rt, d, callDepth)), node.test.loc)) break;
+          const r = yield ev(node.body, fenv);
           if (r instanceof BreakSignal) break;
           if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
-          if (node.update) ev(node.update, fenv);
+          if (node.update) (yield ev(node.update, fenv));
         }
       } finally {
         killScope(fenv);
@@ -629,21 +636,21 @@ function _eval(node, env, rt, depth, callDepth) {
       return undefined;
     }
 
-    case 'ForOfStatement': return forOf(node, env, rt, d, callDepth);
+    case 'ForOfStatement': return (yield forOf(node, env, rt, d, callDepth));
     case 'ThrowStatement': {
       if (!node.argument) {   // throw;：いま捕まえている例外を投げ直す
         const cur = rt.caught?.at(-1);
         if (!cur) throw new CRuntimeError('uncaught', '投げ直す例外がありません（throw; は catch の中で使います）', node.loc, 'terminate called without an active exception');
         throw new CppThrow(cur.value, cur.type, node.loc);
       }
-      const v = rv(node.argument, env, rt, d, callDepth);
-      destroyTemps(rt, d, callDepth);
+      const v = yield rv(node.argument, env, rt, d, callDepth);
+      yield destroyTemps(rt, d, callDepth);
       throw new CppThrow(isStruct(node.throwType) ? copyAggregate(v) : copyValue(v), node.throwType, node.loc);
     }
-    case 'TryStatement': return tryStatement(node, env, rt, d, callDepth);
+    case 'TryStatement': return (yield tryStatement(node, env, rt, d, callDepth));
 
     case 'SwitchStatement': {
-      const v = Number(numeric(val(node.discriminant)));
+      const v = Number(numeric((yield val(node.discriminant))));
       let idx = node.cases.findIndex(c => !c.default && c.test.constValue === v);
       if (idx < 0) idx = node.cases.findIndex(c => c.default);
       if (idx < 0) return undefined;
@@ -655,7 +662,7 @@ function _eval(node, env, rt, depth, callDepth) {
         for (let k = idx; k < node.cases.length; k++) {
           for (const s of node.cases[k].consequent) {
             if (s.localStatic) continue;   // BlockStatement と同じ（runProgram で作ってある）
-            const r = ev(s, senv);
+            const r = yield ev(s, senv);
             if (r instanceof BreakSignal) return undefined;
             if (isSignal(r)) return r;
           }
@@ -673,15 +680,15 @@ function _eval(node, env, rt, depth, callDepth) {
       if (!node.argument) return new ReturnSignal(undefined);
       // 参照を返す関数（Phase 8）：値でなく、変数の場所（参照）を返す
       if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {
-        const ref = refTo(node.argument, fn.returnType, env, rt, d, callDepth);
-        destroyTemps(rt, d, callDepth);
+        const ref = yield refTo(node.argument, fn.returnType, env, rt, d, callDepth);
+        yield destroyTemps(rt, d, callDepth);
         return new ReturnSignal(ref);
       }
-      const v = val(node.argument);
+      const v = yield val(node.argument);
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
       // 関数のローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
       if (isStruct(fn.returnType) && node.argument.type === 'Identifier' && isContainer(v) && v.__c.region === 'stack' && !isParam(fn, node.argument.name)) v.__c.elided = true;
-      destroyTemps(rt, d, callDepth);
+      yield destroyTemps(rt, d, callDepth);
       return new ReturnSignal(r);
     }
 
@@ -691,10 +698,10 @@ function _eval(node, env, rt, depth, callDepth) {
       return node.value;
 
     case 'ThisExpression': return thisOf(env);
-    case 'LambdaExpression': return makeClosure(node, env, rt, d, callDepth);
-    case 'ConstructExpression': return construct(node, env, rt, d, callDepth);
+    case 'LambdaExpression': return (yield makeClosure(node, env, rt, d, callDepth));
+    case 'ConstructExpression': return (yield construct(node, env, rt, d, callDepth));
     case 'Identifier': {
-      if (node.thisField) return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);   // this-> を省いたフィールド
+      if (node.thisField) return load((yield addrOf(node, env, rt, d, callDepth)), node.ctype, node.loc);   // this-> を省いたフィールド
       if (node.stream) return rt.streams[node.stream];
       if (node.enumValue !== undefined) return node.enumValue;
       if (node.funcName) return fnPointer(node.fnKey ?? node.funcName, rt, node.loc);   // 関数の名前を値として使う：関数へのポインタ
@@ -709,48 +716,48 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'MemberExpression':
     case 'UnaryExpression':
-      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // -v（operator-。Phase 7c）・v[i]（Phase 8）
-      if (node.type === 'UnaryExpression' && node.operator === '*' && isFunc(node.ctype)) return fnTarget(val(node.argument), node.loc);   // (*f)：指す関数
+      if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // -v（operator-。Phase 7c）・v[i]（Phase 8）
+      if (node.type === 'UnaryExpression' && node.operator === '*' && isFunc(node.ctype)) return fnTarget((yield val(node.argument)), node.loc);   // (*f)：指す関数
       if (node.type === 'MemberExpression' || node.operator === '*') {
-        return load(addrOf(node, env, rt, d, callDepth), node.ctype, node.loc);
+        return load((yield addrOf(node, env, rt, d, callDepth)), node.ctype, node.loc);
       }
-      return unary(node, env, rt, d, callDepth);
+      return yield unary(node, env, rt, d, callDepth);
 
     case 'BinaryExpression':
-      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // a + b・cout << v（演算子の多重定義。Phase 7c）
-      if (node.stream) return streamOp(node, env, rt, d, callDepth);
-      return binary(node, val(node.left), val(node.right), node.loc);
+      if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // a + b・cout << v（演算子の多重定義。Phase 7c）
+      if (node.stream) return (yield streamOp(node, env, rt, d, callDepth));
+      return binary(node, (yield val(node.left)), (yield val(node.right)), node.loc);
 
     case 'LogicalExpression': {
-      const a = truthy(val(node.left), node.left.loc);
+      const a = truthy((yield val(node.left)), node.left.loc);
       if (node.operator === '&&' ? !a : a) return node.operator === '&&' ? 0 : 1;
-      return truthy(val(node.right), node.right.loc) ? 1 : 0;
+      return truthy((yield val(node.right)), node.right.loc) ? 1 : 0;
     }
 
     case 'ConditionalExpression': {
-      const branch = truthy(val(node.test), node.test.loc) ? node.consequent : node.alternate;
-      return convert(val(branch), decay(branch.ctype), node.ctype, node.loc);
+      const branch = truthy((yield val(node.test)), node.test.loc) ? node.consequent : node.alternate;
+      return convert((yield val(branch)), decay(branch.ctype), node.ctype, node.loc);
     }
 
     case 'AssignmentExpression': {
-      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // a += b（operator+=。Phase 7c）・a = b（Phase 8）
-      const p = addrOf(node.left, env, rt, d, callDepth);
+      if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // a += b（operator+=。Phase 7c）・a = b（Phase 8）
+      const p = yield addrOf(node.left, env, rt, d, callDepth);
       const lt = node.left.ctype;
       if (node.operator === '=') {
-        const v = convert(val(node.right), decay(node.right.ctype), lt, node.loc);
+        const v = convert((yield val(node.right)), decay(node.right.ctype), lt, node.loc);
         store(p, lt, v, node.loc);
         return isStruct(lt) ? locate(p, lt, node.loc).get() : v;
       }
       const old = load(p, lt, node.loc);
-      const r = binaryOp(node.operator.slice(0, -1), old, lt, val(node.right), decay(node.right.ctype), node.opType, node.loc);
+      const r = binaryOp(node.operator.slice(0, -1), old, lt, (yield val(node.right)), decay(node.right.ctype), node.opType, node.loc);
       const v = convert(r, node.opType, lt, node.loc);
       store(p, lt, v, node.loc);
       return v;
     }
 
     case 'UpdateExpression': {
-      if (node.opCall) return refValue(node, callOperator(node, env, rt, d, callDepth));   // ++v・v++（operator++。Phase 8）
-      const p = addrOf(node.argument, env, rt, d, callDepth);
+      if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // ++v・v++（operator++。Phase 8）
+      const p = yield addrOf(node.argument, env, rt, d, callDepth);
       const t = node.argument.ctype;
       const old = load(p, t, node.loc);
       const delta = node.operator === '++' ? 1 : -1;
@@ -766,19 +773,19 @@ function _eval(node, env, rt, depth, callDepth) {
       return node.prefix ? nv : old;
     }
 
-    case 'CastExpression': return convert(val(node.argument), decay(node.argument.ctype), node.targetType, node.loc);
+    case 'CastExpression': return convert((yield val(node.argument)), decay(node.argument.ctype), node.targetType, node.loc);
 
     case 'SizeofExpression': return BigInt(node.sizeValue);
 
     case 'SequenceExpression': {
       let v;
-      for (const e of node.expressions) v = val(e);
+      for (const e of node.expressions) v = (yield val(e));
       return v;
     }
 
-    case 'CallExpression': return refValue(node, node.opCall ? callOperator(node, env, rt, d, callDepth) : call(node, env, rt, d, callDepth));   // 関数オブジェクト（ADR-014）
-    case 'NewExpression': return newExpr(node, env, rt, d, callDepth);
-    case 'DeleteExpression': return deleteExpr(node, val(node.argument), rt, d, callDepth);
+    case 'CallExpression': return refValue(node, node.opCall ? (yield callOperator(node, env, rt, d, callDepth)) : (yield call(node, env, rt, d, callDepth)));   // 関数オブジェクト（ADR-014）
+    case 'NewExpression': return (yield newExpr(node, env, rt, d, callDepth));
+    case 'DeleteExpression': return (yield deleteExpr(node, (yield val(node.argument)), rt, d, callDepth));
   }
   throw new CCompileError(`まだ対応していない構文です（${node.type}）`, node.loc, `unsupported ${node.type}`);
 }
@@ -787,12 +794,14 @@ function _eval(node, env, rt, depth, callDepth) {
  * 参照を式 node に結び付ける（ADR-009 の追記 5a）。node.refBind が 'lvalue' なら式の場所に、'temp'（const の参照）なら
  * 式の結果を入れた一時的な場所に。{ __type__: 'CRef', ptr, to } を返す（スコープに置き、読み書きはその場所を通す）
  */
-function refTo(node, type, env, rt, d, cd) {
+function* refTo(node, type, env, rt, d, cd) {
   let p;
   if (node.refBind === 'lvalue') {
-    rt.recorder.record(node, env, d, cd, () => { p = addrOf(node, env, rt, d, cd); return locate(p, type.to, node.loc).get(); });
+    const tok = rt.recorder.enter(node, env, d, cd);
+    p = yield addrOf(node, env, rt, d, cd);
+    rt.recorder.exit(tok, locate(p, type.to, node.loc).get());
   } else {
-    const v = convert(rv(node, env, rt, d, cd), decay(node.ctype), type.to, node.loc);
+    const v = convert((yield rv(node, env, rt, d, cd)), decay(node.ctype), type.to, node.loc);
     const boxType = array(type.to, 1);
     const box = makeStorage(boxType, 'zero', rt.alloc.meta(boxType, 'stack', null));
     box[0] = v;
@@ -802,16 +811,16 @@ function refTo(node, type, env, rt, d, cd) {
 }
 
 /** new T・new T(値)・new T[n]（ADR-009 の追記 5a）。malloc と同じヒープの箱に、確保の仕方（new・new[]）を記録する */
-function newExpr(node, env, rt, d, cd) {
+function* newExpr(node, env, rt, d, cd) {
   const t = node.allocType;
   let n = 1;
   if (node.count) {
-    const c = rv(node.count, env, rt, d, cd);
+    const c = yield rv(node.count, env, rt, d, cd);
     n = Number(c);
     if (n < 0) throw new CRuntimeError('other', `new T[n] の n が負の数（${n}）です`, node.count.loc, 'std::bad_array_new_length');
     if (n * t.size > 1 << 24) throw new CRuntimeError('other', `確保する大きさ（${n * t.size} バイト）が大きすぎます`, node.loc, 'requested allocation size exceeds maximum supported size');
   }
-  const init = node.init?.length === 1 && !node.aggregate && !isStruct(t) ? convert(rv(node.init[0], env, rt, d, cd), decay(node.init[0].ctype), t, node.loc) : undefined;
+  const init = node.init?.length === 1 && !node.aggregate && !isStruct(t) ? convert((yield rv(node.init[0], env, rt, d, cd)), decay(node.init[0].ctype), t, node.loc) : undefined;
   const type = !node.count && isStruct(t) ? t : array(t, n);
   const meta = rt.alloc.meta(type, 'heap', null);
   meta.bytes = n * t.size;
@@ -822,23 +831,27 @@ function newExpr(node, env, rt, d, cd) {
   if (init !== undefined) block[0] = init;
   rt.alloc.heapBlocks.push(block);
   if (node.aggregate) {   // new Point{1, 2}：フィールドを順に（残りは 0）
-    for (const f of t.fields) if (!isContainer(block.fields[f.name]) && !isCppString(block.fields[f.name])) block.fields[f.name] = valueOf(null, f.type, env, rt, d, cd);
-    (node.init ?? []).forEach((a, i) => store(makePtr(block, t.fields[i].offset, t.fields[i].type), t.fields[i].type, valueOf(a, t.fields[i].type, env, rt, d, cd), a.loc));
+    for (const f of t.fields) if (!isContainer(block.fields[f.name]) && !isCppString(block.fields[f.name])) block.fields[f.name] = (yield valueOf(null, f.type, env, rt, d, cd));
+    const inits = node.init ?? [];
+    for (let i = 0; i < inits.length; i++) {
+      const a = inits[i];
+      store(makePtr(block, t.fields[i].offset, t.fields[i].type), t.fields[i].type, (yield valueOf(a, t.fields[i].type, env, rt, d, cd)), a.loc);
+    }
     return makePtr(block, 0, t);
   }
   if (isStruct(t) && t.cls) {   // new Counter("b")・new Counter[3]：コンストラクタ（ADR-009 の追記 5b）
     const ctor = node.ctor ? rt.functions.get(node.ctor) : null;
     for (let i = 0; i < n; i++) {
       const p = makePtr(block, i * t.size, t);
-      if (ctor) callFunction(ctor, argValues(node.count ? [] : node.init ?? [], ctor, node.defaultArgs ?? [], env, rt, d, cd), rt, d, cd, node.loc, null, p, node.count ? `new[]:${node.loc.line}:${node.loc.column}` : null);
-      else initMembersDefault(locate(p, t, node.loc).get(), t, rt, d, cd);
+      if (ctor) (yield callFunction(ctor, (yield argValues(node.count ? [] : node.init ?? [], ctor, node.defaultArgs ?? [], env, rt, d, cd)), rt, d, cd, node.loc, null, p, node.count ? `new[]:${node.loc.line}:${node.loc.column}` : null));
+      else (yield initMembersDefault(locate(p, t, node.loc).get(), t, rt, d, cd));
     }
   }
   return makePtr(block, 0, t);
 }
 
 /** delete p・delete[] p（ADR-009 の追記 5a）。new と delete、new[] と delete[] の組が合わないのは未定義動作（ASan と同じ文面） */
-function deleteExpr(node, p, rt, d = 0, cd = 0) {
+function* deleteExpr(node, p, rt, d = 0, cd = 0) {
   if (p === null) return undefined;
   if (p === UNINIT) throw new CRuntimeError('uninit', '値を入れていないポインタを delete しようとしました', node.loc, 'delete of an uninitialized pointer');
   const b = p.base;
@@ -863,46 +876,46 @@ function deleteExpr(node, p, rt, d = 0, cd = 0) {
       throw new CRuntimeError('other', `基底クラス ${p.to.tag} へのポインタで、${actual.tag} のオブジェクトを delete しました。${p.to.tag} のデストラクタが virtual でないので、${actual.tag} の部分が壊されません（virtual ~${p.to.tag}() と書きます）`, node.loc,
         `deleting object of polymorphic class type '${p.to.tag}' which has non-virtual destructor might cause undefined behavior`);
     }
-    destroy(makePtr(b, 0, actual), actual, rt, d, cd);
+    yield destroy(makePtr(b, 0, actual), actual, rt, d, cd);
     b.__c.freed = true;
     return undefined;
   }
   if (node.dtorType) {   // デストラクタ（new[] なら後ろの要素から）
     const t = node.dtorType;
     const n = node.isArray ? b.length : 1;
-    for (let i = n - 1; i >= 0; i--) destroy(makePtr(b, i * t.size, t), t, rt, d, cd, node.isArray ? `delete[]:${node.loc.line}:${node.loc.column}` : null);
+    for (let i = n - 1; i >= 0; i--) (yield destroy(makePtr(b, i * t.size, t), t, rt, d, cd, node.isArray ? `delete[]:${node.loc.line}:${node.loc.column}` : null));
   }
   b.__c.freed = true;
   return undefined;
 }
 
 /** 型 t の値を作る：初期化子 init（なければ値の初期化：0・空の文字列・空の vector） */
-function valueOf(init, t, env, rt, d, cd) {
-  if (isMap(t)) return init ? copyMap(rv(init, env, rt, d, cd)) : makeStorage(t, 'zero');
+function* valueOf(init, t, env, rt, d, cd) {
+  if (isMap(t)) return init ? copyMap((yield rv(init, env, rt, d, cd))) : makeStorage(t, 'zero');
   if (isVector(t)) {
-    if (init?.initList) return buildVector({ kind: 'list', items: init.elements }, t, env, rt, d, cd);
-    if (init) return copyAggregate(rv(init, env, rt, d, cd));
+    if (init?.initList) return (yield buildVector({ kind: 'list', items: init.elements }, t, env, rt, d, cd));
+    if (init) return copyAggregate((yield rv(init, env, rt, d, cd)));
     return makeStorage(t, 'zero');
   }
   if (isArray(t) || isStruct(t)) {
-    if (init) return init.initList ? initialValue(env, t, init, rt, d, cd) : copyAggregate(rv(init, env, rt, d, cd));
+    if (init) return init.initList ? (yield initialValue(env, t, init, rt, d, cd)) : copyAggregate((yield rv(init, env, rt, d, cd)));
     return makeStorage(t, 'zero');
   }
-  if (isStringType(t)) return init ? convert(rv(init, env, rt, d, cd), decay(init.ctype), t, init.loc) : new CppString();
-  return init ? convert(rv(init, env, rt, d, cd), decay(init.ctype), t, init.loc) : zeroOf(t);
+  if (isStringType(t)) return init ? convert((yield rv(init, env, rt, d, cd)), decay(init.ctype), t, init.loc) : new CppString();
+  return init ? convert((yield rv(init, env, rt, d, cd)), decay(init.ctype), t, init.loc) : zeroOf(t);
 }
 
 /** vector の値を作る（ADR-009 の追記 5c。check.js の vectorInit） */
-function buildVector(vi, vt, env, rt, d, cd) {
+function* buildVector(vi, vt, env, rt, d, cd) {
   const v = makeStorage(vt, 'zero');
   switch (vi.kind) {
     case 'empty': break;
-    case 'list': for (const e of vi.items) v.push(valueOf(e, vt.of, env, rt, d, cd)); break;
-    case 'copy': return copyAggregate(rv(vi.from, env, rt, d, cd));
+    case 'list': for (const e of vi.items) v.push((yield valueOf(e, vt.of, env, rt, d, cd))); break;
+    case 'copy': return copyAggregate((yield rv(vi.from, env, rt, d, cd)));
     case 'count': {
-      const n = Number(rv(vi.count, env, rt, d, cd));
+      const n = Number((yield rv(vi.count, env, rt, d, cd)));
       if (n < 0 || n > 1 << 20) throw new CRuntimeError('other', `vector の要素の数（${n}）が正しくありません`, vi.count.loc, "terminate called after throwing an instance of 'std::length_error'");
-      const fill = valueOf(vi.fill, vt.of, env, rt, d, cd);
+      const fill = yield valueOf(vi.fill, vt.of, env, rt, d, cd);
       for (let i = 0; i < n; i++) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
       break;
     }
@@ -911,11 +924,11 @@ function buildVector(vi, vt, env, rt, d, cd) {
 }
 
 /** vector のメソッド（ADR-009 の追記 5c）。place：front・back・at を左辺に書いたとき、その要素の場所を受け取る */
-function vectorCall(node, env, rt, d, cd, place = null) {
+function* vectorCall(node, env, rt, d, cd, place = null) {
   const name = node.vectorMethod;
   const obj = node.callee.object;
   const vt = obj.ctype;
-  const v = obj.lvalue ? locate(addrOf(obj, env, rt, d, cd), vt, obj.loc).get() : rv(obj, env, rt, d, cd);
+  const v = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), vt, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const es = Math.max(vt.of.size, 1);
   const elemPtr = (i) => makePtr(v, i * es, vt.of);
@@ -924,7 +937,7 @@ function vectorCall(node, env, rt, d, cd, place = null) {
   switch (name) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
-    case 'push_back': { const x = arg(0); v.push(x); return undefined; }
+    case 'push_back': { const x = (yield arg(0)); v.push(x); return undefined; }
     case 'pop_back':
       if (!v.length) throw new CRuntimeError('out-of-bounds', '空の vector に pop_back しようとしました', node.loc, 'pop_back() called on empty std::vector');
       v.pop();
@@ -934,13 +947,13 @@ function vectorCall(node, env, rt, d, cd, place = null) {
       if (!v.length) throw new CRuntimeError('out-of-bounds', `空の vector の ${name} を使おうとしました`, node.loc, `${name}() called on empty std::vector`);
       return elemAt(elemPtr(name === 'front' ? 0 : v.length - 1));
     case 'at': {
-      const i = Number(rv(node.arguments[0], env, rt, d, cd));
+      const i = Number((yield rv(node.arguments[0], env, rt, d, cd)));
       if (i >= v.length || i < 0) throw cppThrowOutOfRange(`vector::_M_range_check: __n (which is ${i}) >= this->size() (which is ${v.length})`, node.loc);
       return elemAt(elemPtr(i));
     }
     case 'resize': {
-      const n = Number(rv(node.arguments[0], env, rt, d, cd));
-      const fill = node.arguments[1] ? arg(1) : valueOf(null, vt.of, env, rt, d, cd);
+      const n = Number((yield rv(node.arguments[0], env, rt, d, cd)));
+      const fill = node.arguments[1] ? (yield arg(1)) : (yield valueOf(null, vt.of, env, rt, d, cd));
       while (v.length > n) v.pop();
       while (v.length < n) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
       return undefined;
@@ -952,9 +965,11 @@ function vectorCall(node, env, rt, d, cd, place = null) {
 }
 
 /** 範囲の要素を並べ替える・逆にする（sort・reverse。ADR-009 の追記 5c）。要素の箱の中身を入れ替える */
-function rangeOp(node, env, rt, d, cd) {
+function* rangeOp(node, env, rt, d, cd) {
   const name = node.callee.cppFunc;
-  const [x, y, cmp] = node.arguments.map(a => rv(a, env, rt, d, cd));   // 左から（3 つ目は比べ方の関数）
+  const vals = [];
+  for (const a of node.arguments) vals.push((yield rv(a, env, rt, d, cd)));   // 左から（3 つ目は比べ方の関数）
+  const [x, y, cmp] = vals;
   const elem = node.elemType;
   let holder, from, to;
   if (node.rangeKind === 'vector') { holder = x.vec; from = 0; to = holder.length; }
@@ -1018,17 +1033,18 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
   };
   // 比べる値の場所（メンバーの operator< の this）
   const place = (x) => (typeof x === 'number' ? makePtr(holder, (from + x) * size, elem) : arg(x, ref(elem)).ptr);
-  const less = (a, b) => {
+  // 比べ方の関数を呼ぶ（stdsort.js から呼ばれるので、入れ子の駆動役で最後まで動かす。ADR-016）
+  function* less(a, b) {
     if (c.kind === 'operator' && c.owner) {   // a.operator<(b)
-      const r = callFunction(fn, [arg(b, c.params[0])], rt, d, cd, node.loc, { discarded: false }, makePtr(place(a).base, place(a).offset, c.owner));
+      const r = yield callFunction(fn, [arg(b, c.params[0])], rt, d, cd, node.loc, { discarded: false }, makePtr(place(a).base, place(a).offset, c.owner));
       return truthy(r, node.loc);
     }
     const args = [arg(a, c.params[0]), arg(b, c.params[1])];
-    const r = closure ? callClosure(closure, args, rt, d, cd, node.loc) : callFunction(fn, args, rt, d, cd, node.loc, { discarded: false }, functorThis);
+    const r = closure ? (yield callClosure(closure, args, rt, d, cd, node.loc)) : (yield callFunction(fn, args, rt, d, cd, node.loc, { discarded: false }, functorThis));
     return truthy(r, node.loc);
-  };
+  }
   stdSort(to - from, {
-    less,
+    less: (a, b) => drive(less(a, b)),
     swap: (i, j) => { const t = copyValue(read(i)); write(i, read(j)); write(j, t); },
     take: (i) => { const t = { v: copyValue(read(i)) }; vacate(i); return t; },
     put: (i, t) => write(i, t.v),
@@ -1065,7 +1081,7 @@ function keyCompare(a, b) {
  * map の、キー k の要素の値の場所（m[k]。ADR-009 の追記 5c）。insert が真なら、なければキーの順の位置に足す（値は 0・空）。
  * なければ null（at・count）
  */
-function mapSlot(m, mt, k, insert, loc) {
+function* mapSlot(m, mt, k, insert, loc) {
   let lo = 0, hi = m.items.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
@@ -1076,7 +1092,7 @@ function mapSlot(m, mt, k, insert, loc) {
     if (!insert) return null;
     const pair = makeStorage(mt.pair, 'zero');
     pair.fields.first = copyValue(k);
-    pair.fields.second = valueOf(null, mt.val, null, null, 0, 0);
+    pair.fields.second = yield valueOf(null, mt.val, null, null, 0, 0);
     m.items.splice(lo, 0, pair);
   }
   const second = mt.pair.fields[1];
@@ -1084,42 +1100,42 @@ function mapSlot(m, mt, k, insert, loc) {
 }
 
 /** map の値を作る */
-function buildMap(mi, mt, env, rt, d, cd) {
-  if (mi.kind === 'copy') return copyMap(rv(mi.from, env, rt, d, cd));
+function* buildMap(mi, mt, env, rt, d, cd) {
+  if (mi.kind === 'copy') return copyMap((yield rv(mi.from, env, rt, d, cd)));
   const m = makeStorage(mt, 'zero');
   if (mi.kind === 'list') {
     for (const e of mi.items) {
-      const k = valueOf(e.elements[0], mt.key, env, rt, d, cd);
+      const k = yield valueOf(e.elements[0], mt.key, env, rt, d, cd);
       const before = m.items.length;
-      const p = mapSlot(m, mt, k, true, e.loc);
+      const p = yield mapSlot(m, mt, k, true, e.loc);
       // 同じキーが 2 回あれば、最初のものが残る（std::map の初期化と同じ）
-      if (m.items.length > before) store(p, mt.val, valueOf(e.elements[1], mt.val, env, rt, d, cd), e.loc);
+      if (m.items.length > before) store(p, mt.val, (yield valueOf(e.elements[1], mt.val, env, rt, d, cd)), e.loc);
     }
   }
   return m;
 }
 
 /** map のメソッド（ADR-009 の追記 5c）。place：at を左辺に書いたとき、その値の場所を受け取る */
-function mapCall(node, env, rt, d, cd, place = null) {
+function* mapCall(node, env, rt, d, cd, place = null) {
   const name = node.mapMethod;
   const obj = node.callee.object;
   const mt = obj.ctype;
-  const m = obj.lvalue ? locate(addrOf(obj, env, rt, d, cd), mt, obj.loc).get() : rv(obj, env, rt, d, cd);
+  const m = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), mt, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const key = () => valueOf(node.arguments[0], mt.key, env, rt, d, cd);
   switch (name) {
     case 'size': return BigInt(m.items.length);
     case 'empty': return m.items.length === 0;
     case 'clear': m.items.length = 0; return undefined;
-    case 'count': return mapSlot(m, mt, key(), false, node.loc) ? 1n : 0n;
+    case 'count': return (yield mapSlot(m, mt, (yield key()), false, node.loc)) ? 1n : 0n;
     case 'erase': {
-      const p = mapSlot(m, mt, key(), false, node.loc);
+      const p = yield mapSlot(m, mt, (yield key()), false, node.loc);
       if (!p) return 0n;
       m.items.splice(Math.floor(p.offset / mt.pair.size), 1);
       return 1n;
     }
     case 'at': {
-      const p = mapSlot(m, mt, key(), false, node.loc);
+      const p = yield mapSlot(m, mt, (yield key()), false, node.loc);
       if (!p) throw cppThrowOutOfRange('map::at', node.loc);
       return place ? (place(p), undefined) : locate(p, mt.val, node.loc).get();
     }
@@ -1140,13 +1156,14 @@ const outOfRangeError = cppThrowOutOfRange;
  * std::string のメソッドの呼び出し（ADR-009 の追記 5a）。文字列の変数そのもの（値でなく）を書き換える。
  * place：s.at(i)・front・back を左辺に書いたとき、その文字の場所を受け取る
  */
-function stringCall(node, env, rt, d, cd, place = null) {
+function* stringCall(node, env, rt, d, cd, place = null) {
   const name = node.stringMethod;
   const obj = node.callee.object;
   // 変数そのもの（push_back などで書き換える）。値を作る式（f().size()）なら、その値
-  const s = obj.lvalue ? locate(addrOf(obj, env, rt, d, cd), T.string, obj.loc).get() : rv(obj, env, rt, d, cd);
+  const s = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), T.string, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
-  const args = node.arguments.map(a => rv(a, env, rt, d, cd));
+  const args = [];
+  for (const a of node.arguments) args.push((yield rv(a, env, rt, d, cd)));
   const len = s.bytes.length;
   const at = (i) => {
     if (i >= len) throw outOfRangeError(`basic_string::at: __n (which is ${i}) >= this->size() (which is ${len})`, node.loc);
@@ -1192,13 +1209,13 @@ function stringCall(node, env, rt, d, cd, place = null) {
 }
 
 /** getline・to_string・stoi・stod（ADR-009 の追記 5a） */
-function cppFuncCall(node, env, rt, d, cd) {
+function* cppFuncCall(node, env, rt, d, cd) {
   const name = node.callee.cppFunc;
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
-  if (name === 'sort' || name === 'reverse') return rangeOp(node, env, rt, d, cd);
+  if (name === 'sort' || name === 'reverse') return (yield rangeOp(node, env, rt, d, cd));
   if (name === 'max' || name === 'min') {
     const [a, b] = node.arguments;
-    const x = rv(a, env, rt, d, cd), y = rv(b, env, rt, d, cd);
+    const x = (yield rv(a, env, rt, d, cd)), y = (yield rv(b, env, rt, d, cd));
     const t = decay(a.ctype);
     const less = binaryOp('<', x, t, y, t, isArithType(t) ? t : null, node.loc);   // std::max(a, b) は a < b なら b
     return name === 'max' ? (less ? y : x) : (binaryOp('<', y, t, x, t, isArithType(t) ? t : null, node.loc) ? y : x);
@@ -1206,7 +1223,7 @@ function cppFuncCall(node, env, rt, d, cd) {
   if (name === 'swap') {
     const [a, b] = node.arguments;
     const t = a.ctype;
-    const pa = addrOf(a, env, rt, d, cd), pb = addrOf(b, env, rt, d, cd);
+    const pa = (yield addrOf(a, env, rt, d, cd)), pb = (yield addrOf(b, env, rt, d, cd));
     const va = locate(pa, t, a.loc).get(), vb = locate(pb, t, b.loc).get();
     const ca = isContainer(va) ? copyAggregate(va) : va, cb = isContainer(vb) ? copyAggregate(vb) : vb;
     store(pa, t, cb, node.loc);
@@ -1214,8 +1231,8 @@ function cppFuncCall(node, env, rt, d, cd) {
     return undefined;
   }
   if (name === 'getline') {
-    const stream = rv(node.arguments[0], env, rt, d, cd);
-    const p = addrOf(node.arguments[1], env, rt, d, cd);
+    const stream = yield rv(node.arguments[0], env, rt, d, cd);
+    const p = yield addrOf(node.arguments[1], env, rt, d, cd);
     if (stream.fail) return stream;
     const inp = rt.input;
     if (inp.peek() === -1) { stream.fail = true; stream.eof = true; return stream; }
@@ -1226,7 +1243,7 @@ function cppFuncCall(node, env, rt, d, cd) {
     return stream;
   }
   const a = node.arguments[0];
-  const v = rv(a, env, rt, d, cd);
+  const v = yield rv(a, env, rt, d, cd);
   if (name === 'to_string') {
     const t = decay(a.ctype);
     // 整数は 10 進、小数は %f（std::to_string と同じ）
@@ -1249,26 +1266,25 @@ function cppFuncCall(node, env, rt, d, cd) {
  * 範囲 for（ADR-009 の追記 5a）。配列・std::string の要素を順に、ループの変数に入れて（参照なら結び付けて）本体を実行する。
  * 各回の変数への代入を LoopBinding として記録する（「人」のステップが各回で止まる。JavaVisualizer の拡張 for と同じ）
  */
-function forOf(node, env, rt, d, cd) {
+function* forOf(node, env, rt, d, cd) {
   const t = node.right.ctype;
   let elemAt, count;
   if (isStringType(t)) {
-    let s;
-    rt.recorder.record(node.right, env, d, cd, () => {
-      s = node.right.lvalue ? locate(addrOf(node.right, env, rt, d, cd), T.string, node.right.loc).get() : rv(node.right, env, rt, d, cd);
-      return s;
-    });
+    const tok = rt.recorder.enter(node.right, env, d, cd);
+    const s = node.right.lvalue ? locate((yield addrOf(node.right, env, rt, d, cd)), T.string, node.right.loc).get() : (yield rv(node.right, env, rt, d, cd));
+    rt.recorder.exit(tok, s);
     count = () => s.bytes.length;
     elemAt = (i) => makePtr(s, i, T.char);
   } else {
     let p;
     let obj;
-    rt.recorder.record(node.right, env, d, cd, () => {
-      if ((isVector(t) || isMap(t)) && !node.right.lvalue) { obj = rv(node.right, env, rt, d, cd); p = makePtr(obj, 0, t); return obj; }
-      p = addrOf(node.right, env, rt, d, cd);
+    const tok = rt.recorder.enter(node.right, env, d, cd);
+    if ((isVector(t) || isMap(t)) && !node.right.lvalue) { obj = (yield rv(node.right, env, rt, d, cd)); p = makePtr(obj, 0, t); }
+    else {
+      p = yield addrOf(node.right, env, rt, d, cd);
       obj = locate(p, t, node.right.loc).get();
-      return obj;
-    });
+    }
+    rt.recorder.exit(tok, obj);
     count = () => (isVector(t) ? obj.length : isMap(t) ? obj.items.length : t.length);
     elemAt = isMap(t) ? (i) => makePtr(obj, i * t.pair.size, t.pair) : (i) => makePtr(p.base, p.offset + i * Math.max(t.of.size, 1), t.of);
   }
@@ -1300,7 +1316,7 @@ function forOf(node, env, rt, d, cd) {
       if (!rt.recorder.record(check, lenv, d, cd, () => i < count())) break;
       const { shown, bound } = bindingAt(i);
       rt.recorder.record(binding, lenv, d, cd, () => { setBinding(bound); return shown; });
-      const r = evaluate(node.body, lenv, rt, d, cd);
+      const r = yield evaluate(node.body, lenv, rt, d, cd);
       if (r instanceof BreakSignal) break;
       if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
       // map：次の要素へ進む所（for の行の初め。gdb はそこで、for の行で宣言したループの変数を見せない）では、変数を見せない。
@@ -1344,13 +1360,6 @@ function refValue(node, r) {
   return node.refReturn && r?.__type__ === 'CRef' ? load(r.ptr, r.to, node.loc) : r;
 }
 
-/** fn の中の式の評価を、トレースに記録しない（コンパイラが作るコードの中。値だけを求める） */
-function unrecorded(rt, fn) {
-  const rec = rt.recorder;
-  const saved = rec.record;
-  rec.record = (node, env, depth, callDepth, f) => f();
-  try { return fn(); } finally { rec.record = saved; }
-}
 
 /** 既定のコンストラクタ（引数なしで呼べるもの）。なければ null */
 const defaultCtor = (st) => st?.cls?.ovs.get(st.tag)?.find(ov => (ov.params ?? []).every(p => p.defaultArg)) ?? null;
@@ -1359,29 +1368,32 @@ const defaultCtor = (st) => st?.cls?.ovs.get(st.tag)?.find(ov => (ov.params ?? [
  * 基底クラスの部分を作る（Phase 7）：既定のコンストラクタがあれば呼ぶ（site：コンパイラが作るコンストラクタの中からなら implicit）。
  * コンストラクタのない基底クラスは、そのフィールドのクラスのオブジェクトだけを作る
  */
-function constructBase(thisPtr, st, rt, d, cd, site) {
+function* constructBase(thisPtr, st, rt, d, cd, site) {
   const bp = makePtr(thisPtr.base, thisPtr.offset, st.base);
   const def = defaultCtor(st.base);
   if (def) {
     const fn = rt.functions.get(def.key);
-    callFunction(fn, argValues([], fn, (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd), rt, d, cd, null, null, bp, site);
+    yield callFunction(fn, (yield argValues([], fn, (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd)), rt, d, cd, null, null, bp, site);
   } else {
-    initMembersDefault(locate(makePtr(thisPtr.base, thisPtr.offset, thisPtr.to), thisPtr.to, null).get(), st.base, rt, d, cd, site === 'implicit', thisPtr.offset);
+    yield initMembersDefault(locate(makePtr(thisPtr.base, thisPtr.offset, thisPtr.to), thisPtr.to, null).get(), st.base, rt, d, cd, site === 'implicit', thisPtr.offset);
   }
 }
 
 /** 引数の値（参照の引数・変換・省いた引数の既定値） */
-function argValues(nodes, fn, defaults, env, rt, d, cd) {
+function* argValues(nodes, fn, defaults, env, rt, d, cd) {
   const ps = fn.ctype.params;
-  const args = nodes.map((a, i) => {
-    if (isRef(ps[i])) return refTo(a, ps[i], env, rt, d, cd);
-    const v = rv(a, env, rt, d, cd);
-    return isStruct(ps[i]) ? v : convert(v, decay(a.ctype), ps[i], a.loc);
-  });
-  defaults.forEach((e, k) => {
+  const args = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    if (isRef(ps[i])) { args.push((yield refTo(a, ps[i], env, rt, d, cd))); continue; }
+    const v = yield rv(a, env, rt, d, cd);
+    args.push(isStruct(ps[i]) ? v : convert(v, decay(a.ctype), ps[i], a.loc));
+  }
+  for (let k = 0; k < defaults.length; k++) {
+    const e = defaults[k];
     const t = ps[nodes.length + k];
-    args.push(isRef(t) ? refTo(e, t, env, rt, d, cd) : convert(rv(e, env, rt, d, cd), decay(e.ctype), t, e.loc));
-  });
+    args.push(isRef(t) ? (yield refTo(e, t, env, rt, d, cd)) : convert((yield rv(e, env, rt, d, cd)), decay(e.ctype), t, e.loc));
+  }
   return args;
 }
 
@@ -1394,8 +1406,8 @@ function unconstructStrings(box, st) {
  * コンストラクタのないクラス：フィールドのクラスのオブジェクトだけ、既定のコンストラクタで作る。
  * implicit：コンパイラが作るコンストラクタの中からの呼び出し（フレームに印。gdb はその中に入らないので、比べるときに外す）
  */
-function initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
-  if (st.base) constructBase(makePtr(box, baseOff, st), st, rt, d, cd, implicit ? 'implicit' : null);
+function* initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
+  if (st.base) (yield constructBase(makePtr(box, baseOff, st), st, rt, d, cd, implicit ? 'implicit' : null));
   setDynamic(makePtr(box, baseOff, st), st);
   for (const f of st.fields) {
     if ((f.owner ?? st) !== st) continue;   // 基底クラスのフィールドは、基底クラスが作る
@@ -1404,13 +1416,17 @@ function initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
       const p = makePtr(box, baseOff + f.offset, f.type);
       const a = f.defaultInit.args[0];
       // コンパイラが作るコンストラクタの中の評価は、ステップとして記録しない（gdb もその中に入らない）
-      const v = a ? unrecorded(rt, () => convert(rv(a, rt.global, rt, d, cd), decay(a.ctype), f.type, a.loc)) : isStringType(f.type) ? new CppString() : zeroOf(f.type);
+      let v;
+      if (a) {
+        rt.recorder.muted++;
+        try { v = convert((yield rv(a, rt.global, rt, d, cd)), decay(a.ctype), f.type, a.loc); } finally { rt.recorder.muted--; }
+      } else v = isStringType(f.type) ? new CppString() : zeroOf(f.type);
       store(p, f.type, v, f.defaultInit.loc);
       continue;
     }
     if (f.defaultInit?.ctor) {
       const fn = rt.functions.get(f.defaultInit.ctor);
-      callFunction(fn, argValues(f.defaultInit.args, fn, f.defaultInit.defaultArgs ?? [], rt.global, rt, d, cd), rt, d, cd, null, null, makePtr(box, baseOff + f.offset, f.type), implicit ? 'implicit' : null);
+      yield callFunction(fn, (yield argValues(f.defaultInit.args, fn, f.defaultInit.defaultArgs ?? [], rt.global, rt, d, cd)), rt, d, cd, null, null, makePtr(box, baseOff + f.offset, f.type), implicit ? 'implicit' : null);
       continue;
     }
     if (!isStruct(f.type) || !f.type.cls) continue;
@@ -1418,8 +1434,8 @@ function initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
     const def = ctors?.find(ov => (ov.params ?? []).every(p => p.defaultArg));
     const p = makePtr(box, baseOff + f.offset, f.type);
     const fbox = locate(p, f.type, null).get();
-    if (def) callFunction(rt.functions.get(def.key), argValues([], rt.functions.get(def.key), (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd), rt, d, cd, null, null, p, implicit ? 'implicit' : null);
-    else initMembersDefault(fbox, f.type, rt, d, cd, implicit);
+    if (def) (yield callFunction(rt.functions.get(def.key), (yield argValues([], rt.functions.get(def.key), (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd)), rt, d, cd, null, null, p, implicit ? 'implicit' : null));
+    else (yield initMembersDefault(fbox, f.type, rt, d, cd, implicit));
   }
 }
 
@@ -1427,13 +1443,13 @@ function initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
  * コンストラクタの本体の前：フィールドを宣言の順に初期化する（初期化リストにあれば、その値で）。
  * 委譲（: Counter("anon")）なら、そのコンストラクタを先に呼ぶ。初期化は FieldInit として記録する（「人」のステップが止まる）
  */
-function initMembers(fn, fenv, thisPtr, rt, d, cd) {
+function* initMembers(fn, fenv, thisPtr, rt, d, cd) {
   const st = fn.owner;
   if (thisPtr.offset === 0 && thisPtr.base.__c?.ctype === st) unconstructStrings(thisPtr.base, st);
   const del = fn.initList.find(it => it.delegate);
   if (del) {
     const ctor = rt.functions.get(del.delegate);
-    callFunction(ctor, argValues(del.args, ctor, del.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, del.loc, null, thisPtr);
+    yield callFunction(ctor, (yield argValues(del.args, ctor, del.defaultArgs ?? [], fenv, rt, d, cd)), rt, d, cd, del.loc, null, thisPtr);
     return;
   }
   // 基底クラスを先に作る（: Animal(4) と書いたらそのコンストラクタ、書かなければ既定のコンストラクタ。Phase 7）
@@ -1441,8 +1457,8 @@ function initMembers(fn, fenv, thisPtr, rt, d, cd) {
     const bi = fn.initList.find(x => x.baseInit);
     if (bi?.ctor) {
       const ctor = rt.functions.get(bi.ctor);
-      callFunction(ctor, argValues(bi.args, ctor, bi.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, bi.loc, null, makePtr(thisPtr.base, thisPtr.offset, st.base));
-    } else constructBase(thisPtr, st, rt, d, cd, null);
+      yield callFunction(ctor, (yield argValues(bi.args, ctor, bi.defaultArgs ?? [], fenv, rt, d, cd)), rt, d, cd, bi.loc, null, makePtr(thisPtr.base, thisPtr.offset, st.base));
+    } else (yield constructBase(thisPtr, st, rt, d, cd, null));
     setDynamic(thisPtr, st);   // 基底クラスを作り終えた：ここからは自分のクラスの仮想関数を呼ぶ
   }
   for (const f of st.fields) {
@@ -1453,8 +1469,8 @@ function initMembers(fn, fenv, thisPtr, rt, d, cd) {
     if (isStruct(f.type) && f.type.cls) {
       if (it?.ctor) {
         const ctor = rt.functions.get(it.ctor);
-        callFunction(ctor, argValues(it.args, ctor, it.defaultArgs ?? [], fenv, rt, d, cd), rt, d, cd, it.loc, null, p);
-      } else initMembersDefault(locate(p, f.type, null).get(), f.type, rt, d, cd, false);
+        yield callFunction(ctor, (yield argValues(it.args, ctor, it.defaultArgs ?? [], fenv, rt, d, cd)), rt, d, cd, it.loc, null, p);
+      } else (yield initMembersDefault(locate(p, f.type, null).get(), f.type, rt, d, cd, false));
       continue;
     }
     if (!it) {
@@ -1463,93 +1479,95 @@ function initMembers(fn, fenv, thisPtr, rt, d, cd) {
       continue;
     }
     const node = { type: 'FieldInit', loc: it.loc, end: null, range: it.range };
-    rt.recorder.record(node, fenv, d, cd, () => {
-      const v = it.args.length ? convert(rv(it.args[0], fenv, rt, d, cd), decay(it.args[0].ctype), f.type, it.loc)
-        : isStringType(f.type) ? new CppString() : zeroOf(f.type);
-      store(p, f.type, v, it.loc);
-      return v;
-    });
+    const tok = rt.recorder.enter(node, fenv, d, cd);
+    const v = it.args.length ? convert((yield rv(it.args[0], fenv, rt, d, cd)), decay(it.args[0].ctype), f.type, it.loc)
+      : isStringType(f.type) ? new CppString() : zeroOf(f.type);
+    store(p, f.type, v, it.loc);
+    rt.recorder.exit(tok, v);
   }
 }
 
 /** オブジェクトを壊す：デストラクタを呼び、フィールドのオブジェクトを逆の順に壊す */
-function destroy(p, st, rt, d, cd, site = null) {
+function* destroy(p, st, rt, d, cd, site = null) {
   const dt = st.cls?.ovs.get(`~${st.tag}`)?.[0];
-  if (dt) callFunction(rt.functions.get(dt.key), [], rt, d, cd, null, null, p, site);
-  else destroyMembers(p, st, rt, d, cd, true);   // デストラクタを書いていない：コンパイラが作るデストラクタの中から
+  if (dt) (yield callFunction(rt.functions.get(dt.key), [], rt, d, cd, null, null, p, site));
+  else (yield destroyMembers(p, st, rt, d, cd, true));   // デストラクタを書いていない：コンパイラが作るデストラクタの中から
 }
 
 /** デストラクタの本体のあと：フィールドのオブジェクトを、宣言の逆の順に壊す */
-function destroyMembers(p, st, rt, d, cd, implicit = false) {
+function* destroyMembers(p, st, rt, d, cd, implicit = false) {
   for (const f of [...st.fields].reverse()) {
     if ((f.owner ?? st) !== st) continue;
-    if (hasDtor(f.type)) destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null);
+    if (hasDtor(f.type)) (yield destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null));
   }
   // 最後に基底クラスの部分を壊す（作った逆の順。Phase 7）
-  if (hasDtor(st.base)) destroy(makePtr(p.base, p.offset, st.base), st.base, rt, d, cd, implicit ? 'implicit' : null);
+  if (hasDtor(st.base)) (yield destroy(makePtr(p.base, p.offset, st.base), st.base, rt, d, cd, implicit ? 'implicit' : null));
 }
 
 /** スコープの終わり：作ったオブジェクトを、作った逆の順に壊す（return で写さずに返したものは除く） */
-function runDtors(scope, rt, d, cd, site = null) {
+function* runDtors(scope, rt, d, cd, site = null) {
   const list = scope.dtors;
   scope.dtors = [];
   for (const box of list.reverse()) {
     if (box.__c.elided) continue;
     // site 'unwind'：例外が抜けるときのデストラクタ（ライブラリの中から呼ばれるので gdb は止まらない。比べるときに外す）
-    destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd, site);
+    yield destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd, site);
   }
 }
 
 /** 文の終わり：一時的なオブジェクト（Counter(3).get() の Counter(3) など）を、作った逆の順に壊す */
-function destroyTemps(rt, d, cd) {
+function* destroyTemps(rt, d, cd) {
   if (!rt.temps?.length) return;
   const list = rt.temps;
   rt.temps = [];
-  for (const box of list.reverse()) destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd);
+  for (const box of list.reverse()) (yield destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd));
 }
 
 /** Counter(5)・Counter{1, 2}：一時的なオブジェクトを作る */
-function construct(node, env, rt, d, cd) {
+function* construct(node, env, rt, d, cd) {
   const st = node.ctype;
   if (isExc(st)) {   // runtime_error("…")
     const a = node.args[0];
-    const msg = a ? textBytes(rv(a, env, rt, d, cd), decay(a.ctype), a.loc) : [...new TextEncoder().encode('std::exception')];
+    const msg = a ? textBytes((yield rv(a, env, rt, d, cd)), decay(a.ctype), a.loc) : [...new TextEncoder().encode('std::exception')];
     return { __type__: 'CppException', __c: { ctype: st }, msg: [...msg] };
   }
   if (node.mapInit) {   // map<string, int>()（一時的な map）
     const m = makeStorage(st, 'zero', rt.alloc.meta(st, 'stack', null));
-    assignAggregate(m, buildMap(node.mapInit, st, env, rt, d, cd));
+    assignAggregate(m, (yield buildMap(node.mapInit, st, env, rt, d, cd)));
     return m;
   }
   if (node.vecInit) {   // vector<int>(3)（一時的な vector）
     const v = makeStorage(st, 'zero', rt.alloc.meta(st, 'stack', null));
-    assignAggregate(v, buildVector(node.vecInit, st, env, rt, d, cd));
+    assignAggregate(v, (yield buildVector(node.vecInit, st, env, rt, d, cd)));
     return v;
   }
   const box = makeStorage(st, 'uninit', rt.alloc.meta(st, 'stack', null));
   if (node.aggregate) {
-    node.args.forEach((a, i) => store(makePtr(box, st.fields[i].offset, st.fields[i].type), st.fields[i].type,
-      convert(rv(a, env, rt, d, cd), decay(a.ctype), st.fields[i].type, a.loc), a.loc));
+    for (let i = 0; i < node.args.length; i++) {
+      const a = node.args[i];
+      store(makePtr(box, st.fields[i].offset, st.fields[i].type), st.fields[i].type,
+        convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), st.fields[i].type, a.loc), a.loc);
+    }
   } else if (node.ctor) {
     const ctor = rt.functions.get(node.ctor);
-    callFunction(ctor, argValues(node.args, ctor, node.defaultArgs ?? [], env, rt, d, cd), rt, d, cd, node.loc, null, makePtr(box, 0, st));
-  } else initMembersDefault(box, st, rt, d, cd);
+    yield callFunction(ctor, (yield argValues(node.args, ctor, node.defaultArgs ?? [], env, rt, d, cd)), rt, d, cd, node.loc, null, makePtr(box, 0, st));
+  } else (yield initMembersDefault(box, st, rt, d, cd));
   if (node.tempDtor && !node.prvalueConsumed) (rt.temps ??= []).push(box);
   return box;
 }
 
 /** obj.f()・p->f()・メンバー関数の中の f() */
-function methodCallRt(node, env, rt, d, cd) {
+function* methodCallRt(node, env, rt, d, cd) {
   const m = node.method;
   let fn = rt.functions.get(m.key);
   let thisPtr;
   if (!m.obj) thisPtr = thisOf(env);
   else if (m.arrow) {
-    thisPtr = rv(m.obj, env, rt, d, cd);
+    thisPtr = yield rv(m.obj, env, rt, d, cd);
     if (thisPtr === null || thisPtr === UNINIT) locate(thisPtr, m.owner, m.obj.loc);   // ヌル・値のないポインタの説明
-  } else if (m.obj.lvalue) thisPtr = addrOf(m.obj, env, rt, d, cd);
+  } else if (m.obj.lvalue) thisPtr = (yield addrOf(m.obj, env, rt, d, cd));
   else {
-    const v = rv(m.obj, env, rt, d, cd);
+    const v = yield rv(m.obj, env, rt, d, cd);
     thisPtr = makePtr(v, 0, m.owner);
   }
   // 仮想関数：オブジェクトの実際の型（作っている途中・壊している途中なら、そのコンストラクタ・デストラクタのクラス）の表から選ぶ（Phase 7）
@@ -1563,8 +1581,8 @@ function methodCallRt(node, env, rt, d, cd) {
   // 基底クラスのメンバー関数：this はそのクラスへのポインタ（Phase 7）
   if (thisPtr && isPtr(thisPtr) && thisPtr.to !== fn.owner) thisPtr = makePtr(thisPtr.base, thisPtr.offset, fn.owner);
   rt.recorder.record(node.callee, env, d, cd, () => fnValue(key, rt));
-  const args = argValues(node.arguments, fn, node.defaultArgs ?? [], env, rt, d, cd);
-  const r = callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
+  const args = yield argValues(node.arguments, fn, node.defaultArgs ?? [], env, rt, d, cd);
+  const r = yield callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
   if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
   return r;
 }
@@ -1582,10 +1600,10 @@ const sameTypeName = (a, b) => typeName(a) === typeName(b);
  * try … catch（ADR-009 の追記 5c）。例外を捕まえたら、合う catch の引数に値を入れ（CatchBinding。「人」のステップが止まる）、
  * その本体を実行する。合う catch がなければ外へ
  */
-function tryStatement(node, env, rt, d, cd) {
+function* tryStatement(node, env, rt, d, cd) {
   let thrown;
   try {
-    return evaluate(node.block, env, rt, d, cd);
+    return yield evaluate(node.block, env, rt, d, cd);
   } catch (e) {
     if (!(e instanceof CppThrow)) throw e;
     thrown = e;
@@ -1609,7 +1627,7 @@ function tryStatement(node, env, rt, d, cd) {
       else henv.bindings.set(h.param.name, copyValue(thrown.value));
       return thrown.value;
     });
-    return evaluate(h.body, henv, rt, d, cd);
+    return yield evaluate(h.body, henv, rt, d, cd);
   } finally {
     rt.caught.pop();
     killScope(henv);
@@ -1617,15 +1635,15 @@ function tryStatement(node, env, rt, d, cd) {
 }
 
 /** cout << x・cin >> x（ADR-009）。ストリームを返す */
-function streamOp(node, env, rt, d, cd) {
-  const s = rv(node.left, env, rt, d, cd);
+function* streamOp(node, env, rt, d, cd) {
+  const s = yield rv(node.left, env, rt, d, cd);
   if (node.stream === 'out') {
-    const v = rv(node.right, env, rt, d, cd);
+    const v = yield rv(node.right, env, rt, d, cd);
     const bytes = streamBytes(v, decay(node.right.ctype), node.loc);
     if (s.name === 'cerr') rt.writeErr(bytes); else rt.write(bytes);
     return s;
   }
-  const p = addrOf(node.right, env, rt, d, cd);
+  const p = yield addrOf(node.right, env, rt, d, cd);
   if (s.fail) return s;   // 失敗したストリームからは読まない（変数は変えない）
   const t = node.right.ctype;
   const r = streamRead(rt.input, t);
@@ -1644,11 +1662,11 @@ function streamOp(node, env, rt, d, cd) {
   return s;
 }
 
-function unary(node, env, rt, d, cd) {
+function* unary(node, env, rt, d, cd) {
   const op = node.operator;
-  if (op === '&' && isFunc(node.argument.ctype)) return rv(node.argument, env, rt, d, cd);   // &add：関数へのポインタ（add と同じ）
-  if (op === '&') return addrOf(node.argument, env, rt, d, cd);
-  const v = rv(node.argument, env, rt, d, cd);
+  if (op === '&' && isFunc(node.argument.ctype)) return (yield rv(node.argument, env, rt, d, cd));   // &add：関数へのポインタ（add と同じ）
+  if (op === '&') return (yield addrOf(node.argument, env, rt, d, cd));
+  const v = yield rv(node.argument, env, rt, d, cd);
   const from = decay(node.argument.ctype);
   if (op === '!') return truthy(v, node.loc) ? 0 : 1;
   const t = node.ctype;
@@ -1734,51 +1752,51 @@ function binaryOp(op, a, at, b, bt, t, loc) {
 // ── 初期化 ─────────────────────────────────────────────────────────────────────
 
 /** 初期化子の値（配列・構造体は、書いていない要素を 0 にした中身） */
-function initialValue(env, type, init, rt, d, cd) {
+function* initialValue(env, type, init, rt, d, cd) {
   if (isArray(type) || isStruct(type)) {
     const box = makeStorage(type, 'zero');
-    initAggregate(box, type, init, env, rt, d, cd);
+    yield initAggregate(box, type, init, env, rt, d, cd);
     return box;
   }
-  return convert(rv(init, env, rt, d, cd), decay(init.ctype), type, init.loc);
+  return convert((yield rv(init, env, rt, d, cd)), decay(init.ctype), type, init.loc);
 }
 
-function initAggregate(box, type, init, env, rt, d, cd) {
+function* initAggregate(box, type, init, env, rt, d, cd) {
   if (init.isString && isArray(type)) {
     init.value.forEach((c, i) => { if (i < type.length) box[i] = new CChar((c << 24) >> 24); });
     return;
   }
   if (!init.initList) {
     // 構造体の値で初期化（Point q = p;）
-    assignAggregate(box, rv(init, env, rt, d, cd));
+    assignAggregate(box, (yield rv(init, env, rt, d, cd)));
     return;
   }
   if (isArray(type)) {
     let i = 0;
     for (const e of init.elements) {
       if (e.designator) i = e.designator.index;
-      setElement(box, i, type.of, e, env, rt, d, cd);
+      yield setElement(box, i, type.of, e, env, rt, d, cd);
       i++;
     }
     return;
   }
-  for (const e of init.elements) setElement(box.fields, e.field, type.fields.find(f => f.name === e.field).type, e, env, rt, d, cd);
+  for (const e of init.elements) (yield setElement(box.fields, e.field, type.fields.find(f => f.name === e.field).type, e, env, rt, d, cd));
   // { … } に書かなかったフィールドは、メンバーの初期値（int y = 2;）があればその値（C++14 の集成体の初期化）
   const given = new Set(init.elements.map(e => e.field));
   for (const f of type.fields) {
     const a = f.defaultInit?.args[0];
     if (given.has(f.name) || !a || (isStruct(f.type) && f.type.cls)) continue;
-    store(makePtr(box, f.offset, f.type), f.type, convert(rv(a, rt.global, rt, d, cd), decay(a.ctype), f.type, a.loc), a.loc);
+    store(makePtr(box, f.offset, f.type), f.type, convert((yield rv(a, rt.global, rt, d, cd)), decay(a.ctype), f.type, a.loc), a.loc);
   }
 }
 
-function setElement(holder, key, type, e, env, rt, d, cd) {
+function* setElement(holder, key, type, e, env, rt, d, cd) {
   if (isArray(type) || isStruct(type)) {
-    initAggregate(holder[key], type, e, env, rt, d, cd);
+    yield initAggregate(holder[key], type, e, env, rt, d, cd);
     return;
   }
   const x = e.initList ? e.elements[0] : e;
-  holder[key] = convert(rv(x, env, rt, d, cd), decay(x.ctype), type, x.loc);
+  holder[key] = convert((yield rv(x, env, rt, d, cd)), decay(x.ctype), type, x.loc);
 }
 
 // ── 関数 ───────────────────────────────────────────────────────────────────────
@@ -1801,7 +1819,7 @@ function fnValue(name, rt) {
  *   要素が 32 バイトより大きいときは、要素を指すポインタを並べ替え、最後にまとめて動かす（比べている間は配列が変わらない）
  * - bsearch：(key, 要素) の順に比べる二分探索
  */
-function librarySearch(name, args, node, rt, d, cd) {
+function* librarySearch(name, args, node, rt, d, cd) {
   const fname = name;
   const elemPtr = (base, i, size) => makePtr(base.base, base.offset + i * size, T.void);
   const read = (p, size) => scalarRange(p, size, node.loc, { writing: false, fn: fname }).map(x => x.ref.get());
@@ -1812,7 +1830,7 @@ function librarySearch(name, args, node, rt, d, cd) {
     return fn;
   };
   // 比べ方の関数を呼ぶ（呼び出し元は qsort・bsearch の式。返す値を使う）
-  const compare = (fn, a, b) => Number(numeric(callFunction(fn, [a, b], rt, d, cd, node.loc, { discarded: false })));
+  function* compare(fn, a, b) { return Number(numeric((yield callFunction(fn, [a, b], rt, d, cd, node.loc, { discarded: false })))); }
   if (name === 'bsearch') {
     const [key, base] = args;
     const n = Number(args[2]), size = Number(args[3]);
@@ -1823,7 +1841,7 @@ function librarySearch(name, args, node, rt, d, cd) {
       const idx = Math.floor((l + u) / 2);
       const p = elemPtr(base, idx, size);
       read(p, size);   // 配列の範囲の外・解放後などを、比べる前に知らせる
-      const c = compare(fn, key, p);
+      const c = yield compare(fn, key, p);
       if (c < 0) u = idx;
       else if (c > 0) l = idx + 1;
       else return p;
@@ -1837,41 +1855,41 @@ function librarySearch(name, args, node, rt, d, cd) {
   for (let i = 0; i < n; i++) read(elemPtr(base, i, size), size);   // 範囲の外を先に知らせる（本物は壊れたまま進む）
   if (size > 32) {
     // 間接の並べ替え：要素の位置の列を並べ替える
-    const msortIdx = (t, lo, cnt) => {
+    function* msortIdx(t, lo, cnt) {
       if (cnt <= 1) return;
       let n1 = Math.floor(cnt / 2), n2 = cnt - n1;
-      msortIdx(t, lo, n1);
-      msortIdx(t, lo + n1, n2);
+      yield msortIdx(t, lo, n1);
+      yield msortIdx(t, lo + n1, n2);
       let i1 = lo, i2 = lo + n1;
       const tmp = [];
       while (n1 > 0 && n2 > 0) {
-        if (compare(fn, elemPtr(base, t[i1], size), elemPtr(base, t[i2], size)) <= 0) { tmp.push(t[i1++]); n1--; }
+        if ((yield compare(fn, elemPtr(base, t[i1], size), elemPtr(base, t[i2], size))) <= 0) { tmp.push(t[i1++]); n1--; }
         else { tmp.push(t[i2++]); n2--; }
       }
       while (n1-- > 0) tmp.push(t[i1++]);
       tmp.forEach((x, k) => { t[lo + k] = x; });
-    };
+    }
     const order = Array.from({ length: n }, (_, i) => i);
-    msortIdx(order, 0, n);
+    yield msortIdx(order, 0, n);
     const vals = order.map(i => read(elemPtr(base, i, size), size));
     vals.forEach((v, i) => write(elemPtr(base, i, size), size, v));
     return undefined;
   }
-  const msort = (lo, cnt) => {
+  function* msort(lo, cnt) {
     if (cnt <= 1) return;
     let n1 = Math.floor(cnt / 2), n2 = cnt - n1;
-    msort(lo, n1);
-    msort(lo + n1, n2);
+    yield msort(lo, n1);
+    yield msort(lo + n1, n2);
     let i1 = lo, i2 = lo + n1;
     const tmp = [];
     while (n1 > 0 && n2 > 0) {
-      if (compare(fn, elemPtr(base, i1, size), elemPtr(base, i2, size)) <= 0) { tmp.push(read(elemPtr(base, i1, size), size)); i1++; n1--; }
+      if ((yield compare(fn, elemPtr(base, i1, size), elemPtr(base, i2, size))) <= 0) { tmp.push(read(elemPtr(base, i1, size), size)); i1++; n1--; }
       else { tmp.push(read(elemPtr(base, i2, size), size)); i2++; n2--; }
     }
     while (n1-- > 0) tmp.push(read(elemPtr(base, i1++, size), size));
     tmp.forEach((v, k) => write(elemPtr(base, lo + k, size), size, v));   // 併合した分を書き戻す（残りの右側はもとの場所にある）
-  };
-  msort(0, n);
+  }
+  yield msort(0, n);
   return undefined;
 }
 
@@ -1879,52 +1897,58 @@ function librarySearch(name, args, node, rt, d, cd) {
  * ラムダ式を評価する（Phase 6b。ADR-010 の追記）：クロージャ（キャプチャした値）を作る。値のキャプチャは、この時点の値のコピー。
  * 参照のキャプチャは、外の変数の場所を指す参照
  */
-function makeClosure(node, env, rt, d, cd) {
-  const captures = node.captured.map(c => {
+function* makeClosure(node, env, rt, d, cd) {
+  const captures = [];
+  for (const c of node.captured) {
     if (c.init) {   // [m = k + 1]：この時点の式の値
-      const v = rv(c.init, env, rt, d, cd);
-      return { name: c.name, byRef: false, type: c.type, value: isStruct(c.type) || isStringType(c.type) || isVector(c.type) ? copyValue(v) : convert(v, decay(c.init.ctype), c.type, c.init.loc) };
+      const v = yield rv(c.init, env, rt, d, cd);
+      captures.push({ name: c.name, byRef: false, type: c.type, value: isStruct(c.type) || isStringType(c.type) || isVector(c.type) ? copyValue(v) : convert(v, decay(c.init.ctype), c.type, c.init.loc) });
+      continue;
     }
     const at = { type: 'Identifier', name: c.name, loc: node.loc };
     if (c.byRef) {
-      const p = addrOf(at, env, rt, d, cd);
-      return { name: c.name, byRef: true, type: c.type, value: { __type__: 'CRef', ptr: makePtr(p.base, p.offset, c.type), to: c.type } };
+      const p = yield addrOf(at, env, rt, d, cd);
+      captures.push({ name: c.name, byRef: true, type: c.type, value: { __type__: 'CRef', ptr: makePtr(p.base, p.offset, c.type), to: c.type } });
+      continue;
     }
-    const p = addrOf(at, env, rt, d, cd);
+    const p = yield addrOf(at, env, rt, d, cd);
     const v = locate(p, c.type, node.loc).get();
     if (v === UNINIT) throw uninitError(c.name, node.loc);
-    return { name: c.name, byRef: false, type: c.type, value: copyValue(v) };
-  });
+    captures.push({ name: c.name, byRef: false, type: c.type, value: copyValue(v) });
+  }
   return { __type__: 'CClosure', name: node.lambdaName, lambda: node, captures };
 }
 
 /** クロージャを呼ぶ：ラムダ式の本体を、キャプチャした変数と引数を置いたフレームで実行する */
-function callClosure(cl, args, rt, d, cd, loc, callNode = null) {
+function* callClosure(cl, args, rt, d, cd, loc, callNode = null) {
   const L = cl.lambda;
   L.fnObj ??= { id: { name: cl.name }, params: L.params, body: L.body, returnType: L.returnType, bodyEnd: L.bodyEnd, loc: L.loc, lambda: true };
-  return callFunction(L.fnObj, args, rt, d, cd, loc, callNode, null, null, cl.captures);
+  return yield callFunction(L.fnObj, args, rt, d, cd, loc, callNode, null, null, cl.captures);
 }
 
 /**
  * 演算子の関数を呼ぶ（Phase 7c。ADR-012）。メンバー関数なら左のオペランドが this。ostream & の引数には、ストリームそのものを渡す
  */
-function callOperator(node, env, rt, d, cd) {
+function* callOperator(node, env, rt, d, cd) {
   const oc = node.opCall;
   const fn = rt.functions.get(oc.key);
   let thisPtr = null;
   if (oc.owner) {
-    const p = oc.obj.lvalue ? addrOf(oc.obj, env, rt, d, cd) : makePtr(rv(oc.obj, env, rt, d, cd), 0, oc.owner);
+    const p = oc.obj.lvalue ? (yield addrOf(oc.obj, env, rt, d, cd)) : makePtr((yield rv(oc.obj, env, rt, d, cd)), 0, oc.owner);
     thisPtr = makePtr(p.base, p.offset, oc.owner);
   }
   const ps = fn.ctype.params;
-  const args = oc.args.map((a, i) => {
-    const p = ps[i];
-    if (isRef(p) && isStream(p.to)) return rv(a, env, rt, d, cd);
-    if (isRef(p)) return refTo(a, p, env, rt, d, cd);
-    const v = rv(a, env, rt, d, cd);
-    return isStruct(p) ? v : convert(v, decay(a.ctype), p, a.loc);
-  });
-  const r = callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
+  const args = [];
+  for (let i = 0; i < oc.args.length; i++) {
+    const a = oc.args[i], p = ps[i];
+    if (isRef(p) && isStream(p.to)) args.push((yield rv(a, env, rt, d, cd)));
+    else if (isRef(p)) args.push((yield refTo(a, p, env, rt, d, cd)));
+    else {
+      const v = yield rv(a, env, rt, d, cd);
+      args.push(isStruct(p) ? v : convert(v, decay(a.ctype), p, a.loc));
+    }
+  }
+  const r = yield callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
   if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
   return r;
 }
@@ -1942,9 +1966,9 @@ function defaultPromotion(t) {
   return promote(t);
 }
 
-function call(node, env, rt, d, cd) {
+function* call(node, env, rt, d, cd) {
   if (node.excWhat) {   // e.what()：メッセージの文字の並び（書き換えられない）
-    const e = rv(node.callee.object, env, rt, d, cd);
+    const e = yield rv(node.callee.object, env, rt, d, cd);
     rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name: 'what', params: [] }));
     if (!e.whatBox) {
       const type = array(T.char, e.msg.length + 1);
@@ -1953,11 +1977,11 @@ function call(node, env, rt, d, cd) {
     }
     return makePtr(e.whatBox, 0, T.char);
   }
-  if (node.mapMethod) return mapCall(node, env, rt, d, cd);
-  if (node.vectorMethod) return vectorCall(node, env, rt, d, cd);
-  if (node.method) return methodCallRt(node, env, rt, d, cd);
-  if (node.stringMethod) return stringCall(node, env, rt, d, cd);
-  if (node.callee.cppFunc) return cppFuncCall(node, env, rt, d, cd);
+  if (node.mapMethod) return (yield mapCall(node, env, rt, d, cd));
+  if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
+  if (node.method) return (yield methodCallRt(node, env, rt, d, cd));
+  if (node.stringMethod) return (yield stringCall(node, env, rt, d, cd));
+  if (node.callee.cppFunc) return (yield cppFuncCall(node, env, rt, d, cd));
   const callee = node.callee;
   let name = callee.fnKey ?? callee.name;
   const builtin = callee.builtin;
@@ -1965,23 +1989,27 @@ function call(node, env, rt, d, cd) {
   // ラムダ式の値（クロージャ）の呼び出しも、呼び出し先の式を評価する（Phase 6b）
   const ft = node.closureCall ? callee.ctype.fn : node.indirect ? (isPointer(callee.ctype) ? callee.ctype.to : callee.ctype) : callee.ctype;
   let closureValue = null;
-  if (node.closureCall) closureValue = rv(callee, env, rt, d, cd);
-  else if (node.indirect) name = fnTarget(rv(callee, env, rt, d, cd), node.loc).key;
+  if (node.closureCall) closureValue = (yield rv(callee, env, rt, d, cd));
+  else if (node.indirect) name = fnTarget((yield rv(callee, env, rt, d, cd)), node.loc).key;
   // 呼び出し先を、引数より先に呼び出しの最初の子として記録する（JavaVisualizer の ADR-003 追記）
   else rt.recorder.record(callee, env, d, cd, () => (builtin ? BUILTINS[builtin] : fnValue(name, rt)));
   const argTypes = node.arguments.map((a, i) => (i < ft.params.length ? ft.params[i] : defaultPromotion(decay(a.ctype))));
-  const args = node.arguments.map((a, i) => {
-    if (isRef(argTypes[i])) return refTo(a, argTypes[i], env, rt, d, cd);   // 参照の引数：呼び出し元の場所に結び付ける
-    const v = rv(a, env, rt, d, cd);
-    return isStruct(argTypes[i]) ? v : convert(v, decay(a.ctype), argTypes[i], a.loc);
-  });
+  const args = [];
+  for (let i = 0; i < node.arguments.length; i++) {
+    const a = node.arguments[i];
+    if (isRef(argTypes[i])) { args.push((yield refTo(a, argTypes[i], env, rt, d, cd))); continue; }   // 参照の引数：呼び出し元の場所に結び付ける
+    const v = yield rv(a, env, rt, d, cd);
+    args.push(isStruct(argTypes[i]) ? v : convert(v, decay(a.ctype), argTypes[i], a.loc));
+  }
   // 省いた引数（C++ の既定値）
-  (node.defaultArgs ?? []).forEach((e, k) => {
+  const defaults = node.defaultArgs ?? [];
+  for (let k = 0; k < defaults.length; k++) {
+    const e = defaults[k];
     const t = ft.params[node.arguments.length + k];
-    args.push(isRef(t) ? refTo(e, t, env, rt, d, cd) : convert(rv(e, env, rt, d, cd), decay(e.ctype), t, e.loc));
-  });
-  if (closureValue) return callClosure(closureValue, args, rt, d, cd, node.loc, node);
-  if (builtin === 'qsort' || builtin === 'bsearch') return librarySearch(builtin, args, node, rt, d, cd);
+    args.push(isRef(t) ? (yield refTo(e, t, env, rt, d, cd)) : convert((yield rv(e, env, rt, d, cd)), decay(e.ctype), t, e.loc));
+  }
+  if (closureValue) return (yield callClosure(closureValue, args, rt, d, cd, node.loc, node));
+  if (builtin === 'qsort' || builtin === 'bsearch') return (yield librarySearch(builtin, args, node, rt, d, cd));
   if (builtin) {
     const ctx = {
       rt, loc: node.loc, node, argTypes,
@@ -1995,15 +2023,17 @@ function call(node, env, rt, d, cd) {
   if (!fn) {
     throw new CCompileError(`関数 ${name} は宣言だけで、定義（本体）がありません`, node.loc, `undefined reference to \`${name}'`);
   }
-  const r = callFunction(fn, args, rt, d, cd, node.loc, node);
+  const r = yield callFunction(fn, args, rt, d, cd, node.loc, node);
   if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
   return r;
 }
 
 /** ユーザーの関数を呼ぶ */
-export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = null, thisPtr = null, site = null, captures = null) {
+export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = null, thisPtr = null, site = null, captures = null) {
   if (callDepth + 1 > MAX_CALL_DEPTH) {
-    throw new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）', loc, 'stack overflow');
+    throw new CRuntimeError('stack-overflow',
+      `関数の呼び出しが、このツールで扱える深さ（${MAX_CALL_DEPTH} 段）を超えました。再帰が止まっていないか確かめてください（止まる再帰なら、本物の処理系ではもっと深くまで動きます）`,
+      loc, 'stack overflow');
   }
   const frame = { name: fn.id.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
   // site：new[]・delete[] で要素ごとに同じ所から続けて呼ぶコンストラクタ・デストラクタの印（gdb との比較が 1 回にまとめる）
@@ -2054,15 +2084,15 @@ export function callFunction(fn, args, rt, depth, callDepth, loc, callNode = nul
   rt.temps = [];
   if ((fn.isCtor || fn.isDtor) && thisPtr) setDynamic(thisPtr, fn.owner);   // 作っている・壊しているクラス（Phase 7）
   try {
-    if (fn.isCtor) initMembers(fn, fenv, thisPtr, rt, depth + 1, callDepth + 1);
+    if (fn.isCtor) (yield initMembers(fn, fenv, thisPtr, rt, depth + 1, callDepth + 1));
     try {
-      result = evaluate(fn.body, fenv, rt, depth, callDepth + 1);
+      result = yield evaluate(fn.body, fenv, rt, depth, callDepth + 1);
     } catch (e) {
-      if (e instanceof CppThrow) runDtors(fenv, rt, depth + 1, callDepth + 1, 'unwind');   // 例外が関数を抜ける
+      if (e instanceof CppThrow) (yield runDtors(fenv, rt, depth + 1, callDepth + 1, 'unwind'));   // 例外が関数を抜ける
       throw e;
     }
-    runDtors(fenv, rt, depth + 1, callDepth + 1);   // ローカルのオブジェクトと値渡しの引数（作った逆の順）
-    if (fn.isDtor) destroyMembers(thisPtr, fn.owner, rt, depth + 1, callDepth + 1);
+    yield runDtors(fenv, rt, depth + 1, callDepth + 1);   // ローカルのオブジェクトと値渡しの引数（作った逆の順）
+    if (fn.isDtor) (yield destroyMembers(thisPtr, fn.owner, rt, depth + 1, callDepth + 1));
   } finally {
     rt.temps = savedTemps;
     recorder.popFrame();
@@ -2100,11 +2130,11 @@ function staticBlocks(node, out = [], owner = null) {
   return out;
 }
 
-function runProgram(node, env, rt, d, cd) {
+function* runProgram(node, env, rt, d, cd) {
   // 多重定義した関数（C++）は、引数の型を含めた鍵（check.js の addOverload）で引く
   for (const item of node.body) if (item.type === 'FunctionDeclaration') rt.functions.set(item.key ?? item.id.name, item);
   // グローバル変数（main の前に、0 で埋めてから初期化）
-  for (const item of node.body) if (item.type === 'VariableDeclaration') evaluate(item, rt.global, rt, d, cd);
+  for (const item of node.body) if (item.type === 'VariableDeclaration') (yield evaluate(item, rt.global, rt, d, cd));
   // 関数の中の static の変数（グローバル変数と同じく、main の前に 0 で埋めてから初期化する。見えるのはその関数の中だけ）
   for (const fn of rt.functions.values()) {
     fn.staticTypes = [];
@@ -2113,9 +2143,8 @@ function runProgram(node, env, rt, d, cd) {
       block.staticScope = senv;
       for (const decl of decls) {
         // 初期化はトレースに記録しない（本物も、プログラムの始まりに済んでいて、行として実行されない。初期化子は定数）
-        const recorder = rt.recorder;
-        rt.recorder = { record: (n, e, dd, cc, fn) => fn() };
-        try { evaluate(decl, senv, rt, d, cd); } finally { rt.recorder = recorder; }
+        rt.recorder.muted++;
+        try { (yield evaluate(decl, senv, rt, d, cd)); } finally { rt.recorder.muted--; }
         for (const v of decl.declarations) fn.staticTypes.push([v.id.name, v.ctype]);
       }
     }
@@ -2129,8 +2158,8 @@ function runProgram(node, env, rt, d, cd) {
     av[0] = makePtr(stringBlock(prog, rt), 0, T.char);
     args.push(makePtr(av, 0, ptr(T.char)));
   }
-  const code = callFunction(main, args, rt, d, cd, main.loc);
-  runDtors(rt.global, rt, d, cd);   // グローバルのオブジェクト（main のあと、作った逆の順。C++）
+  const code = yield callFunction(main, args, rt, d, cd, main.loc);
+  yield runDtors(rt.global, rt, d, cd);   // グローバルのオブジェクト（main のあと、作った逆の順。C++）
   rt.exitCode = Number(BigInt.asUintN(8, BigInt(numeric(code ?? 0))));
   return undefined;
 }

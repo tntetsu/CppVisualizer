@@ -100,7 +100,7 @@ const MUTATIONS = [
   { name: '画面：long の値を JSON にできない（long の配列がいつも変わったように見える。ADR-009 の追記 5d）', file: 'src/lang/c.js',
     from: "if (!Object.hasOwn(BigInt.prototype, 'toJSON')) {", to: 'if (false) {', test: 'tests/adr-examples.test.js' },
   { name: 'qsort：左半分を n / 2 個でなく、多いほうにする（glibc と比べる順が変わる。ADR-010）', file: 'src/engine/interpreter.js',
-    from: '    let n1 = Math.floor(cnt / 2), n2 = cnt - n1;\n    msort(lo, n1);', to: '    let n1 = Math.ceil(cnt / 2), n2 = cnt - n1;\n    msort(lo, n1);', test: 'tests/adr-examples.test.js' },
+    from: '    let n1 = Math.floor(cnt / 2), n2 = cnt - n1;\n    yield msort(lo, n1);', to: '    let n1 = Math.ceil(cnt / 2), n2 = cnt - n1;\n    yield msort(lo, n1);', test: 'tests/adr-examples.test.js' },
   { name: '見せ方：void * を要素の所で止めない（&s[0].name[0] と書く。ADR-010）', file: 'src/engine/memory.js',
     from: "      if (p.to.kind === 'void' && off === i * es) return { target: obj, key: i, path: `${path}[${i}]` };\n", to: '', test: 'tests/adr-examples.test.js' },
   { name: 'std::sort：挿入ソートに切り替える数を 16 でなく 15 にする（libstdc++ と比べる順が変わる。ADR-010 の追記）', file: 'src/engine/stdsort.js',
@@ -108,7 +108,7 @@ const MUTATIONS = [
   { name: 'std::sort：動かした元の std::string を空にしない（ADR-010 の追記 例 9）', file: 'src/engine/interpreter.js',
     from: '  if (isCppString(v)) return new CppString([]);\n', to: '', test: 'tests/adr-examples.test.js' },
   { name: 'ラムダ式：値のキャプチャを、作った時点のコピーでなく参照にする（ADR-010 の追記 例 10）', file: 'src/engine/interpreter.js',
-    from: '    if (c.byRef) {\n      const p = addrOf(at, env, rt, d, cd);', to: '    if (true) {\n      const p = addrOf(at, env, rt, d, cd);', test: 'tests/adr-examples.test.js' },
+    from: '    if (c.byRef) {\n      const p = yield addrOf(at, env, rt, d, cd);', to: '    if (true) {\n      const p = yield addrOf(at, env, rt, d, cd);', test: 'tests/adr-examples.test.js' },
   { name: 'ラムダ式：キャプチャしていない外の変数を使えてしまう（ADR-010 の追記 例 12）', file: 'src/engine/check.js',
     from: "    if (!ctx.captureDefault) return { kind: 'uncaptured', name };\n", to: '', test: 'tests/adr-examples.test.js' },
   { name: '継承：基底クラスのフィールドを、基底クラスの後ろの詰め物の所から置かない（sizeof が g++ と変わる。ADR-011）', file: 'src/engine/types.js',
@@ -126,7 +126,7 @@ const MUTATIONS = [
   { name: 'メンバーの初期値：コンストラクタで使わない（ADR-011 例 8）', file: 'src/engine/interpreter.js',
     from: '    const it = fn.initList.find(x => x.field === f) ?? (f.defaultInit ? { ...f.defaultInit, field: f } : null);', to: '    const it = fn.initList.find(x => x.field === f);', test: 'tests/adr-examples.test.js' },
   { name: '参照を返す関数：場所でなく値を返す（ADR-013 例 1）', file: 'src/engine/interpreter.js',
-    from: '      if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {\n        const ref = refTo(', to: '      if (false) {\n        const ref = refTo(', test: 'tests/adr-examples.test.js' },
+    from: '      if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {\n        const ref = yield refTo(', to: '      if (false) {\n        const ref = yield refTo(', test: 'tests/adr-examples.test.js' },
   { name: '比べる道具：同じ行から次の関数を呼ぶときも、戻った所で記録する（ADR-013）', file: 'tests/tools/state-changes.js',
     from: '&& !callsAgainOnLine(trace, i)) returnedTo.add(key);', to: ') returnedTo.add(key);', test: 'tests/line-state.test.js' },
   { name: '画面：関数の配列をフレームの中に描かない', file: 'src/lang/c.js',
@@ -199,8 +199,20 @@ const MUTATIONS = [
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
   { name: 'hook：引継ぎに触れないコミットを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if HANDOFF not in touched.split("\\n") and int(ct) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
+  // 評価器のジェネレーター＋トランポリン（ADR-016）
+  { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
+    from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },
+  { name: '評価器：駆動役が、ジェネレーターを値として返したのを見逃す', file: 'src/engine/trampoline.js',
+    from: '      if (isGenerator(r.value)) { hasErr = true;', to: '      if (false) { hasErr = true;', test: 'tests/trampoline.test.js' },
+  { name: '評価器：呼び出しの深さの上限を外す', file: 'src/engine/interpreter.js',
+    from: '  if (callDepth + 1 > MAX_CALL_DEPTH) {', to: '  if (false) {', test: 'tests/ub.test.js' },
 ];
 
+// 表はテストからも読む（壊す場所がソースにあるかを、全体を流す前に確かめる。tests/harness.test.js。HAR-031）
+export { MUTATIONS };
+if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) main();
+
+function main() {
 const only = process.argv.slice(2);
 const hashAtStart = hashOf('mutation');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
 const targets = MUTATIONS.filter(m => !only.length || only.some(o => m.name.includes(o)));
@@ -253,3 +265,4 @@ if (!missed && !only.length) {
   }
 }
 process.exit(missed ? 1 : 0);
+}

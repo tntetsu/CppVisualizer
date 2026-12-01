@@ -9,6 +9,7 @@ import { TraceDebugger, ExecutionError, finalizePartialTrace } from 'js-interpre
 import { parse } from './parse.js';
 import { check } from './check.js';
 import { evaluate, createRecorder, createRuntime, cloneValue, CppThrow } from './interpreter.js';
+import { drive } from './trampoline.js';
 import { CRuntimeError, CCompileError, CSyntaxError, ExitSignal } from './errors.js';
 import { typeName } from './types.js';
 import { collectNotices, noticeText } from './notices.js';
@@ -97,7 +98,7 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
   if (noticeLang) for (const n of notices) recorder.consoleLogs.push({ atIndex: 0, level: 'warn', text: noticeText(n, noticeLang) });
   const rt = createRuntime(recorder, ast, { stdin });
   try {
-    evaluate(ast, rt.global, rt, 0, 0);
+    drive(evaluate(ast, rt.global, rt, 0, 0));
   } catch (e) {
     if (e instanceof ExitSignal) {
       rt.exitCode = e.code & 0xff;
@@ -115,7 +116,8 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
         e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`);
     }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
-      // JS 自体のスタックがあふれた（評価器は C の呼び出し 1 段に JS の関数を数十段使うので、ブラウザでは 150 段ほど）。
+      // JS 自体のスタックがあふれた。評価器は JS のスタックを使わないので（ADR-016）、ここに来るのは、入れ子の駆動役
+      // （std::sort の比べ方の関数）の中で、さらに sort を深く入れ子に呼んだときだけ。
       // 止まる再帰でもここに来るので、止まらない再帰と決めつけない（ADR-004 の追記「再帰の深さ」）
       const last = recorder.trace[recorder.trace.length - 1];
       err = new CRuntimeError('stack-overflow',

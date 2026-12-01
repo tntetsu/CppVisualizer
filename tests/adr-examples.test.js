@@ -804,14 +804,21 @@ test('ADR-013 例 3：関数の中の変数・一時的な値への参照を返�
   assert.equal(cppError(cppProg('    int y = tmp(1);', 'const int &tmp(int a) {\n    return a + 1;\n}')).gcc, 'returning reference to temporary');
 });
 
-test('ADR-004 追記（再帰の深さ）例 1：止まる再帰でも深すぎると、止まった深さと「このツールで扱える深さを超えた」ことを説明する', () => {
-  const e = runError(prog('    printf("%d\\n", sum(1000));', 'int sum(int n) {\n    if (n == 0) return 0;\n    return n + sum(n - 1);\n}'));
+const sumProg = (n) => prog(`    printf("%d\\n", sum(${n}));`, 'int sum(int n) {\n    if (n == 0) return 0;\n    return n + sum(n - 1);\n}');
+
+test('ADR-016 例 1：深さ 500 の再帰も最後まで動く（前は 150 段ほどで止まった）', () => {
+  assert.equal(stdout(sumProg(500)), '125250\n');
+});
+
+test('ADR-016 例 2：このツールで扱える深さ（1000 段）を超えると、止まらない再帰と決めつけずに説明する（ADR-004 の追記「再帰の深さ」）', () => {
+  const e = runError(sumProg(1000));
   assert.equal(e.cause?.kind ?? e.kind, 'stack-overflow');
-  assert.match(e.message, /呼び出しが \d+ 段の深さになり、このツールで扱える深さを超えました/);
+  assert.match(e.message, /関数の呼び出しが、このツールで扱える深さ（1000 段）を超えました/);
   assert.match(e.message, /止まる再帰なら、本物の処理系ではもっと深くまで動きます/);
   assert.doesNotMatch(e.message, /再帰が止まっていない可能性があります/);
 });
 
-test('ADR-004 追記（再帰の深さ）例 2：深さ 100 の再帰はこのツールでも最後まで動く', () => {
-  assert.equal(stdout(prog('    printf("%d\\n", sum(100));', 'int sum(int n) {\n    if (n == 0) return 0;\n    return n + sum(n - 1);\n}')), '5050\n');
+test('ADR-016 例 3：止まらない再帰も、同じ説明で止まる', () => {
+  const e = runError(prog('    f(1);', 'int f(int n) { return f(n + 1); }'));
+  assert.match(e.message, /関数の呼び出しが、このツールで扱える深さ（1000 段）を超えました。再帰が止まっていないか確かめてください/);
 });

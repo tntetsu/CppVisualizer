@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-015 -->
+<!-- 反映済み: ADR-016 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -16,7 +16,7 @@ C と C++ のプログラムの実行過程を可視化する。出発点は [Py
 |---|---|
 | ソース → AST・構文エラーの説明 | `src/engine/parse.js`（`@lezer/cpp`） |
 | 静的な検査（コンパイルエラー・警告） | `src/engine/check.js` |
-| 評価器 | `src/engine/interpreter.js` |
+| 評価器 | `src/engine/interpreter.js`（ジェネレーター。駆動役は `src/engine/trampoline.js`。ADR-016） |
 | メモリのモデル（アドレス・ポインタ・ヒープ） | `src/engine/memory.js`（新しく。C の中心） |
 | 値の表現・表示 | `src/engine/values.js` |
 | 標準ライブラリ（`printf`・`scanf`・`string.h`・`stdlib.h`、C++ の `string`・`vector`・`iostream`） | `src/engine/builtins.js` など |
@@ -67,6 +67,10 @@ C と C++ のプログラムの実行過程を可視化する。出発点は [Py
 ### ハーネス（2026-11-27）
 
 Phase 1 のあと、Phase 2 の前に、ハーネスエンジニアリングの段階 A〜C を行った（[harness-plan.md](harness-plan.md)、記録は [harness/](harness/README.md)）。Phase 2 からは、hooks（運用中の main を守る・コミットとタグの前に確認の印を照らし合わせる）と CI のもとで作業する。
+
+### 評価器の形（2026-12-01）
+
+正しい再帰が 150 段ほどで止まっていた（評価器が JS のスタックを使い切る）。GoVisualizer の ADR-005 と同じく、評価器をジェネレーター＋トランポリンにした（ADR-016、台帳 XR-018）。呼び出しの深さの上限は 1,000 段（記録の時間で決めた）。
 
 ## 5. C の MVP の範囲（Phase 2）
 

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-015 -->
+<!-- 反映済み: ADR-016 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -116,4 +116,5 @@ gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解�
 - 関数の中の `static` の変数は、ブロックごとの「残るスコープ」に置き、`main` の前に初期化する（宣言の行では止まらない。gdb と同じ）。gdb との比較にも入れた（ADR-002 の追記）
 - gdb で変数の状態を比べるとき：`-ftrivial-auto-var-init=pattern` と `MALLOC_PERTURB_=1` で未初期化を 0xFE にして `?` と読む。見える変数は「宣言の行を通ったもの」。libc の中に入ったら `finish`。テストケースは 1 行 1 文で書く（`tests/tools/trace_states.py` の先頭）
 - `printf` の書式は `tests/format.test.js` が乱数で作った約 3,000 個の指定を glibc と比べる。NaN は x86 では計算の結果が負の NaN なので、エンジンはいつも `-nan` と書く（`-(0.0/0.0)`・`fabs`・`NAN` は本物が `nan` で違う。ADR-002 の追記）
+- 評価器はジェネレーター＋トランポリン（ADR-016）。評価を呼ぶ所には `yield` を付ける（付け忘れは `tests/trampoline.test.js` が見つける）。評価器の形を変えたら、`node scripts/compare-traces.mjs --save/--check` で前と後のトレースを比べる
 - gcc が警告だけで通すが、エンジンが止めるもの（gcc 14 でエラーになったもの・書式の型の違いなど結果が決まらないもの）は `tests/stricter/` に置き、gcc の警告（`-Wall -pedantic`）と行・文面を比べる。意味の決まっている警告（`if (x = 1)`・使わない変数）は止めない。gcc は通すがまだ対応していない構文は `tests/unsupported/`（ADR-004 の Phase 2 の追記）

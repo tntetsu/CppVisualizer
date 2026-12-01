@@ -620,3 +620,19 @@ test('HAR-028 の追記：push の実行が、公開の手動の実行を取り�
   assert.ok(group, 'concurrency の group が読めない');
   assert.match(group, /github\.event_name/);
 });
+
+// ── わざと壊す確認の表（HAR-031） ──
+
+import { MUTATIONS } from '../scripts/mutation-check.mjs';
+
+test('HAR-031：わざと壊す確認の、どの壊し方も、壊す場所がファイルにちょうど 1 か所ある（ソースを変えて古くなったら、全体を流す前にここで分かる）', () => {
+  const stale = [];
+  for (const m of MUTATIONS) {
+    if (m.from === null) continue;   // ファイルを新しく作る壊し方
+    let text;
+    try { text = readFileSync(join(ROOT, m.file), 'utf8'); } catch { stale.push(`${m.name}：${m.file} がない`); continue; }
+    const n = text.split(m.from).length - 1;
+    if (n !== 1) stale.push(`${m.name}：${m.file} に ${n} か所`);
+  }
+  assert.deepEqual(stale, []);
+});
