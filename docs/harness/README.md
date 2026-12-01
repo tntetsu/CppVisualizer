@@ -65,6 +65,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [025](HAR-025-wait-for-code.md) | 画面の取り込みが、`?code=` のサンプルを読み終える前に実行ボタンを押しうる（JavaVisualizer で偽の違いとして見つかった。台帳 XR-011） | `scripts/lib/page-ready.mjs`（選択欄が無効になるまで待つ）を 4 か所で使う・`tests/harness.test.js` | 済み |
 | [026](HAR-026-protect-hook-false-positives.md) | 運用中のリポジトリを守る hook が、兄弟のタグの一覧と heredoc の中身を書き換えと読んで止めた（PyVisualizer で見つかった。台帳 XR-012） | `protect-production.py`（heredoc の中身を除く・改行で区切る・`git tag` の一覧を通す）・`tests/harness.test.js` | 済み |
 | [027](HAR-027-handoff-show-at-start.md) | 引継ぎを書く側は hook が強制するが、読む側は CLAUDE.md の「まず引継ぎを読む」という文章頼みだった（JavaVisualizer の HAR-007 を写した。利用者の依頼） | SessionStart の hook `handoff-show.py`（「0. 最新」の節を見せる）・`tests/harness.test.js` | 済み |
+| [028](HAR-028-ci-runs-on-docs.md) | 文書だけの push のたびに CI が走り、公開の実行と重なると取り消すおそれもあった（利用者の指摘） | `ci.yml` の `paths-ignore`（`docs/**`・`*.md`）・CLAUDE.md の進め方・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 

@@ -185,6 +185,9 @@ const MUTATIONS = [
   // セッションの始まりに引継ぎを見せる（HAR-027）
   { name: 'hook：セッションの始まりに、引継ぎの古い節まで見せる', file: '.claude/hooks/handoff-show.py',
     from: 'if lines[i].startswith("## ")), len(lines))', to: 'if False), len(lines))', test: 'tests/harness.test.js' },
+  // 文書だけの push では CI を走らせない（HAR-028）
+  { name: 'CI：マニュアルの push でも走らせない', file: '.github/workflows/ci.yml',
+    from: "      - '*.md'\n", to: "      - '*.md'\n      - 'manual/**'\n", test: 'tests/harness.test.js' },
   // 引継ぎ（HAR-020）
   { name: 'hook：引継ぎより新しい作業中のファイルを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },

@@ -8,6 +8,11 @@ name: Test, build, and deploy
 on:
   push:
     branches: [main]
+    # 文書だけの push では走らせない（HAR-028。利用者の依頼）。変更がすべてこれに当たるときだけ飛ばす。
+    # 文書のテストは、コミットの前に hook（commit-gate.py）が手元で流す（HAR-022）。マニュアル（manual/）は公開するものなので除かない
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   pull_request:
   workflow_dispatch:
 

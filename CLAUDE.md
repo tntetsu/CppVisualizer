@@ -60,6 +60,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - **失敗が起きたら、指示を足すだけで済ませない**。その回のうちにハーネス（テスト・スクリプト・hooks・CI）の側を直し、`docs/harness/HAR-NNN-*.md` に記録する（起きた失敗・変えた仕組み・確かめ方）
 - hook に止められたら、返された理由に従う（回り道をして同じことをしない）。hook の判定が誤っているときは、hook を直し、`tests/harness.test.js` に例を足す
 - CI（`.github/workflows/ci.yml`）は push・プルリクエストで `npm run coverage:check` を流す（手動で実行したときだけ、GitHub Pages に公開する。公開は利用者に確認してから）。兄弟リポジトリのタグを上げたら、CI の `env` も上げる（`tests/harness.test.js` が CLAUDE.md との食い違いを調べる）
+- **CI を無駄に走らせない**（HAR-028。利用者の依頼）：文書だけ（`docs/`・直下の `*.md`）の push では CI は走らない（`ci.yml` の `paths-ignore`。文書のテストはコミットの前に hook が流す）。公開の結果を引継ぎ・報告書に書くだけのコミットは、すぐには push せず、次の作業のコミットと一緒に出す（引継ぎは、コミットしなくても Stop の hook を通る）。公開の手動の実行の最中に push しない（同じブランチの新しい実行が、走っている実行を取り消す）
 
 ### 確認を取ること
 
