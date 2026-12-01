@@ -32,13 +32,14 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - **GoVisualizer の段階 S（利用者の依頼。`../GoVisualizer/docs/start-plan.md`）は済み**：`../GoVisualizer` を作り、Go 1.27.4・Delve 1.27.2 を `~/.local/go`・`~/go/bin` に入れて `~/.local/bin` にリンクし、このリポジトリのハーネス（hooks 6 つ・印・わざと壊す確認・文書のテスト・`doctor`・CI）を写した（向こうの `docs/development-plan.md` 5 節）。GitHub に private で作って push し（利用者の許可）、CI は成功。初回のわざと壊す確認の見逃しから、向こうの HAR-001 と台帳 XR-014。agentic-coding-notes は地図・XR-014 を push 済み
 - 上の文書だけのコミット（`8fe65f5` など）も、XR-014 のコミットと一緒に push 済み。この引継ぎの push の結果の書き足しは未コミット（Cpp-HAR-028 のとおり次の作業と一緒に出す）
 - **台帳 XR-014（利用者の依頼）＝ HAR-030 は済み**：`tests/docs.test.js` が台帳を git の本体の作業ツリーの隣で探す（わざと壊す確認の一時的な作業ツリーで、台帳を使うテストが飛ばされていた）。壊し方「台帳にない番号を引継ぎに書く」を足し、直す前に見逃すことを確かめた。ゲート：全テスト（1052 件）・`coverage:check`・わざと壊す確認（78 通り）（画面は変えていないので `test:dom` は要らない）。GoVisualizer も印を Cpp-HAR-030 に上げ、同じ壊し方を足した（26 通り）。台帳は Java・Py の側が残るので「まだ」のまま。push 済み（CppVisualizer・GoVisualizer とも CI 成功。agentic-coding-notes は別のセッションで push 済み）
-- **台帳 XR-016（利用者の依頼）の CppVisualizer の側は済み・未 push**：共通コアの写しの共有（JSInterpreter の ADR-018、タグ `multilang-core-2026.12.01`、push 済み）に合わせ、CI の `INTERP_CORE_REF` と CLAUDE.md の「最新」を上げた（コミット済み・push は利用者の確認待ち）。確かめたこと：作業中のソースで一時的に `Recorder.shareSnapshots = false` にして `test:dom` を流し、共有あり（HEAD）・なしで C 版・C++ 版の 59 本・4,189 場面の表示がすべて同じ（台帳の見込みどおり、C/C++ では「変わった」の強調の変化は 0。一時的な行は戻した）。深さ 100 の再帰でトレースのメモリが 21.9 MB → 1.5 MB。全テスト（1052 件）は通した（src は変えていないので `coverage:check`・`test:dom` の印は要らない）。気づいたこと（今回は直していない）：C の再帰は深さ 131 ほどで JS 自体のスタックがあふれる（共有あり・なしで同じ。元からの制限。エンジンの上限 `MAX_CALL_DEPTH` は 2000）。台帳には CppVisualizer の側の済みを書いた（Python・Java の側が残るので「まだ」のまま）
+- **台帳 XR-016（利用者の依頼）の CppVisualizer の側は済み・未 push**：共通コアの写しの共有（JSInterpreter の ADR-018、タグ `multilang-core-2026.12.01`、push 済み）に合わせ、CI の `INTERP_CORE_REF` と CLAUDE.md の「最新」を上げた（push 済み。agentic-coding-notes も push 済み）。確かめたこと：作業中のソースで一時的に `Recorder.shareSnapshots = false` にして `test:dom` を流し、共有あり（HEAD）・なしで C 版・C++ 版の 59 本・4,189 場面の表示がすべて同じ（台帳の見込みどおり、C/C++ では「変わった」の強調の変化は 0。一時的な行は戻した）。深さ 100 の再帰でトレースのメモリが 21.9 MB → 1.5 MB。全テスト（1052 件）は通した（src は変えていないので `coverage:check`・`test:dom` の印は要らない）。台帳には CppVisualizer の側の済みを書いた（Python・Java の側が残るので「まだ」のまま）
+- **再帰の深さが JS のスタックで止まる件（利用者の依頼）**：正しい再帰が Node で 131 段・ブラウザで約 160 段で止まり、「再帰が止まっていない可能性があります」と出ていた（C の呼び出し 1 段に JS の関数が 27 段積まれ、JS のスタックがあふれる。Java・Python も同じ）。利用者の判断：「まず案 1、案 2 は台帳に」。**案 1 は済み・コミット済み・未 push**：JS のスタックがあふれたときは「関数の呼び出しが N 段の深さになり、このツールで扱える深さを超えました。再帰が止まっていないか確かめてください（止まる再帰なら、本物の処理系ではもっと深くまで動きます）」と出す（`src/engine/c-debugger.js`、ADR-004 の追記「再帰の深さ」、`tests/adr-examples.test.js` に例 2 つ。直す前に例 1 が失敗することを確かめた）。英語は `stack overflow` のまま。ゲート：全テスト（1054 件）・`coverage:check`・`test:dom`（59 本・4,189 場面で違いなし）・わざと壊す確認（mutation、78 通り）。**案 2 は台帳 XR-018**（GoVisualizer の ADR-005 のジェネレーター＋トランポリンを C/C++・Java・Python に写すか。agentic-coding-notes にコミット済み・未 push）
 
 ### 次のセッションの最初にやること
 
 1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる。push・公開は利用者に確認を取ってから
-2. 残った課題（phase10-report 4 節）は保留（利用者の判断）。次に何をするかは利用者に聞く
-3. 台帳の「まだ」の項目（XR-001：学期後のマージ・XR-009：ハーネスの共有の置き場、学期後・XR-013：Java・Python の側の写し・XR-014：Java・Python の側の写し・XR-016：Python・Java の側の CI の参照）。GoVisualizer の続き（Phase 0）は GoVisualizer で起動したセッションで。XR-003・006・007・008・010・011・012 は済み
+2. 残った課題（phase10-report 4 節）は保留（利用者の判断）。台帳 XR-018（評価器の形を写すか）は利用者の判断待ち。次に何をするかは利用者に聞く
+3. 台帳の「まだ」の項目（XR-001：学期後のマージ・XR-009：ハーネスの共有の置き場、学期後・XR-013：Java・Python の側の写し・XR-014：Java・Python の側の写し・XR-018：評価器の形（深い再帰））。GoVisualizer の続き（Phase 0）は GoVisualizer で起動したセッションで。XR-003・006・007・008・010・011・012 は済み
 
 ### 利用者とのやり取りで決まっていること
 

@@ -115,8 +115,12 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
         e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`);
     }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
-      err = new CRuntimeError('stack-overflow', '関数の呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）',
-        recorder.trace[recorder.trace.length - 1]?.loc, 'stack overflow');
+      // JS 自体のスタックがあふれた（評価器は C の呼び出し 1 段に JS の関数を数十段使うので、ブラウザでは 150 段ほど）。
+      // 止まる再帰でもここに来るので、止まらない再帰と決めつけない（ADR-004 の追記「再帰の深さ」）
+      const last = recorder.trace[recorder.trace.length - 1];
+      err = new CRuntimeError('stack-overflow',
+        `関数の呼び出しが ${last?.callDepth ?? 0} 段の深さになり、このツールで扱える深さを超えました。再帰が止まっていないか確かめてください（止まる再帰なら、本物の処理系ではもっと深くまで動きます）`,
+        last?.loc, 'stack overflow');
     }
     if (err instanceof CCompileError || err instanceof CSyntaxError) throw err;
     const ex = new ExecutionError(err, source, finalizePartialTrace(recorder.trace), ast, recorder.consoleLogs);

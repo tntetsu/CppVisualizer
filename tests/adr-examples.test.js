@@ -803,3 +803,15 @@ test('ADR-013 例 3：関数の中の変数・一時的な値への参照を返�
   assert.equal(cppError(cppProg('    int y = bad();', 'int &bad() {\n    int x = 1;\n    return x;\n}')).gcc, "reference to local variable 'x' returned");
   assert.equal(cppError(cppProg('    int y = tmp(1);', 'const int &tmp(int a) {\n    return a + 1;\n}')).gcc, 'returning reference to temporary');
 });
+
+test('ADR-004 追記（再帰の深さ）例 1：止まる再帰でも深すぎると、止まった深さと「このツールで扱える深さを超えた」ことを説明する', () => {
+  const e = runError(prog('    printf("%d\\n", sum(1000));', 'int sum(int n) {\n    if (n == 0) return 0;\n    return n + sum(n - 1);\n}'));
+  assert.equal(e.cause?.kind ?? e.kind, 'stack-overflow');
+  assert.match(e.message, /呼び出しが \d+ 段の深さになり、このツールで扱える深さを超えました/);
+  assert.match(e.message, /止まる再帰なら、本物の処理系ではもっと深くまで動きます/);
+  assert.doesNotMatch(e.message, /再帰が止まっていない可能性があります/);
+});
+
+test('ADR-004 追記（再帰の深さ）例 2：深さ 100 の再帰はこのツールでも最後まで動く', () => {
+  assert.equal(stdout(prog('    printf("%d\\n", sum(100));', 'int sum(int n) {\n    if (n == 0) return 0;\n    return n + sum(n - 1);\n}')), '5050\n');
+});
