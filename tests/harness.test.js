@@ -587,3 +587,9 @@ test('HAR-028：CI は、文書だけ（docs/・直下の *.md）の push では
   }
 });
 
+test('HAR-028 の追記：push の実行が、公開の手動の実行を取り消さない（取り消すまとまりを、イベントの種類で分ける）', () => {
+  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const group = ci.match(/\nconcurrency:\n\s+group: (.+)\n/)?.[1];
+  assert.ok(group, 'concurrency の group が読めない');
+  assert.match(group, /github\.event_name/);
+});

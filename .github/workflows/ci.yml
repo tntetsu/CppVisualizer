@@ -28,8 +28,10 @@ permissions:
   pages: write
   id-token: write
 
+# 同じまとまりの新しい実行は、走っている実行を取り消す。push と手動の実行（公開）は別のまとまりにする
+# （push のイベントが手動の実行より遅れて届き、push の実行が公開の実行を取り消したことがある。HAR-028 の追記）
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 # ビルドとデプロイを別のジョブにする（PyVisualizer・JavaVisualizer と同じ。1 つのジョブだと成果物が見えずに失敗することがあった）
