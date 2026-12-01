@@ -22,7 +22,7 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 
 - **台帳 XR-008（利用者の依頼）は済み**：メモリのビューで、派生クラスの箱を、クラスの名前を添えた点線の枠で分ける（画面の作業ブランチ `036ca7a`・ADR-056 の追記・タグ `multilang-2026.12.01.3`、このリポジトリの `fieldGroups`・ADR-011 の追記・C++ のマニュアル）。ゲート：`check-siblings --all`・全テスト・`coverage:check`・`test:dom`（`cpp:41_inheritance` の 3 場面で枠が出る：意図した違い）・わざと壊す確認（74 通り）。push・公開済み（公開したサイトの `41_inheritance` で、`Cat c` とヒープの `new Cat` が `Animal`・`Cat` の枠に分かれ、`Animal a` は枠なし、エラー 0 件）
 
-- **HAR-028（利用者の依頼）は済み・コミット済み。push はまだ**：文書だけ（`docs/`・直下の `*.md`）の push では CI を走らせない（`ci.yml` の `paths-ignore`）。公開の結果を書くだけのコミットは、すぐに push せず次の作業と一緒に出す（CLAUDE.md）
+- **HAR-028（利用者の依頼）は済み・push 済み**（CI 成功。文書だけの push で CI が走らないことも確かめた）：文書だけ（`docs/`・直下の `*.md`）の push では CI を走らせない（`ci.yml` の `paths-ignore`）。公開の結果を書くだけのコミットは、すぐに push せず次の作業と一緒に出す（CLAUDE.md）
 
 ### 次のセッションの最初にやること
 
