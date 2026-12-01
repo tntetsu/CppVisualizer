@@ -177,6 +177,11 @@ const MUTATIONS = [
   // ?code= のサンプルを読み終えてから実行する（HAR-025。台帳 XR-011）
   { name: '取り込み：?code= のサンプルを読み終える前に実行する', file: 'scripts/lib/dom-capture.mjs',
     from: '  await waitForCode(page, url);', to: '', test: 'tests/harness.test.js' },
+  // 運用中のリポジトリを守る hook の誤り（HAR-026。台帳 XR-012）
+  { name: 'hook：heredoc の中身をコマンドと読む', file: '.claude/hooks/protect-production.py',
+    from: 'for seg in re.split(r"&&|\\|\\||;|\\||\\n", strip_heredocs(command)):', to: 'for seg in re.split(r"&&|\\|\\||;|\\||\\n", command):', test: 'tests/harness.test.js' },
+  { name: 'hook：兄弟のタグの一覧を止める', file: '.claude/hooks/protect-production.py',
+    from: 'if sub == "tag" and (not rest', to: 'if False and (not rest', test: 'tests/harness.test.js' },
   // 引継ぎ（HAR-020）
   { name: 'hook：引継ぎより新しい作業中のファイルを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },

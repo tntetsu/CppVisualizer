@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""授業で運用中のリポジトリを守る PreToolUse フック（docs/harness-plan.md 3-2、HAR-007）。
+"""授業で運用中のリポジトリを守る PreToolUse フック（docs/harness-plan.md 3-2、HAR-007。heredoc・git tag の一覧は HAR-026）。
 
 CLAUDE.md の「JSInterpreter・JSVisualizer・BhvVisualizer の main には触らない」を、文章でなく仕組みで強制する。
 
@@ -65,11 +65,28 @@ def protected_of_path(path, cwd):
     return None
 
 
+def strip_heredocs(command):
+    """heredoc（<<'EOF' … EOF）の中身を取り除く。中身はファイルに書くデータで、コマンドではない
+    （HAR-026。PyVisualizer の HAR-005 で見つかった：テストのファイルに書き足す文字列の「tee ../BhvVisualizer/x.txt」を、
+    コマンドと読んで止めた。commit-gate.py の同じ名前の関数と同じ。HAR-010 の追記）。heredoc で書く先（cat > ../JSVisualizer/x <<EOF）は最初の行に残る"""
+    out, end = [], None
+    for line in command.split("\n"):
+        if end is not None:
+            if line.strip() == end:
+                end = None
+            continue
+        out.append(line)
+        m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line)
+        if m:
+            end = m.group(1)
+    return "\n".join(out)
+
+
 def bash_target(command, cwd):
     """コマンドが守るリポジトリを書き換えるなら、その名前（読むだけなら None）。
     && ・ || ・ ; ・ | で区切り、cd で移った先を追う。区切れない書き方（bash -c の中など）は調べない"""
     eff = cwd
-    for seg in re.split(r"&&|\|\||;|\|", command):
+    for seg in re.split(r"&&|\|\||;|\||\n", strip_heredocs(command)):
         # リダイレクトの書き込み先（2> などの番号つき・<・>& は除く）
         for m in re.finditer(r"(?<![0-9&<>])>>?\s*([^\s;&|<>]+)", seg):
             name = protected_of_path(os.path.expanduser(m.group(1)), eff)
@@ -105,6 +122,10 @@ def bash_target(command, cwd):
                 if sub == "branch" and all(a.startswith("-") and a not in ("-d", "-D", "-m", "-M", "-c", "-C", "-f", "--delete", "--move", "--force") for a in rest):
                     continue
                 if sub == "worktree" and rest[:1] == ["list"]:
+                    continue
+                # git tag は、一覧（引数なし・-l・--list）と中身を見るだけ（-v）なら通す（HAR-026。PyVisualizer の HAR-005：
+                # 兄弟のタグを調べる git -C ../JSInterpreter tag -l を止めていた）
+                if sub == "tag" and (not rest or rest[0] in ("-l", "--list", "-v", "--verify", "-n") or rest[0].startswith("--contains") or rest[0].startswith("--points-at")):
                     continue
                 return name
             continue

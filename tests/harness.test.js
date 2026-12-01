@@ -52,6 +52,13 @@ test('運用中のリポジトリを書き換えるコマンドは止める', ()
     "sed -i 's/a/b/' ../JSVisualizer/README.md",
     'cd ../JSVisualizer && npm install',
     'cat a | tee ../BhvVisualizer/x.txt',
+    // タグを作る・消すのは止める（一覧を見るのは通す。HAR-026）
+    'git -C ../JSInterpreter tag multilang-x',
+    'cd ../JSVisualizer && git tag -d v1',
+    'cd ../JSVisualizer && git tag -a v2 -m x',
+    // heredoc で書く先は止める（中身は調べない。HAR-026）
+    "cat > ../JSVisualizer/x.txt <<'EOF'\nhello\nEOF",
+    "echo hi\ncd ../JSVisualizer && git commit -m x",   // 改行で区切った 2 つ目のコマンド
   ]) assert.equal(bash(h, c), 'deny', c);
   // その中で動いているシェルからの書き換え
   assert.equal(bash(h, 'git commit -am x', join(PROJECTS, 'JSVisualizer')), 'deny');
@@ -72,6 +79,13 @@ test('運用中のリポジトリを読むだけのコマンド・作業ブラ�
     'cd ../JSInterpreter-core && npm test',
     'echo ../JSVisualizer',
     'git commit -m "docs: ../JSVisualizer の main には触らない"',
+    // 兄弟のタグを調べる（HAR-026）
+    'git -C ../JSInterpreter tag -l "multilang-*"',
+    'cd ../JSVisualizer && git tag',
+    'cd ../JSVisualizer && git tag --list "v*" && git tag --contains HEAD',
+    // heredoc の中身（ファイルに書くデータ）はコマンドではない（HAR-026）
+    "python3 - <<'EOF'\ns = \"cat a | tee ../BhvVisualizer/x.txt\"\nEOF",
+    "cat > /tmp/claude-1000/a.sh <<EOF\ncd ../JSVisualizer && git commit -m x\nEOF",
   ]) assert.equal(bash(h, c), null, c);
   // その中で動いているシェルから、外へ書く
   assert.equal(bash(h, 'git log > /tmp/claude-1000/log.txt', join(PROJECTS, 'JSVisualizer')), null);

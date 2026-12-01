@@ -63,6 +63,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [023](HAR-023-port-fallback.md) | 道具のポートが決め打ちで、同時に動いていた JavaVisualizer のセッションと同じポートを使い、`test:dom` が止まった | `scripts/lib/serve-free.mjs`（ふさがっていたら次のポート）を 7 か所で使う・`tests/harness.test.js` | 済み |
 | [024](HAR-024-test-dom-cache.md) | 画面の回帰テストが、毎回同じ比べる相手（HEAD）を撮り直していた（利用者の提案） | `scripts/lib/dom-cache.mjs`（リポジトリの外の `~/.cache/` に置く）・`capture-dom.mjs`・`tests/harness.test.js` | 済み |
 | [025](HAR-025-wait-for-code.md) | 画面の取り込みが、`?code=` のサンプルを読み終える前に実行ボタンを押しうる（JavaVisualizer で偽の違いとして見つかった。台帳 XR-011） | `scripts/lib/page-ready.mjs`（選択欄が無効になるまで待つ）を 4 か所で使う・`tests/harness.test.js` | 済み |
+| [026](HAR-026-protect-hook-false-positives.md) | 運用中のリポジトリを守る hook が、兄弟のタグの一覧と heredoc の中身を書き換えと読んで止めた（PyVisualizer で見つかった。台帳 XR-012） | `protect-production.py`（heredoc の中身を除く・改行で区切る・`git tag` の一覧を通す）・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 
