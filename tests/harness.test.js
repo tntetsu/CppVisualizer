@@ -116,6 +116,33 @@ test('push・公開につながる gh の操作は、利用者に確かめる（
   }
 });
 
+test('共有のリポジトリで、ファイルを名指ししない git add・git commit -a は止める（台帳 XR-013。HAR-029）', () => {
+  const h = 'command-guard.py';
+  for (const c of [
+    'git -C ../agentic-coding-notes add -A',
+    'cd ../agentic-coding-notes && git add -A && git commit -m x',
+    'cd ../agentic-coding-notes && git add .',
+    'git -C ../agentic-coding-notes add --all',
+    'git -C ../agentic-coding-notes add -u',
+    'git -C ../agentic-coding-notes add cross-repo/',         // ディレクトリごと（末尾の / か、実在するディレクトリ）
+    'git -C ../agentic-coding-notes commit -am x',
+    'git -C ../agentic-coding-notes commit --all -m x',
+    'cd ../JSVisualizer-multilang && git commit -am x && git tag v1',
+    "echo hi\ncd ../agentic-coding-notes\ngit add -A",          // 改行で区切ったコマンド
+  ]) assert.equal(bash(h, c), 'deny', c);
+  for (const c of [
+    'git -C ../agentic-coding-notes add cross-repo/XR-013-x.md',
+    'cd ../agentic-coding-notes && git add cross-repo/XR-013-x.md docs/07.md && git commit -m "add -A を止める"',
+    'git -C ../agentic-coding-notes commit --amend -m x',
+    'git -C ../agentic-coding-notes status --short',
+    // このリポジトリの中は、これまでどおり（コミットの前の印は commit-gate.py が見る）
+    'git add -A && git commit -am x',
+    `cd ../agentic-coding-notes && cd ${ROOT} && git add .`,
+    // heredoc の中身はコマンドではない
+    "cat > /tmp/claude-1000/a.sh <<'EOF'\ngit -C ../agentic-coding-notes add -A\nEOF",
+  ]) assert.equal(bash(h, c), null, c);
+});
+
 test('リポジトリと一時ディレクトリの外の rm -r は、利用者に確かめる', () => {
   const h = 'command-guard.py';
   assert.equal(bash(h, 'rm -rf ~/projects/JavaVisualizer/web'), 'ask');

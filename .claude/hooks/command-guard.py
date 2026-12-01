@@ -5,6 +5,10 @@
     pkill -f・killall … コマンドの文面で探すと、そのコマンドを動かしている自分のシェルにも当たる
                         （2026-11-27、pkill -f capture-js-dom が、その文字列を含むシェルを止めた。HAR-005）。
                         pgrep -fa で番号を確かめ、kill <番号> で止める
+    このリポジトリの外での git add -A・git add .・git add <ディレクトリ>・git commit -a
+                      … agentic-coding-notes・作業ブランチの worktree は、ほかのセッションも同じ作業ツリーを使う。
+                        別のセッションの未コミットの変更まで自分のコミットに入れる（2026-12-01、台帳 XR-013。HAR-029）。
+                        自分が変えたファイルを名指しして git add する
 - 人に確かめる（ask）:
     git push・タグの push・gh の公開につながる操作（workflow run・release・repo create/edit）
         … CLAUDE.md「確認を取ること」。利用者が許可すれば通る
@@ -94,6 +98,66 @@ def git_subcommands(command):
     return subs
 
 
+def strip_heredocs(command):
+    """heredoc の中身（<<EOF … EOF）を除く。中身はファイルに書くデータで、コマンドではない（HAR-026 と同じ）"""
+    out, lines, i = [], command.split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        tags = re.findall(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line)
+        i += 1
+        for tag in tags:
+            while i < len(lines) and lines[i].strip() != tag:
+                i += 1
+            i += 1
+    return "\n".join(out)
+
+
+BULK_ADD = {"-A", "--all", "-u", "--update", ".", ":/", "*"}
+
+
+def bulk_stage_in_other_repo(command, cwd):
+    """このリポジトリの外で、変えたファイルを名指ししないで入れる git add・git commit -a（HAR-029、台帳 XR-013）。
+    agentic-coding-notes・作業ブランチの worktree は、ほかの言語のセッションも同じ作業ツリーを使うので、
+    別のセッションの未コミットの変更まで自分のコミットに入れてしまう。返すのは見つけたコマンドの文面"""
+    here = cwd
+    found = []
+    for seg in re.split(r"&&|\|\||;|\||\n", strip_heredocs(command)):
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            continue
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] == "cd" and len(words) > 1:
+            here = os.path.realpath(os.path.join(here, os.path.expanduser(words[1])))
+            continue
+        if os.path.basename(words[0]) != "git":
+            continue
+        target, i = here, 1
+        while i < len(words) and words[i].startswith("-"):
+            if words[i] == "-C" and i + 1 < len(words):
+                target = os.path.realpath(os.path.join(target, os.path.expanduser(words[i + 1])))
+            i += 2 if words[i] in ("-C", "-c", "--git-dir", "--work-tree") else 1
+        if i >= len(words):
+            continue
+        target = os.path.realpath(target)
+        if target == repo_root() or target.startswith(repo_root() + os.sep):
+            continue
+        sub, args = words[i], words[i + 1:]
+        if sub == "add":
+            paths = [a for a in args if not a.startswith("-") or a in BULK_ADD]
+            if (any(a in BULK_ADD for a in args)
+                    or any(a.endswith("/") or os.path.isdir(os.path.join(target, a)) for a in paths)):
+                found.append(seg.strip())
+        elif sub == "commit":
+            if any(a == "--all" or re.match(r"^-[a-zA-Z]*a", a) for a in args if not a.startswith("--") or a == "--all"):
+                found.append(seg.strip())
+    return found
+
+
 def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
@@ -106,6 +170,15 @@ def main():
         decide("deny", "pkill -f・killall は、コマンドの文面で探すので、このコマンドを動かしているシェルにも当たります"
                        "（HAR-005）。pgrep -fa で番号を確かめてから kill <番号> で止めてください"
                        "（.claude/hooks/command-guard.py が止めています）。")
+        return
+
+    bulk = bulk_stage_in_other_repo(command, cwd)
+    if bulk:
+        decide("deny", f"このリポジトリの外で、ファイルを名指ししないでコミットに入れようとしています（{' / '.join(bulk)}）。"
+                       "agentic-coding-notes・作業ブランチの worktree は共有のリポジトリで、ほかのセッションの"
+                       "未コミットの変更も作業ツリーにあります。先に git -C <リポジトリ> status --short で、自分が変えた"
+                       "ファイルだけを確かめ、git add <ファイル> で名指ししてください（台帳 XR-013・HAR-029。"
+                       ".claude/hooks/command-guard.py が止めています）。")
         return
 
     if "push" in git_subcommands(command):

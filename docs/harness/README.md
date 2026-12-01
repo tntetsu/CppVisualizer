@@ -11,6 +11,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | JSInterpreter・JSVisualizer・BhvVisualizer（運用中）の main を書き換えない | PreToolUse の hook [`.claude/hooks/protect-production.py`](../../.claude/hooks/protect-production.py)：そのファイルの Edit・Write と、書き換えるコマンドを止める（HAR-007） | `tests/harness.test.js` |
 | push・タグの push・公開につながる操作は、確認を取る | `.claude/settings.json` の `permissions.ask`（`git push` など）と、hook [`.claude/hooks/command-guard.py`](../../.claude/hooks/command-guard.py)（`git -C x push` の形も拾う） | `tests/harness.test.js` |
 | `pkill -f`・`killall` を使わない（自分のシェルに当たる） | hook `command-guard.py` が止める（HAR-005） | `tests/harness.test.js` |
+| 共有のリポジトリ（agentic-coding-notes・作業ブランチの worktree）で、ほかのセッションの未コミットの変更を自分のコミットに入れない | hook `command-guard.py` が、このリポジトリの外での `git add -A`・`git add .`・`git add <ディレクトリ>`・`git commit -a` を止める（HAR-029、台帳 XR-013） | `tests/harness.test.js` |
 | リポジトリと一時ディレクトリの外を `rm -r` で消さない | hook `command-guard.py` が人に確かめる | `tests/harness.test.js` |
 | リポジトリの直下に、決まったもの以外を置かない | テスト（HAR-006） | `tests/harness.test.js` |
 | テストが通り、通っていない行に理由がある状態で main に入れる | CI（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)。push・プルリクエストで `npm run coverage:check`、gcc・gdb との比較を含む） | `tests/harness.test.js`（CI の参照するタグと CLAUDE.md の一致） |
@@ -66,6 +67,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [026](HAR-026-protect-hook-false-positives.md) | 運用中のリポジトリを守る hook が、兄弟のタグの一覧と heredoc の中身を書き換えと読んで止めた（PyVisualizer で見つかった。台帳 XR-012） | `protect-production.py`（heredoc の中身を除く・改行で区切る・`git tag` の一覧を通す）・`tests/harness.test.js` | 済み |
 | [027](HAR-027-handoff-show-at-start.md) | 引継ぎを書く側は hook が強制するが、読む側は CLAUDE.md の「まず引継ぎを読む」という文章頼みだった（JavaVisualizer の HAR-007 を写した。利用者の依頼） | SessionStart の hook `handoff-show.py`（「0. 最新」の節を見せる）・`tests/harness.test.js` | 済み |
 | [028](HAR-028-ci-runs-on-docs.md) | 文書だけの push のたびに CI が走り、公開の実行と重なると取り消すおそれもあった（利用者の指摘） | `ci.yml` の `paths-ignore`（`docs/**`・`*.md`）・CLAUDE.md の進め方・`tests/harness.test.js` | 済み |
+| [029](HAR-029-shared-repo-add-all.md) | 共有の agentic-coding-notes で `git add -A` をして、別のセッションが確認待ちで置いていた変更まで自分のコミットに入れて push した（台帳 XR-013） | `command-guard.py`（このリポジトリの外で、ファイルを名指ししない `git add`・`git commit -a` を止める）・`tests/harness.test.js` | 済み |
 
 ## エージェントが使う道具
 

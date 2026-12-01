@@ -38,7 +38,7 @@
 
 Visualizer のファミリーと、その記事・論文・ノートのリポジトリの一覧・作った順番・依存と参照の関係は、[../agentic-coding-notes/docs/projects-map.md](../agentic-coding-notes/docs/projects-map.md)（非公開）にまとめている。ここには写さず、このリポジトリに要る依存先だけを書く。新しいリポジトリを作ったら、地図に 1 行足す。
 
-**他のリポジトリの参照と更新**（正は地図の同じ名前の節）：他のリポジトリの内容は自由に参照してよい。更新（書き換え・コミット）は田中さんが許可したときだけ行い、push・公開はそのたびに確認を取る。ただし、授業で稼働中の JSVisualizer・JSInterpreter・BhvVisualizer の main は、学期中は許可があっても更新しない（多言語化の変更は `../JSVisualizer-multilang`・`../JSInterpreter-core` に足す）。コード・テスト・CI を変えるときは、そのリポジトリで起動したセッションで行う（別のセッションからでは、そのリポジトリの CLAUDE.md と hooks が効かない）。ただし、作業ブランチの worktree（`../JSVisualizer-multilang`・`../JSInterpreter-core`）は、このリポジトリのセッションから、下の「授業で本番稼働中のリポジトリ」の手順で変える。稼働中の main の書き換えは、hook（`.claude/hooks/protect-production.py`）が止める。
+**他のリポジトリの参照と更新**（正は地図の同じ名前の節）：他のリポジトリの内容は自由に参照してよい。更新（書き換え・コミット）は田中さんが許可したときだけ行い、push・公開はそのたびに確認を取る。ただし、授業で稼働中の JSVisualizer・JSInterpreter・BhvVisualizer の main は、学期中は許可があっても更新しない（多言語化の変更は `../JSVisualizer-multilang`・`../JSInterpreter-core` に足す）。コード・テスト・CI を変えるときは、そのリポジトリで起動したセッションで行う（別のセッションからでは、そのリポジトリの CLAUDE.md と hooks が効かない）。ただし、作業ブランチの worktree（`../JSVisualizer-multilang`・`../JSInterpreter-core`）は、このリポジトリのセッションから、下の「授業で本番稼働中のリポジトリ」の手順で変える。稼働中の main の書き換えは、hook（`.claude/hooks/protect-production.py`）が止める。agentic-coding-notes・作業ブランチの worktree は、ほかのセッションも同じ作業ツリーを使う。コミットするときは `git -C <リポジトリ> status --short` を見て、自分が変えたファイルだけを名指しして `git add` する（`git add -A`・`git commit -a` は hook `command-guard.py` が止める。HAR-029）。
 
 ## 作業上の注意
 
