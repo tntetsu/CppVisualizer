@@ -29,14 +29,15 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 
 - **台帳 XR-013（利用者の依頼）＝ HAR-029 は済み・push 済み（CI 成功）**：共有の agentic-coding-notes で `git add -A` をして、別のセッションの確認待ちの変更まで自分のコミットに入れた件。`command-guard.py` が、このリポジトリの外（agentic-coding-notes・作業ブランチの worktree）での `git add -A`・`.`・`-u`・ディレクトリ・`git commit -a` を止める（名指しの `git add` は通す）。CLAUDE.md に 1 行。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、77 通り）（画面は変えていないので `test:dom` は要らない）。台帳は JavaVisualizer・PyVisualizer の写しが残るので「まだ」のまま（台帳に CppVisualizer の側の済みを書いた）
 
-- **GoVisualizer の段階 S（利用者の依頼。`../GoVisualizer/docs/start-plan.md`）は手元で済み**：`../GoVisualizer` を作り（ローカルに 2 コミット）、Go 1.27.4・Delve 1.27.2 を `~/.local/go`・`~/go/bin` に入れて `~/.local/bin` にリンクし、このリポジトリのハーネス（hooks 6 つ・印・わざと壊す確認・文書のテスト・`doctor`・CI）を写した（向こうの `docs/development-plan.md` 5 節）。向こうで `npm test`・`doctor`・`coverage:check`・わざと壊す確認（25 通り）が通る。初回の見逃しから、向こうの HAR-001 と台帳 XR-014（このリポジトリの `tests/docs.test.js` も同じ書き方。台帳と、Java・Py の Cpp の HAR を `ROOT/../` で探し、一時的な作業ツリーで飛ばされる）。agentic-coding-notes にもコミット（地図に 1 行・XR-014。Java・Py のセッションの 2 コミットと一緒に push 待ち）。`docs/sources-of-truth.md` の写しに GoVisualizer を足した（コミット済み・push はまだ。文書だけなので次の作業と一緒に出す）
-- **確認待ち**：GitHub に `tntetsu/GoVisualizer` を private で作り push・CI を確かめる、agentic-coding-notes の push
+- **GoVisualizer の段階 S（利用者の依頼。`../GoVisualizer/docs/start-plan.md`）は済み**：`../GoVisualizer` を作り、Go 1.27.4・Delve 1.27.2 を `~/.local/go`・`~/go/bin` に入れて `~/.local/bin` にリンクし、このリポジトリのハーネス（hooks 6 つ・印・わざと壊す確認・文書のテスト・`doctor`・CI）を写した（向こうの `docs/development-plan.md` 5 節）。GitHub に private で作って push し（利用者の許可）、CI は成功。初回のわざと壊す確認の見逃しから、向こうの HAR-001 と台帳 XR-014。agentic-coding-notes は地図・XR-014 を push 済み
+- **push していない文書だけのコミット**（Cpp-HAR-028 のとおり次の作業と一緒に出す）：このリポジトリ 1（`8fe65f5`：引継ぎ・`docs/sources-of-truth.md` の写しに GoVisualizer。この引継ぎの最新の書き直しは未コミット）、GoVisualizer 1（段階 S を済みに）、agentic-coding-notes 1（地図の GoVisualizer の行を済みに）
+- **台帳 XR-014（利用者の依頼）＝ HAR-030 は済み**：`tests/docs.test.js` が台帳を git の本体の作業ツリーの隣で探す（わざと壊す確認の一時的な作業ツリーで、台帳を使うテストが飛ばされていた）。壊し方「台帳にない番号を引継ぎに書く」を足し、直す前に見逃すことを確かめた。ゲート：全テスト（1052 件）・`coverage:check`・わざと壊す確認（78 通り）（画面は変えていないので `test:dom` は要らない）。GoVisualizer も印を Cpp-HAR-030 に上げ、同じ壊し方を足した（26 通り）。台帳は Java・Py の側が残るので「まだ」のまま。3 つのリポジトリにコミット済み・push はまだ（利用者の確認待ち）
 
 ### 次のセッションの最初にやること
 
 1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる。push・公開は利用者に確認を取ってから
 2. 残った課題（phase10-report 4 節）は保留（利用者の判断）。次に何をするかは利用者に聞く
-3. 台帳の「まだ」の項目（XR-001：学期後のマージ・XR-009：ハーネスの共有の置き場、学期後・XR-013：Java・Python の側の写し）。XR-003・006・007・008・010・011・012 は済み
+3. 台帳の「まだ」の項目（XR-001：学期後のマージ・XR-009：ハーネスの共有の置き場、学期後・XR-013：Java・Python の側の写し・XR-014：Java・Python の側の写し）。GoVisualizer の続き（Phase 0）は GoVisualizer で起動したセッションで。XR-003・006・007・008・010・011・012 は済み
 
 ### 利用者とのやり取りで決まっていること
 

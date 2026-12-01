@@ -10,9 +10,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
+// 兄弟のリポジトリ（台帳）は、git の本体の作業ツリーの隣で探す。わざと壊す確認（mutation）の一時的な作業ツリー（/tmp の下）から
+// ../ で探すと見つからず、台帳を使うテストが飛ばされて、壊したことを見逃す（HAR-030、台帳 XR-014。GoVisualizer の HAR-001 で見つかった）
+const PROJECTS = dirname(dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT, encoding: 'utf8' }).trim()));
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
 test('「利用者に見える例」のある ADR には、同じ番号の例のテストがある', () => {
@@ -103,7 +107,7 @@ test('HAR-021：引継ぎは今の状態だけ（「0.」の節が 1 つ・80 �
 
 /** 他のリポジトリ（画面・共通コア・兄弟）に触れる書き方 */
 const OTHER_REPO = /画面（|画面の変更|画面の側|JSVisualizer|共通コア|JSInterpreter|PyVisualizer|JavaVisualizer|作業ブランチ|JS 版|Heap の側/;
-const LEDGER = join(ROOT, '../agentic-coding-notes/cross-repo');
+const LEDGER = join(PROJECTS, 'agentic-coding-notes/cross-repo');
 const reportsAndAdrs = () => [
   ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d+-report\.md$/.test(f)).map(f => `docs/${f}`),
   ...readdirSync(join(ROOT, 'docs/adr')).filter(f => /^ADR-\d+/.test(f)).map(f => `docs/adr/${f}`),

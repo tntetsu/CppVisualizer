@@ -162,6 +162,8 @@ const MUTATIONS = [
     from: 'if n and "test:dom" not in raw:', to: 'if n and "test:dom" not in command:', test: 'tests/harness.test.js' },
   // 正の文書と写し・引継ぎの大きさ（HAR-021）
   { name: '文書：ADR を足しても、写しの反映済みの印を上げない', file: 'docs/adr/ADR-097-probe.md', from: null, to: '# ADR-097\n', test: 'tests/docs.test.js' },
+  // 台帳を使う文書のテストを、一時的な作業ツリーでも飛ばさない（HAR-030、台帳 XR-014）
+  { name: '文書：台帳にない番号（XR-NNN）を引継ぎに書く', file: 'docs/handoff.md', from: '\n### 今の状態\n', to: '\n### 今の状態\n\n- 台帳 XR-999 の probe\n', test: 'tests/docs.test.js' },
   { name: '文書：引継ぎに古い「0.」の節を残す', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
   // 文書だけのコミットの前に文書のテストを流す（HAR-022）
   { name: 'hook：文書を変えたコミットの前に、文書のテストを流さない', file: '.claude/hooks/commit-gate.py',
