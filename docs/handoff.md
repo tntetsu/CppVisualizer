@@ -30,8 +30,8 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - **台帳 XR-013（利用者の依頼）＝ HAR-029 は済み・push 済み（CI 成功）**：共有の agentic-coding-notes で `git add -A` をして、別のセッションの確認待ちの変更まで自分のコミットに入れた件。`command-guard.py` が、このリポジトリの外（agentic-coding-notes・作業ブランチの worktree）での `git add -A`・`.`・`-u`・ディレクトリ・`git commit -a` を止める（名指しの `git add` は通す）。CLAUDE.md に 1 行。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、77 通り）（画面は変えていないので `test:dom` は要らない）。台帳は JavaVisualizer・PyVisualizer の写しが残るので「まだ」のまま（台帳に CppVisualizer の側の済みを書いた）
 
 - **GoVisualizer の段階 S（利用者の依頼。`../GoVisualizer/docs/start-plan.md`）は済み**：`../GoVisualizer` を作り、Go 1.27.4・Delve 1.27.2 を `~/.local/go`・`~/go/bin` に入れて `~/.local/bin` にリンクし、このリポジトリのハーネス（hooks 6 つ・印・わざと壊す確認・文書のテスト・`doctor`・CI）を写した（向こうの `docs/development-plan.md` 5 節）。GitHub に private で作って push し（利用者の許可）、CI は成功。初回のわざと壊す確認の見逃しから、向こうの HAR-001 と台帳 XR-014。agentic-coding-notes は地図・XR-014 を push 済み
-- **push していない文書だけのコミット**（Cpp-HAR-028 のとおり次の作業と一緒に出す）：このリポジトリ 1（`8fe65f5`：引継ぎ・`docs/sources-of-truth.md` の写しに GoVisualizer。この引継ぎの最新の書き直しは未コミット）、GoVisualizer 1（段階 S を済みに）、agentic-coding-notes 1（地図の GoVisualizer の行を済みに）
-- **台帳 XR-014（利用者の依頼）＝ HAR-030 は済み**：`tests/docs.test.js` が台帳を git の本体の作業ツリーの隣で探す（わざと壊す確認の一時的な作業ツリーで、台帳を使うテストが飛ばされていた）。壊し方「台帳にない番号を引継ぎに書く」を足し、直す前に見逃すことを確かめた。ゲート：全テスト（1052 件）・`coverage:check`・わざと壊す確認（78 通り）（画面は変えていないので `test:dom` は要らない）。GoVisualizer も印を Cpp-HAR-030 に上げ、同じ壊し方を足した（26 通り）。台帳は Java・Py の側が残るので「まだ」のまま。3 つのリポジトリにコミット済み・push はまだ（利用者の確認待ち）
+- 上の文書だけのコミット（`8fe65f5` など）も、XR-014 のコミットと一緒に push 済み。この引継ぎの push の結果の書き足しは未コミット（Cpp-HAR-028 のとおり次の作業と一緒に出す）
+- **台帳 XR-014（利用者の依頼）＝ HAR-030 は済み**：`tests/docs.test.js` が台帳を git の本体の作業ツリーの隣で探す（わざと壊す確認の一時的な作業ツリーで、台帳を使うテストが飛ばされていた）。壊し方「台帳にない番号を引継ぎに書く」を足し、直す前に見逃すことを確かめた。ゲート：全テスト（1052 件）・`coverage:check`・わざと壊す確認（78 通り）（画面は変えていないので `test:dom` は要らない）。GoVisualizer も印を Cpp-HAR-030 に上げ、同じ壊し方を足した（26 通り）。台帳は Java・Py の側が残るので「まだ」のまま。push 済み（CppVisualizer・GoVisualizer とも CI 成功。agentic-coding-notes は別のセッションで push 済み）
 
 ### 次のセッションの最初にやること
 
