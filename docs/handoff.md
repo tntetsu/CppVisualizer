@@ -20,6 +20,8 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
   - CI の `VISUALIZER_REF` と CLAUDE.md の「最新」を `multilang-2026.12.01` に上げた（タグも push 済み。CI は成功）
 - **式評価のビューの表が切れる件（利用者の依頼）は済み**：原因は画面の CSS（`.xev-section` が flex で縮み、下の行が切れる。全言語）。画面の作業ブランチで直した（`ed69f43`、ADR-058、タグ `multilang-2026.12.01.2`）。このリポジトリに `tests/ui-exprtrace.test.js`、CI の参照と CLAUDE.md の「最新」を上げ、マニュアルの式評価の画像 4 枚を撮り直した。ゲート（`check-siblings --all`・全テスト・`coverage:check`・わざと壊す確認）は通した。push・公開済み（公開したサイトで、表が 4 つの場面でも切れず、入れ物がスクロールすることを測って確かめた）。JS 版の main の同じ不具合は学期後のマージ（XR-001）まで残る
 
+- **台帳 XR-008（利用者の依頼）は済み**：メモリのビューで、派生クラスの箱を、クラスの名前を添えた点線の枠で分ける（画面の作業ブランチ `036ca7a`・ADR-056 の追記・タグ `multilang-2026.12.01.3`、このリポジトリの `fieldGroups`・ADR-011 の追記・C++ のマニュアル）。ゲート：`check-siblings --all`・全テスト・`coverage:check`・`test:dom`（`cpp:41_inheritance` の 3 場面で枠が出る：意図した違い）・わざと壊す確認（74 通り）。利用者の依頼で push・公開する（結果はこのあとのコミットで書く）
+
 ### 次のセッションの最初にやること
 
 1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる。push・公開は利用者に確認を取ってから

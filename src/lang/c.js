@@ -196,6 +196,21 @@ export function makeValueModel(nullText) {
     // プログラムの終わりに、どこからも指されていないが描く箱（解放し忘れた malloc の領域）と、その見た目（ADR-006 の追記）
     unreachable: (event) => event?.leaked ?? [],
     leaked: (v) => !!v?.__c?.leaked,
+    // 派生クラスの箱のフィールドのまとまり（宣言したクラスごと。基底クラスから受け継いだものが先。台帳 XR-008。ADR-011 の追記）。
+    // 基底クラスのないクラス・C の構造体は null（まとめない）
+    fieldGroups(v) {
+      v = unref(v);
+      const st = isStructVal(v) ? v.__c?.ctype : null;
+      if (!st?.base || !st.fields) return null;
+      const groups = [];
+      for (const f of st.fields) {
+        if (!(f.name in v.fields)) continue;
+        const label = f.owner?.tag ?? st.tag;
+        if (groups.at(-1)?.label === label) groups.at(-1).keys.push(f.name);
+        else groups.push({ label, keys: [f.name] });
+      }
+      return groups.length ? groups : null;
+    },
     // メモリのビューの HEAP の箱を並べる鍵：確保した順の番号（#0 が最初に確保した箱。台帳 XR-006。ADR-005 の追記）
     heapOrder: (v) => v?.__c?.id ?? null,
   };

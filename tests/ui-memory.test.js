@@ -110,3 +110,14 @@ test('ADR-005 の追記（台帳 XR-006）：HEAP の箱の番号は確保した
   assert.deepEqual(order, ['0:value:1', '1:value:2', '2:value:3']);
   assert.deepEqual(page.errors, []);
 });
+
+test('ADR-011 の追記（台帳 XR-008）：派生クラスの箱は、基底クラスから受け継いだフィールドと自分のフィールドを、クラスの名前を添えた枠で分ける', async () => {
+  // 41_inheritance の new Cat のあと（Dog d・Cat c・Animal a はフレームの中、new Cat はヒープ）
+  const page = await site.open({ sample: '41_inheritance', human: 47, tab: 'memory', site: 'cpp' });
+  const groupsOf = (loc) => loc.locator('.mv-field-group').evaluateAll(gs => gs.map(g => `${g.dataset.group}:${[...g.querySelectorAll('[data-cell-key]')].map(c => c.dataset.cellKey).join(',')}`));
+  assert.deepEqual(await groupsOf(page.locator('[data-var="1|c"]')), ['Animal:name', 'Cat:lives']);
+  assert.deepEqual(await groupsOf(page.locator('[data-var="1|d"]')), ['Animal:name']);
+  assert.deepEqual(await groupsOf(page.locator('[data-var="1|a"]')), []);   // 基底クラスのないクラスは分けない
+  assert.deepEqual(await groupsOf(page.locator('.mv-heap-content .mv-heap-obj')), ['Animal:name', 'Cat:lives']);
+  assert.deepEqual(page.errors, []);
+});

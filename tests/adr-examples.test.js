@@ -722,6 +722,17 @@ test('ADR-014 例 3：operator() がなければ g++ と同じ文面で止める
   assert.match(e2.message, /operator\(\) に const を付けます/);
 });
 
+test('ADR-011 例 12（台帳 XR-008）：派生クラスの値のフィールドを、宣言したクラスごとにまとめる（基底クラスのものが先。基底クラスのないクラスはまとめない）', () => {
+  const pre = 'class Animal {\npublic:\n    int legs;\n    Animal(int l) : legs(l) {}\n};\nclass Cat : public Animal {\npublic:\n    int lives;\n    Cat() : Animal(4), lives(9) {}\n};\nclass Kitten : public Cat {\npublic:\n    int age;\n    Kitten() : age(1) {}\n};';
+  const dbg = new CDebugger(cppProg('    Animal a(2);\n    Cat c;\n    Kitten k;', pre), { lang: 'cpp' });
+  const env = dbg.trace.findLast(e => e.frameEnvs.at(-1)?.k)?.frameEnvs.at(-1);
+  const cp = createCppProfile({ a: { label: 'a', code: '' } });
+  const groups = (v) => cp.valueModel.fieldGroups(v);
+  assert.equal(groups(env.a), null);
+  assert.deepEqual(groups(env.c), [{ label: 'Animal', keys: ['legs'] }, { label: 'Cat', keys: ['lives'] }]);
+  assert.deepEqual(groups(env.k), [{ label: 'Animal', keys: ['legs'] }, { label: 'Cat', keys: ['lives'] }, { label: 'Kitten', keys: ['age'] }]);
+});
+
 // ── ADR-015：型変換の演算子と C++ のキャスト（Phase 10） ──────────────────────────
 
 const meterPre = 'class Meter {\n    int v;\npublic:\n    Meter(int x) : v(x) {}\n    operator int() const {\n        return v;\n    }\n};\nclass Flag {\n    bool on;\npublic:\n    Flag(bool b) : on(b) {}\n    explicit operator bool() const {\n        return on;\n    }\n};\nint twice(int x) {\n    return 2 * x;\n}';

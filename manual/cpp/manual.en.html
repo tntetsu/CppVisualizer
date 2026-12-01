@@ -432,7 +432,7 @@
         <figure><img src="manual/en/view-memory-heap.png" alt="Memory view: arrows from the variables head and cur in main to new ListNode boxes on the HEAP side, with the boxes linked by next arrows" loading="lazy" /><figcaption>Memory (the “Linked List” sample: nodes allocated with <code>new</code> linked by <code>next</code>)</figcaption></figure>
         <figure><img src="manual/en/view-memory-class.png" alt="Memory view: an arrow from this in the Account::deposit frame to the object a (cells owner and balance) in the main frame" loading="lazy" /><figcaption>Memory (the “Class” sample: <code>this</code> in the member function <code>deposit</code> points to <code>a</code>)</figcaption></figure>
       </div>
-      <p>The numbers on the HEAP boxes (<code>#0</code>, <code>#1</code>, …) follow the order of allocation (<code>#0</code> is the box allocated first).</p>
+      <p>The numbers on the HEAP boxes (<code>#0</code>, <code>#1</code>, …) follow the order of allocation (<code>#0</code> is the box allocated first). The box of an object of a derived class separates the fields inherited from the base class from its own fields with dashed frames labeled with the class names (for <code>Cat c</code> of <code>class Cat : public Animal</code>, <code>name</code> is in the <code>Animal</code> frame and <code>lives</code> in the <code>Cat</code> frame).</p>
 
       <h3>Views of behavior</h3>
       <table>
