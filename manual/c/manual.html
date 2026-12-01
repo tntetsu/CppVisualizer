@@ -426,7 +426,7 @@
         <figure><img src="manual/ja/view-memory.png" alt="メモリビュー。swap のフレームの引数 p と q から、main のフレームの変数 x と y へ矢印が引かれている" loading="lazy" /><figcaption>メモリ（サンプル「Pointers (swap)」。<code>swap</code> の <code>p</code>・<code>q</code> が <code>main</code> の <code>x</code>・<code>y</code> を指す）</figcaption></figure>
         <figure><img src="manual/ja/view-memory-heap.png" alt="メモリビュー。main の変数 head と cur から、HEAP の側の malloc struct ListNode の箱へ矢印が引かれ、箱どうしが next の矢印でつながっている" loading="lazy" /><figcaption>メモリ（サンプル「Linked List」。<code>malloc</code> で確保したノードを <code>next</code> でつなぐ）</figcaption></figure>
       </div>
-      <p>HEAP の側の箱の番号（<code>#0</code>・<code>#1</code>…）は、図の中で箱を区別するための番号です。確保した順番ではありません。</p>
+      <p>HEAP の側の箱の番号（<code>#0</code>・<code>#1</code>…）は、確保した順番です（<code>#0</code> がいちばん先に確保した箱）。</p>
 
       <h3>振る舞いを見るビュー</h3>
       <table>

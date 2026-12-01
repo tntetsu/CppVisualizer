@@ -81,3 +81,17 @@ test('ADR-008 例 5（画面）：構造体を指すポインタ（連結リス�
   assert.equal(await page.locator('#view-tabs [data-view="colorbox"]').evaluate(el => el.classList.contains('view-tab--empty')), true);
   assert.deepEqual(page.errors, []);
 });
+
+test('ADR-008 の追記（台帳 XR-007）：構造体の配列のマスは、描く文字（Student{name: {…}, score: 82}）に合った幅にする。中の char の配列を 1 文字ずつ数えない', async () => {
+  const pre = 'typedef struct {\n    char name[8];\n    int score;\n} Student;';
+  const page = await site.open({ code: prog('    Student s[3] = {{"Alice", 82}, {"Bob", 95}, {"Carol", 78}};\n    s[0].score = 90;', pre), human: 2, tab: 'colorbox' });
+  const cells = page.locator('.cb-array-block .cb-val-row .cb-cell');
+  assert.equal(await cells.count(), 3);
+  const sizes = await cells.evaluateAll(els => els.map(e => ({ w: e.getBoundingClientRect().width, fits: e.scrollWidth <= e.clientWidth + 1, text: e.textContent })));
+  for (const c of sizes) {
+    assert.ok(c.w < 260, `マスの幅 ${Math.round(c.w)}px（直す前は 450px ほど）`);
+    assert.ok(c.fits, `文字がはみ出す：${c.text}`);
+  }
+  assert.match(sizes[0].text, /Student\{name: \{…\}, score: 90\}/);
+  assert.deepEqual(page.errors, []);
+});

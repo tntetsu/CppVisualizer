@@ -38,7 +38,7 @@
 
 Visualizer のファミリーと、その記事・論文・ノートのリポジトリの一覧・作った順番・依存と参照の関係は、[../agentic-coding-notes/docs/projects-map.md](../agentic-coding-notes/docs/projects-map.md)（非公開）にまとめている。ここには写さず、このリポジトリに要る依存先だけを書く。新しいリポジトリを作ったら、地図に 1 行足す。
 
-**他のリポジトリの参照と更新**（正は地図の同じ名前の節）：他のリポジトリの内容は自由に参照してよい。更新（書き換え・コミット）は田中さんが許可したときだけ行い、push・公開はそのたびに確認を取る。ただし、授業で稼働中の JSVisualizer・JSInterpreter・BhvVisualizer の main は、学期中は許可があっても更新しない（多言語化の変更は `../JSVisualizer-multilang`・`../JSInterpreter-core` に足す）。コード・テスト・CI を変えるときは、そのリポジトリで起動したセッションで行う（別のセッションからでは、そのリポジトリの CLAUDE.md と hooks が効かない）。稼働中の main の書き換えは、hook（`.claude/hooks/protect-production.py`）が止める。
+**他のリポジトリの参照と更新**（正は地図の同じ名前の節）：他のリポジトリの内容は自由に参照してよい。更新（書き換え・コミット）は田中さんが許可したときだけ行い、push・公開はそのたびに確認を取る。ただし、授業で稼働中の JSVisualizer・JSInterpreter・BhvVisualizer の main は、学期中は許可があっても更新しない（多言語化の変更は `../JSVisualizer-multilang`・`../JSInterpreter-core` に足す）。コード・テスト・CI を変えるときは、そのリポジトリで起動したセッションで行う（別のセッションからでは、そのリポジトリの CLAUDE.md と hooks が効かない）。ただし、作業ブランチの worktree（`../JSVisualizer-multilang`・`../JSInterpreter-core`）は、このリポジトリのセッションから、下の「授業で本番稼働中のリポジトリ」の手順で変える。稼働中の main の書き換えは、hook（`.claude/hooks/protect-production.py`）が止める。
 
 ## 作業上の注意
 
@@ -49,7 +49,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**（**hook が強制する**：`.claude/hooks/protect-production.py` が `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` の書き換えを止める。HAR-007）。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる（`node scripts/check-siblings.mjs` が変更前後のビルドの画面の HTML を比べる。ふだんは JS 版と、変更したファイルがその言語だけの機能を使う言語だけ。タグを付ける前は `--all` で 3 つすべてと比べ、hook が印を照らし合わせる。HAR-015）：JS 版の画面、Python 版の画面、Java 版の画面
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-11-30 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.11.30.2`（CppVisualizer の Phase 1 の C のメモリの見せ方、Phase 3 の解放し忘れた箱、ADR-008 の配列のビューのポインタ。ADR-056 とその追記、ADR-057）。CppVisualizer の CI はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-12-01 時点の最新は、JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.12.01`（CppVisualizer の Phase 1 の C のメモリの見せ方、Phase 3 の解放し忘れた箱、ADR-008 の配列のビューのポインタ、台帳 XR-006・007 の HEAP の箱の番号と配列のマスの幅。ADR-056 とその追記、ADR-057 とその追記）。CppVisualizer の CI はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
 
 ### ハーネス（[docs/harness/](docs/harness/README.md)、計画は [docs/harness-plan.md](docs/harness-plan.md)）

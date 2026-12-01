@@ -196,6 +196,8 @@ export function makeValueModel(nullText) {
     // プログラムの終わりに、どこからも指されていないが描く箱（解放し忘れた malloc の領域）と、その見た目（ADR-006 の追記）
     unreachable: (event) => event?.leaked ?? [],
     leaked: (v) => !!v?.__c?.leaked,
+    // メモリのビューの HEAP の箱を並べる鍵：確保した順の番号（#0 が最初に確保した箱。台帳 XR-006。ADR-005 の追記）
+    heapOrder: (v) => v?.__c?.id ?? null,
   };
   return m;
 }

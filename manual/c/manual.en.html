@@ -426,7 +426,7 @@
         <figure><img src="manual/en/view-memory.png" alt="Memory view: arrows from the parameters p and q in the swap frame to the variables x and y in the main frame" loading="lazy" /><figcaption>Memory (the “Pointers (swap)” sample: <code>p</code> and <code>q</code> in <code>swap</code> point to <code>x</code> and <code>y</code> in <code>main</code>)</figcaption></figure>
         <figure><img src="manual/en/view-memory-heap.png" alt="Memory view: arrows from the variables head and cur in main to malloc struct ListNode boxes on the HEAP side, with the boxes linked by next arrows" loading="lazy" /><figcaption>Memory (the “Linked List” sample: nodes allocated with <code>malloc</code> linked by <code>next</code>)</figcaption></figure>
       </div>
-      <p>The numbers on the HEAP boxes (<code>#0</code>, <code>#1</code>, …) only tell the boxes apart in the diagram; they are not the order of allocation.</p>
+      <p>The numbers on the HEAP boxes (<code>#0</code>, <code>#1</code>, …) follow the order of allocation (<code>#0</code> is the box allocated first).</p>
 
       <h3>Views of behavior</h3>
       <table>

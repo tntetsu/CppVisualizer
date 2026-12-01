@@ -432,7 +432,7 @@
         <figure><img src="manual/ja/view-memory-heap.png" alt="メモリビュー。main の変数 head と cur から、HEAP の側の new ListNode の箱へ矢印が引かれ、箱どうしが next の矢印でつながっている" loading="lazy" /><figcaption>メモリ（サンプル「Linked List」。<code>new</code> で確保したノードを <code>next</code> でつなぐ）</figcaption></figure>
         <figure><img src="manual/ja/view-memory-class.png" alt="メモリビュー。Account::deposit のフレームの this から、main のフレームのオブジェクト a（owner と balance のマス）へ矢印が引かれている" loading="lazy" /><figcaption>メモリ（サンプル「Class」。メンバー関数 <code>deposit</code> の <code>this</code> が <code>a</code> を指す）</figcaption></figure>
       </div>
-      <p>HEAP の側の箱の番号（<code>#0</code>・<code>#1</code>…）は、図の中で箱を区別するための番号です。確保した順番ではありません。</p>
+      <p>HEAP の側の箱の番号（<code>#0</code>・<code>#1</code>…）は、確保した順番です（<code>#0</code> がいちばん先に確保した箱）。</p>
 
       <h3>振る舞いを見るビュー</h3>
       <table>

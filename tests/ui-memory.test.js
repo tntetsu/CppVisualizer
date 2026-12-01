@@ -95,3 +95,18 @@ test('ADR-007 例 1（画面）：注意は、コンソールの最初の行と�
   assert.match(await warn.nth(1).textContent(), /^⚠ 注意（4行目）: if の条件で = を使っています/);
   assert.deepEqual(page.errors, []);
 });
+
+test('ADR-005 の追記（台帳 XR-006）：HEAP の箱の番号は確保した順（連結リストで、内側の cur が最後のノードを指していても #0 は最初のノード）', async () => {
+  // 19_linked_list の add(&head, 3) の中の cur->next = node;（3 つ目をつなぐ所）
+  const page = await site.open({ sample: '19_linked_list', human: 31, tab: 'memory' });
+  const boxes = page.locator('.mv-heap-content .mv-heap-obj');
+  assert.equal(await boxes.count(), 3);
+  const order = [];
+  for (const b of await boxes.all()) {
+    const id = await b.getAttribute('data-heap-id');
+    const value = (await b.locator('[data-cell-key="value"]').textContent()).replace(/\s/g, '');
+    order.push(`${id}:${value}`);
+  }
+  assert.deepEqual(order, ['0:value:1', '1:value:2', '2:value:3']);
+  assert.deepEqual(page.errors, []);
+});
