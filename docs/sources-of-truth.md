@@ -10,7 +10,7 @@
 | Phase の内容・完了条件・済みかどうか | `docs/development-plan.md` の 4 節の表 | 報告書（`docs/phaseN-report.md`）・CLAUDE.md のステータス（表を指すだけ） | 済みの Phase に報告書がある（`tests/docs.test.js`）。CLAUDE.md のステータスは経緯を書き足さない（長さの上限。`tests/docs.test.js`） |
 | 今の作業の状態・次にやること | `docs/handoff.md` の「0. 最新」 | なし（過去の分は `docs/handoff-history.md` に移す） | 書く側：Stop の hook `.claude/hooks/handoff-gate.py`（HAR-020）。読む側：SessionStart の hook `.claude/hooks/handoff-show.py`（HAR-027）。節は 1 つ・80 行まで（`tests/docs.test.js`。HAR-021） |
 | ハーネスのルールと、それを強制する仕組み | `docs/harness/README.md` の表 | CLAUDE.md の「hook が強制する」などの書き添え | HAR が索引にある（`tests/docs.test.js`） |
-| ハーネス（hooks・印・わざと壊す確認・文書のテスト） | このリポジトリ（`.claude/hooks/`・`scripts/`・`tests/harness.test.js`・`tests/docs.test.js`、記録は `docs/harness/`） | JavaVisualizer・PyVisualizer（それぞれの `docs/harness-plan.md` で写す。写しの `docs/harness/README.md` に「反映済み: HAR-NNN」の印） | 向こうのリポジトリのテストで確かめる。ここに HAR を足したら、向こうに要るかを考える（ここからはテストしない）。学期後に共有の置き場を agentic-coding-notes に作る（台帳 XR-009） |
+| ハーネス（hooks・印・わざと壊す確認・文書のテスト） | このリポジトリ（`.claude/hooks/`・`scripts/`・`tests/harness.test.js`・`tests/docs.test.js`、記録は `docs/harness/`） | JavaVisualizer・PyVisualizer（それぞれの `docs/harness-plan.md` で写す）・GoVisualizer（段階 S で写した。その `docs/development-plan.md` 5 節）。写しの `docs/harness/README.md` に「反映済み: Cpp-HAR-NNN」の印 | 向こうのリポジトリのテストで確かめる。ここに HAR を足したら、向こうに要るかを考える（ここからはテストしない）。学期後に共有の置き場を agentic-coding-notes に作る（台帳 XR-009） |
 | 兄弟リポジトリのタグ | CLAUDE.md の「最新」 | `.github/workflows/ci.yml` の `env` | `tests/harness.test.js` |
 | 他のリポジトリに回す課題 | 台帳 `../agentic-coding-notes/cross-repo/` | 報告書・ADR（番号で指すだけ） | `tests/docs.test.js`（HAR-016） |
 | マニュアルの日本語版と英語版 | 日本語版 | 英語版 | 節・画像の並び、使える範囲の表のコードの並び（`tests/manual.test.js`。HAR-019） |

@@ -27,7 +27,10 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - **HAR-028 の追記（push 済み。CI 成功）**：XR-003 の公開のとき、push の実行が公開の手動の実行を取り消した（push のイベントが 2 秒遅れて届いた）。`ci.yml` の取り消しのまとまりをイベントの種類で分けた。公開はやり直して成功した
 - **台帳 XR-003（利用者の依頼）は済み・push・公開**：文字列リテラルを、右の欄の HEAP の下の Static の小見出しの下に描く（画面 `ea5fabb`・ADR-056 の追記・タグ `multilang-2026.12.01.4`、このリポジトリの `heapSection`・ADR-005 の追記・マニュアル 4 つ）。ゲート：`check-siblings --all`・全テスト・`coverage:check`・`test:dom`（C 版の 2 本で Static の区分が出る：意図した違い）・わざと壊す確認（75 通り）
 
-- **台帳 XR-013（利用者の依頼）＝ HAR-029 は済み・コミット済み・push はまだ**：共有の agentic-coding-notes で `git add -A` をして、別のセッションの確認待ちの変更まで自分のコミットに入れた件。`command-guard.py` が、このリポジトリの外（agentic-coding-notes・作業ブランチの worktree）での `git add -A`・`.`・`-u`・ディレクトリ・`git commit -a` を止める（名指しの `git add` は通す）。CLAUDE.md に 1 行。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、77 通り）（画面は変えていないので `test:dom` は要らない）。台帳は JavaVisualizer・PyVisualizer の写しが残るので「まだ」のまま（台帳に CppVisualizer の側の済みを書いた）
+- **台帳 XR-013（利用者の依頼）＝ HAR-029 は済み・push 済み（CI 成功）**：共有の agentic-coding-notes で `git add -A` をして、別のセッションの確認待ちの変更まで自分のコミットに入れた件。`command-guard.py` が、このリポジトリの外（agentic-coding-notes・作業ブランチの worktree）での `git add -A`・`.`・`-u`・ディレクトリ・`git commit -a` を止める（名指しの `git add` は通す）。CLAUDE.md に 1 行。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、77 通り）（画面は変えていないので `test:dom` は要らない）。台帳は JavaVisualizer・PyVisualizer の写しが残るので「まだ」のまま（台帳に CppVisualizer の側の済みを書いた）
+
+- **GoVisualizer の段階 S（利用者の依頼。`../GoVisualizer/docs/start-plan.md`）は手元で済み**：`../GoVisualizer` を作り（ローカルに 2 コミット）、Go 1.27.4・Delve 1.27.2 を `~/.local/go`・`~/go/bin` に入れて `~/.local/bin` にリンクし、このリポジトリのハーネス（hooks 6 つ・印・わざと壊す確認・文書のテスト・`doctor`・CI）を写した（向こうの `docs/development-plan.md` 5 節）。向こうで `npm test`・`doctor`・`coverage:check`・わざと壊す確認（25 通り）が通る。初回の見逃しから、向こうの HAR-001 と台帳 XR-014（このリポジトリの `tests/docs.test.js` も同じ書き方。台帳と、Java・Py の Cpp の HAR を `ROOT/../` で探し、一時的な作業ツリーで飛ばされる）。agentic-coding-notes にもコミット（地図に 1 行・XR-014。Java・Py のセッションの 2 コミットと一緒に push 待ち）。`docs/sources-of-truth.md` の写しに GoVisualizer を足した（コミット済み・push はまだ。文書だけなので次の作業と一緒に出す）
+- **確認待ち**：GitHub に `tntetsu/GoVisualizer` を private で作り push・CI を確かめる、agentic-coding-notes の push
 
 ### 次のセッションの最初にやること
 
