@@ -71,6 +71,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [030](HAR-030-sibling-tests-skipped-in-mutation.md) | わざと壊す確認の一時的な作業ツリー（`/tmp`）から台帳が見えず、台帳を使う文書のテストが毎回飛ばされていた（GoVisualizer の HAR-001 で見つかった。台帳 XR-014） | `tests/docs.test.js`（台帳を git の本体の作業ツリーの隣で探す）・`mutation-check.mjs` に 1 通り | 済み |
 | [031](HAR-031-stale-mutation-targets.md) | 評価器を書き換えて（ADR-016）、わざと壊す確認の 3 つの壊す場所が古くなったのが、全体を流すまで分からなかった | `tests/harness.test.js`（壊す場所がファイルにちょうど 1 か所ある）・`mutation-check.mjs` が表を export | 済み |
 | [032](HAR-032-shared-repo-push-others-commits.md) | 共有の agentic-coding-notes で、出ていくコミットを確かめずに push し、ほかのセッションのコミットまで push した | `command-guard.py`（共有のリポジトリの push は単独のコマンドで。確かめるときに出ていくコミットを見せる）・`tests/harness.test.js`・`mutation-check.mjs` に 1 通り | 済み |
+| [033](HAR-033-ui-deep-recursion.md) | 呼び出しの深さの上限を 3,000 段にして公開したら、画面の呼び出しツリーが深い再帰で JS のスタックを使い切った（エンジンのテスト・`test:dom` では見つからなかった。台帳 XR-021） | `tests/ui-deep-recursion.test.js`（上限の深さで画面を最後まで進め、全タブでエラーがない）・`mutation-check.mjs` に 1 通り | 済み |
 
 ## エージェントが使う道具
 

@@ -23,8 +23,9 @@ import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js
 
 // 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間とメモリで決める。
 // 記録の時間は書き込みの追跡で深さに比例するようにした（ADR-017）。メモリはまだ深さの 2 乗（イベントごとにフレームの数の長さの配列）。
-// GoVisualizer と同じ 3,000 段（田中さん、2026-12-02）
-export const MAX_CALL_DEPTH = 3000;
+// 3,000 段にしたところ、画面（JSVisualizer の trace-builder.js の呼び出しツリー）が深さだけ再帰して JS のスタックを使い切ったので、
+// 1,000 段に戻した（台帳 XR-021。画面を直したら上げる。tests/ui-deep-recursion.test.js が上限の深さで画面を確かめる）
+export const MAX_CALL_DEPTH = 1000;
 
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {

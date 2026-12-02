@@ -68,6 +68,6 @@ test('ADR-016：評価器の function* の関数を呼ぶ所には、どこも y
   assert.deepEqual(bad, []);
 });
 
-test('ADR-016：呼び出しの深さの上限は 3000 段（GoVisualizer と同じ。ADR-017 の追記）', () => {
-  assert.equal(MAX_CALL_DEPTH, 3000);
+test('ADR-016：呼び出しの深さの上限は 1000 段（画面が耐える深さ。台帳 XR-021。ADR-016 の追記）', () => {
+  assert.equal(MAX_CALL_DEPTH, 1000);
 });

@@ -208,6 +208,9 @@ const MUTATIONS = [
     ['ラムダ式のノードへの書き足しを知らせない', 'src/engine/interpreter.js', '  if (!L.fnObj) noteHeapWrite();', '  if (false) noteHeapWrite();'],
     ['写しの使い回しで、書き込みの後かを見ない', 'src/engine/write-tracking.js', '#cached(k) { return this.stamps.get(k) === writeEpoch ?', '#cached(k) { return this.stamps.has(k) ?'],
   ].map(([name, file, from, to]) => ({ name: `書き込みの追跡：${name}`, file, from, to, test: 'tests/write-tracking.test.js' })),
+  // 呼び出しの深さの上限で、画面が動く（HAR-033、台帳 XR-021）
+  { name: '評価器：呼び出しの深さの上限を 3000 段にする（画面の呼び出しツリーが JS のスタックを使い切る）', file: 'src/engine/interpreter.js',
+    from: 'export const MAX_CALL_DEPTH = 1000;', to: 'export const MAX_CALL_DEPTH = 3000;', test: 'tests/ui-deep-recursion.test.js' },
   // 共有のリポジトリの push（HAR-032）
   { name: 'hook：共有のリポジトリの push を、ほかのコマンドとつないでも止めない', file: '.claude/hooks/command-guard.py',
     from: '    if other_push and other_push[1]:', to: '    if False:', test: 'tests/harness.test.js' },
