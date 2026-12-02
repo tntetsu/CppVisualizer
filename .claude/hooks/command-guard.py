@@ -5,6 +5,9 @@
     pkill -f・killall … コマンドの文面で探すと、そのコマンドを動かしている自分のシェルにも当たる
                         （2026-11-27、pkill -f capture-js-dom が、その文字列を含むシェルを止めた。HAR-005）。
                         pgrep -fa で番号を確かめ、kill <番号> で止める
+    このリポジトリの外での git push を、ほかのコマンドとつなぐこと（HAR-032）
+                      … 共有のリポジトリには、ほかのセッションのまだ push していないコミットもある。出ていくコミットを
+                        確かめてから、push だけのコマンドで行う（確かめるときは、出ていくコミットの一覧を見せる）
     このリポジトリの外での git add -A・git add .・git add <ディレクトリ>・git commit -a
                       … agentic-coding-notes・作業ブランチの worktree は、ほかのセッションも同じ作業ツリーを使う。
                         別のセッションの未コミットの変更まで自分のコミットに入れる（2026-12-01、台帳 XR-013。HAR-029）。
@@ -20,6 +23,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 
 
@@ -116,12 +120,8 @@ def strip_heredocs(command):
 BULK_ADD = {"-A", "--all", "-u", "--update", ".", ":/", "*"}
 
 
-def bulk_stage_in_other_repo(command, cwd):
-    """このリポジトリの外で、変えたファイルを名指ししないで入れる git add・git commit -a（HAR-029、台帳 XR-013）。
-    agentic-coding-notes・作業ブランチの worktree は、ほかの言語のセッションも同じ作業ツリーを使うので、
-    別のセッションの未コミットの変更まで自分のコミットに入れてしまう。返すのは見つけたコマンドの文面"""
-    here = cwd
-    found = []
+def segments(command):
+    """コマンドを &&・||・;・|・改行で区切った語の列（heredoc の中身・先頭の環境変数の代入を除く）"""
     for seg in re.split(r"&&|\|\||;|\||\n", strip_heredocs(command)):
         try:
             words = shlex.split(seg)
@@ -129,8 +129,14 @@ def bulk_stage_in_other_repo(command, cwd):
             continue
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words = words[1:]
-        if not words:
-            continue
+        if words:
+            yield seg.strip(), words
+
+
+def git_in_other_repos(command, cwd):
+    """このリポジトリの外で動く git のコマンド：(行き先, サブコマンド, 引数, 文面) の列。cd・-C をたどる"""
+    here = cwd
+    for seg, words in segments(command):
         if words[0] == "cd" and len(words) > 1:
             here = os.path.realpath(os.path.join(here, os.path.expanduser(words[1])))
             continue
@@ -146,16 +152,45 @@ def bulk_stage_in_other_repo(command, cwd):
         target = os.path.realpath(target)
         if target == repo_root() or target.startswith(repo_root() + os.sep):
             continue
-        sub, args = words[i], words[i + 1:]
+        yield target, words[i], words[i + 1:], seg
+
+
+def bulk_stage_in_other_repo(command, cwd):
+    """このリポジトリの外で、変えたファイルを名指ししないで入れる git add・git commit -a（HAR-029、台帳 XR-013）。
+    agentic-coding-notes・作業ブランチの worktree は、ほかの言語のセッションも同じ作業ツリーを使うので、
+    別のセッションの未コミットの変更まで自分のコミットに入れてしまう。返すのは見つけたコマンドの文面"""
+    found = []
+    for target, sub, args, seg in git_in_other_repos(command, cwd):
         if sub == "add":
             paths = [a for a in args if not a.startswith("-") or a in BULK_ADD]
             if (any(a in BULK_ADD for a in args)
                     or any(a.endswith("/") or os.path.isdir(os.path.join(target, a)) for a in paths)):
-                found.append(seg.strip())
+                found.append(seg)
         elif sub == "commit":
             if any(a == "--all" or re.match(r"^-[a-zA-Z]*a", a) for a in args if not a.startswith("--") or a == "--all"):
-                found.append(seg.strip())
+                found.append(seg)
     return found
+
+
+def push_in_other_repo(command, cwd):
+    """このリポジトリの外での git push（HAR-032）。(行き先, ほかのコマンドとつないでいるか) を返す。なければ None。
+    共有のリポジトリには、ほかのセッションがコミットして、まだ push していないコミットもある。push に出ていく
+    コミットを確かめずに、ほかのセッションのコミットまで push した（2026-12-02）"""
+    pushes = [(t, seg) for t, sub, _a, seg in git_in_other_repos(command, cwd) if sub == "push"]
+    if not pushes:
+        return None
+    others = [seg for seg, words in segments(command) if words[0] != "cd" and seg not in {p[1] for p in pushes}]
+    return pushes[0][0], bool(others)
+
+
+def outgoing_commits(target):
+    """push で出ていくコミット（上流より先のもの）の一覧。分からなければ空"""
+    try:
+        out = subprocess.run(["git", "-C", target, "log", "--oneline", "@{u}..HEAD"],
+                             capture_output=True, text=True, timeout=10)
+        return out.stdout.strip().splitlines() if out.returncode == 0 else []
+    except Exception:
+        return []
 
 
 def main():
@@ -181,6 +216,19 @@ def main():
                        ".claude/hooks/command-guard.py が止めています）。")
         return
 
+    other_push = push_in_other_repo(command, cwd)
+    if other_push and other_push[1]:
+        decide("deny", "このリポジトリの外（共有のリポジトリ）の push を、ほかのコマンドとつないでいます。共有のリポジトリには、"
+                       "ほかのセッションのまだ push していないコミットもあります。先に git -C <リポジトリ> log --oneline @{u}..HEAD "
+                       "で出ていくコミットを確かめ、自分のものだけのときに、push だけのコマンドで実行してください（HAR-032。"
+                       ".claude/hooks/command-guard.py が止めています）。")
+        return
+    if other_push:
+        commits = outgoing_commits(other_push[0])
+        listing = "\n".join(commits) if commits else "（一覧を取れませんでした）"
+        decide("ask", f"共有のリポジトリ（{os.path.basename(other_push[0])}）に push します。出ていくコミット：\n{listing}\n"
+                      "ほかのセッションのコミットが入っていないかを確かめてください（HAR-032。CLAUDE.md「確認を取ること」）。")
+        return
     if "push" in git_subcommands(command):
         decide("ask", "push は、実行する前に利用者の確認を取ります（CLAUDE.md「確認を取ること」）。")
         return

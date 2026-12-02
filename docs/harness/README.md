@@ -70,6 +70,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [029](HAR-029-shared-repo-add-all.md) | 共有の agentic-coding-notes で `git add -A` をして、別のセッションが確認待ちで置いていた変更まで自分のコミットに入れて push した（台帳 XR-013） | `command-guard.py`（このリポジトリの外で、ファイルを名指ししない `git add`・`git commit -a` を止める）・`tests/harness.test.js` | 済み |
 | [030](HAR-030-sibling-tests-skipped-in-mutation.md) | わざと壊す確認の一時的な作業ツリー（`/tmp`）から台帳が見えず、台帳を使う文書のテストが毎回飛ばされていた（GoVisualizer の HAR-001 で見つかった。台帳 XR-014） | `tests/docs.test.js`（台帳を git の本体の作業ツリーの隣で探す）・`mutation-check.mjs` に 1 通り | 済み |
 | [031](HAR-031-stale-mutation-targets.md) | 評価器を書き換えて（ADR-016）、わざと壊す確認の 3 つの壊す場所が古くなったのが、全体を流すまで分からなかった | `tests/harness.test.js`（壊す場所がファイルにちょうど 1 か所ある）・`mutation-check.mjs` が表を export | 済み |
+| [032](HAR-032-shared-repo-push-others-commits.md) | 共有の agentic-coding-notes で、出ていくコミットを確かめずに push し、ほかのセッションのコミットまで push した | `command-guard.py`（共有のリポジトリの push は単独のコマンドで。確かめるときに出ていくコミットを見せる）・`tests/harness.test.js`・`mutation-check.mjs` に 1 通り | 済み |
 
 ## エージェントが使う道具
 
