@@ -199,6 +199,15 @@ const MUTATIONS = [
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
   { name: 'hook：引継ぎに触れないコミットを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if HANDOFF not in touched.split("\\n") and int(ct) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
+  // 書き込みの追跡（ADR-017、台帳 XR-019）：知らせ忘れると、使い回した写しが古いまま表示される
+  ...[
+    ['vector の push_back を知らせない', 'src/engine/interpreter.js', "v.push(x); noteHeapWrite(); return undefined; }", "v.push(x); return undefined; }"],
+    ['要素・フィールドへの書き込みを知らせない', 'src/engine/memory.js', 'set: (v) => { noteHeapWrite(block); holder[key] = v; }', 'set: (v) => { holder[key] = v; }'],
+    ['static の変数のスコープを、ほかのスコープと同じに数える', 'src/engine/interpreter.js', "new TrackedMap(this, kind === 'static')", 'new TrackedMap(this, false)'],
+    ['スコープの終わり（箱がなくなる）を知らせない', 'src/engine/interpreter.js', '  if (scope.blocks.length) noteHeapWrite();', '  if (false) noteHeapWrite();'],
+    ['ラムダ式のノードへの書き足しを知らせない', 'src/engine/interpreter.js', '  if (!L.fnObj) noteHeapWrite();', '  if (false) noteHeapWrite();'],
+    ['写しの使い回しで、書き込みの後かを見ない', 'src/engine/write-tracking.js', '#cached(k) { return this.stamps.get(k) === writeEpoch ?', '#cached(k) { return this.stamps.has(k) ?'],
+  ].map(([name, file, from, to]) => ({ name: `書き込みの追跡：${name}`, file, from, to, test: 'tests/write-tracking.test.js' })),
   // 共有のリポジトリの push（HAR-032）
   { name: 'hook：共有のリポジトリの push を、ほかのコマンドとつないでも止めない', file: '.claude/hooks/command-guard.py',
     from: '    if other_push and other_push[1]:', to: '    if False:', test: 'tests/harness.test.js' },

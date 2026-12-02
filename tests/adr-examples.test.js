@@ -810,15 +810,25 @@ test('ADR-016 例 1：深さ 500 の再帰も最後まで動く（前は 150 段
   assert.equal(stdout(sumProg(500)), '125250\n');
 });
 
-test('ADR-016 例 2：このツールで扱える深さ（1000 段）を超えると、止まらない再帰と決めつけずに説明する（ADR-004 の追記「再帰の深さ」）', () => {
-  const e = runError(sumProg(1000));
+test('ADR-016 例 2：このツールで扱える深さ（3000 段）を超えると、止まらない再帰と決めつけずに説明する（ADR-004 の追記「再帰の深さ」）', () => {
+  const e = runError(sumProg(3000));
   assert.equal(e.cause?.kind ?? e.kind, 'stack-overflow');
-  assert.match(e.message, /関数の呼び出しが、このツールで扱える深さ（1000 段）を超えました/);
+  assert.match(e.message, /関数の呼び出しが、このツールで扱える深さ（3000 段）を超えました/);
   assert.match(e.message, /止まる再帰なら、本物の処理系ではもっと深くまで動きます/);
   assert.doesNotMatch(e.message, /再帰が止まっていない可能性があります/);
 });
 
 test('ADR-016 例 3：止まらない再帰も、同じ説明で止まる', () => {
   const e = runError(prog('    f(1);', 'int f(int n) { return f(n + 1); }'));
-  assert.match(e.message, /関数の呼び出しが、このツールで扱える深さ（1000 段）を超えました。再帰が止まっていないか確かめてください/);
+  assert.match(e.message, /関数の呼び出しが、このツールで扱える深さ（3000 段）を超えました。再帰が止まっていないか確かめてください/);
+});
+
+test('ADR-017 例 1：深い再帰（sum(998)）の記録で、変数を写す回数がイベントの数に比例する（深さの 2 乗にならない。表示は変わらず、速くなる）', async () => {
+  const { Scope } = await import('js-interpreter/core');
+  const orig = Scope.prototype.snapshotFrom;
+  let k = 0;
+  Scope.prototype.snapshotFrom = function (...a) { k++; return orig.apply(this, a); };
+  let events;
+  try { events = runC(sumProg(998)).trace.length; } finally { Scope.prototype.snapshotFrom = orig; }
+  assert.ok(k < events * 5, `写した回数 ${k}・イベント ${events}`);
 });

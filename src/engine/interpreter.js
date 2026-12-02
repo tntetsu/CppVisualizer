@@ -19,10 +19,12 @@ import { decay } from './check.js';
 import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
 import { stdSort } from './stdsort.js';
 import { drive } from './trampoline.js';
+import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
 
-// 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間で決める：
-// 記録はイベントごとに全フレームの変数を写して前のイベントと比べるので、時間が深さの 2 乗で増える（止まらない再帰が 1,000 段で数秒）
-export const MAX_CALL_DEPTH = 1000;
+// 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間とメモリで決める。
+// 記録の時間は書き込みの追跡で深さに比例するようにした（ADR-017）。メモリはまだ深さの 2 乗（イベントごとにフレームの数の長さの配列）。
+// GoVisualizer と同じ 3,000 段（田中さん、2026-12-02）
+export const MAX_CALL_DEPTH = 3000;
 
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {
@@ -58,7 +60,7 @@ export const cloneValue = createCloner(cCloneHook);
  * - 後置の演算子（[ ]・->・後置の ++/--）の左のポインタ（node.postfixOperand）は、paren の印を付ける。
  *   言語プロファイルが (&arr[0]) と書き、式評価のビューの (&arr[0])[1] が C として正しく読める
  */
-class CRecorder extends Recorder {
+class CRecorder extends TrackingRecorder {
   /** 0 でなければ記録しない（コンパイラが作るコードの中・static の変数の初期化。enter は null を返し、exit は何もしない） */
   muted = 0;
 
@@ -88,6 +90,9 @@ export function createRecorder(maxSteps = 0) {
 export class CScope extends Scope {
   constructor(parent = null, kind = 'block') {
     super(parent, kind);
+    // 変数の表：書き込みを数える（write-tracking.js。台帳 XR-019）。関数の中の static の変数のスコープは、再帰のすべての段から見えるので、
+    // 書き込みを中身の書き換えと同じに数える
+    this.bindings = new TrackedMap(this, kind === 'static');
     this.types = new Map();
     this.refs = new Map();
     this.blocks = [];
@@ -100,6 +105,7 @@ export class CScope extends Scope {
 
 /** スコープを抜けた：中の変数はなくなる（指していたポインタは使えなくなる） */
 function killScope(scope) {
+  if (scope.blocks.length) noteHeapWrite();   // 中の箱を「なくなった」にする（外のフレームのポインタが指していれば、見え方が変わる）
   scope.dead = true;
   for (const b of scope.blocks) b.__c.dead = true;
 }
@@ -532,7 +538,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       // （入るたびに親をつなぎ直し、出るときに戻す。再帰で入れ子に入っても戻る）
       const st = !node.functionBody ? node.staticScope : null;
       const savedParent = st?.parent;
-      if (st) st.parent = env;
+      if (st) { st.parent = env; noteHeapWrite(); }   // static のスコープのつなぎ直し（外側のフレームの見え方が変わる。write-tracking.js）
       const benv = node.functionBody ? env : new CScope(st ?? env, 'block');
       try {
         let result;
@@ -553,7 +559,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         return result;
       } finally {
         if (!node.functionBody) killScope(benv);
-        if (st) st.parent = savedParent;
+        if (st) { st.parent = savedParent; noteHeapWrite(); }
       }
     }
     case 'EmptyStatement': return undefined;
@@ -687,7 +693,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       const v = yield val(node.argument);
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
       // 関数のローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
-      if (isStruct(fn.returnType) && node.argument.type === 'Identifier' && isContainer(v) && v.__c.region === 'stack' && !isParam(fn, node.argument.name)) v.__c.elided = true;
+      if (isStruct(fn.returnType) && node.argument.type === 'Identifier' && isContainer(v) && v.__c.region === 'stack' && !isParam(fn, node.argument.name)) { v.__c.elided = true; noteHeapWrite(); }
       yield destroyTemps(rt, d, callDepth);
       return new ReturnSignal(r);
     }
@@ -878,6 +884,7 @@ function* deleteExpr(node, p, rt, d = 0, cd = 0) {
     }
     yield destroy(makePtr(b, 0, actual), actual, rt, d, cd);
     b.__c.freed = true;
+    noteHeapWrite();
     return undefined;
   }
   if (node.dtorType) {   // デストラクタ（new[] なら後ろの要素から）
@@ -886,6 +893,7 @@ function* deleteExpr(node, p, rt, d = 0, cd = 0) {
     for (let i = n - 1; i >= 0; i--) (yield destroy(makePtr(b, i * t.size, t), t, rt, d, cd, node.isArray ? `delete[]:${node.loc.line}:${node.loc.column}` : null));
   }
   b.__c.freed = true;
+  noteHeapWrite();
   return undefined;
 }
 
@@ -937,12 +945,13 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
   switch (name) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
-    case 'push_back': { const x = (yield arg(0)); v.push(x); return undefined; }
+    case 'push_back': { const x = (yield arg(0)); v.push(x); noteHeapWrite(); return undefined; }
     case 'pop_back':
       if (!v.length) throw new CRuntimeError('out-of-bounds', '空の vector に pop_back しようとしました', node.loc, 'pop_back() called on empty std::vector');
       v.pop();
+      noteHeapWrite();
       return undefined;
-    case 'clear': v.length = 0; return undefined;
+    case 'clear': v.length = 0; noteHeapWrite(); return undefined;
     case 'front': case 'back':
       if (!v.length) throw new CRuntimeError('out-of-bounds', `空の vector の ${name} を使おうとしました`, node.loc, `${name}() called on empty std::vector`);
       return elemAt(elemPtr(name === 'front' ? 0 : v.length - 1));
@@ -956,6 +965,7 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
       const fill = node.arguments[1] ? (yield arg(1)) : (yield valueOf(null, vt.of, env, rt, d, cd));
       while (v.length > n) v.pop();
       while (v.length < n) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
+      noteHeapWrite();
       return undefined;
     }
     case 'begin': return { __type__: 'CIter', vec: v, at: 0 };
@@ -996,6 +1006,7 @@ function* rangeOp(node, env, rt, d, cd) {
     });
   }
   items.forEach((v, i) => { holder[from + i] = v; });
+  noteHeapWrite();
   return undefined;
 }
 
@@ -1015,8 +1026,8 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
   const functorThis = c.kind === 'functor' ? makePtr(cmp, 0, c.owner) : null;
   const agg = isStruct(elem);
   const read = (i) => holder[from + i];
-  const write = (i, v) => { if (agg) assignAggregate(holder[from + i], v); else holder[from + i] = copyValue(v); };
-  const vacate = (i) => { holder[from + i] = movedFrom(holder[from + i]); };
+  const write = (i, v) => { noteHeapWrite(); if (agg) assignAggregate(holder[from + i], v); else holder[from + i] = copyValue(v); };
+  const vacate = (i) => { noteHeapWrite(); holder[from + i] = movedFrom(holder[from + i]); };
   // 比べ方の関数に渡す値：位置（要素）か、取り出した値
   const arg = (x, p) => {
     if (isRef(p)) {
@@ -1094,6 +1105,7 @@ function* mapSlot(m, mt, k, insert, loc) {
     pair.fields.first = copyValue(k);
     pair.fields.second = yield valueOf(null, mt.val, null, null, 0, 0);
     m.items.splice(lo, 0, pair);
+    noteHeapWrite();
   }
   const second = mt.pair.fields[1];
   return makePtr(m, lo * mt.pair.size + second.offset, mt.val);
@@ -1126,12 +1138,13 @@ function* mapCall(node, env, rt, d, cd, place = null) {
   switch (name) {
     case 'size': return BigInt(m.items.length);
     case 'empty': return m.items.length === 0;
-    case 'clear': m.items.length = 0; return undefined;
+    case 'clear': m.items.length = 0; noteHeapWrite(); return undefined;
     case 'count': return (yield mapSlot(m, mt, (yield key()), false, node.loc)) ? 1n : 0n;
     case 'erase': {
       const p = yield mapSlot(m, mt, (yield key()), false, node.loc);
       if (!p) return 0n;
       m.items.splice(Math.floor(p.offset / mt.pair.size), 1);
+      noteHeapWrite();
       return 1n;
     }
     case 'at': {
@@ -1190,13 +1203,14 @@ function* stringCall(node, env, rt, d, cd, place = null) {
       }
       return NPOS;
     }
-    case 'push_back': s.bytes.push((args[0] instanceof CChar ? args[0].code : Number(args[0])) & 0xff); return undefined;
+    case 'push_back': s.bytes.push((args[0] instanceof CChar ? args[0].code : Number(args[0])) & 0xff); noteHeapWrite(); return undefined;
     case 'pop_back':
       if (len === 0) throw new CRuntimeError('out-of-bounds', '空の文字列に pop_back しようとしました', node.loc, 'pop_back() called on empty string');
       s.bytes.pop();
+      noteHeapWrite();
       return undefined;
-    case 'append': s.bytes.push(...textBytes(args[0], decay(node.arguments[0].ctype), node.loc)); return undefined;
-    case 'clear': s.bytes.length = 0; return undefined;
+    case 'append': s.bytes.push(...textBytes(args[0], decay(node.arguments[0].ctype), node.loc)); noteHeapWrite(); return undefined;
+    case 'clear': s.bytes.length = 0; noteHeapWrite(); return undefined;
     case 'c_str': {
       // 中身を入れた文字の配列（書き換えられない）。指す先は、その時点の中身の写し
       const type = array(T.char, len + 1);
@@ -1234,6 +1248,7 @@ function* cppFuncCall(node, env, rt, d, cd) {
     const stream = yield rv(node.arguments[0], env, rt, d, cd);
     const p = yield addrOf(node.arguments[1], env, rt, d, cd);
     if (stream.fail) return stream;
+    noteHeapWrite();   // ストリームの状態（fail・eof）
     const inp = rt.input;
     if (inp.peek() === -1) { stream.fail = true; stream.eof = true; return stream; }
     const bytes = [];
@@ -1352,7 +1367,7 @@ const dynamicType = (obj) => obj.__c.dyn ?? obj.__c.ctype;
 function setDynamic(p, st) {
   if (!st.polymorphic) return;
   const obj = locate(makePtr(p.base, p.offset, st), st, null).get();
-  if (obj?.__c) obj.__c.dyn = st;
+  if (obj?.__c) { obj.__c.dyn = st; noteHeapWrite(); }
 }
 
 /** 参照を返す関数の呼び出しの値：参照の先の値（Phase 8） */
@@ -1400,6 +1415,7 @@ function* argValues(nodes, fn, defaults, env, rt, d, cd) {
 /** コンストラクタを呼ぶ前のオブジェクト：std::string のフィールドもまだ作っていない（?。コンストラクタの初期化で作る） */
 function unconstructStrings(box, st) {
   for (const f of st.fields) if (isStringType(f.type)) box.fields[f.name] = UNINIT;
+  noteHeapWrite();
 }
 
 /**
@@ -1657,7 +1673,7 @@ function* streamOp(node, env, rt, d, cd) {
     store(makePtr(p.base, p.offset + r.codes.length, T.char), T.char, new CChar(0), node.loc);
     return s;
   }
-  if (!r.ok) { s.fail = true; if (r.eof) s.eof = true; }
+  if (!r.ok) { s.fail = true; if (r.eof) s.eof = true; noteHeapWrite(); }
   if (r.value !== undefined) store(p, t, convert(r.value, isFloating(t) ? T.double : t.size === 8 ? T.long : r.value instanceof CChar ? T.char : T.int, t, node.loc), node.loc);
   return s;
 }
@@ -1797,6 +1813,7 @@ function* setElement(holder, key, type, e, env, rt, d, cd) {
   }
   const x = e.initList ? e.elements[0] : e;
   holder[key] = convert((yield rv(x, env, rt, d, cd)), decay(x.ctype), type, x.loc);
+  noteHeapWrite();
 }
 
 // ── 関数 ───────────────────────────────────────────────────────────────────────
@@ -1922,6 +1939,7 @@ function* makeClosure(node, env, rt, d, cd) {
 /** クロージャを呼ぶ：ラムダ式の本体を、キャプチャした変数と引数を置いたフレームで実行する */
 function* callClosure(cl, args, rt, d, cd, loc, callNode = null) {
   const L = cl.lambda;
+  if (!L.fnObj) noteHeapWrite();   // ラムダ式の構文木のノードに書き足す（クロージャの写しはこのノードも写す。write-tracking.js）
   L.fnObj ??= { id: { name: cl.name }, params: L.params, body: L.body, returnType: L.returnType, bodyEnd: L.bodyEnd, loc: L.loc, lambda: true };
   return yield callFunction(L.fnObj, args, rt, d, cd, loc, callNode, null, null, cl.captures);
 }
@@ -1974,6 +1992,7 @@ function* call(node, env, rt, d, cd) {
       const type = array(T.char, e.msg.length + 1);
       e.whatBox = makeStorage(type, 'zero', rt.alloc.meta(type, 'rodata', null));
       e.msg.forEach((c, i) => { e.whatBox[i] = new CChar((c << 24) >> 24); });
+      noteHeapWrite();
     }
     return makePtr(e.whatBox, 0, T.char);
   }
@@ -2149,6 +2168,7 @@ function* runProgram(node, env, rt, d, cd) {
       }
     }
   }
+  noteHeapWrite();   // 構文木に static の印を付けた（写しに構文木を含む値があれば、見え方が変わりうる）
   const main = rt.functions.get('main');
   const args = [];
   if (main.params.length >= 1) args.push(1);

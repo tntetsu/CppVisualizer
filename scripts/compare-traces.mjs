@@ -29,6 +29,8 @@ export function serializeEvent(ev) {
     ids.set(v, ids.size);
     const proto = Object.getPrototypeOf(v);
     const tag = Array.isArray(v) ? 'A' : proto === Object.prototype || proto === null ? 'O' : (proto?.constructor?.name ?? 'N');
+    // スコープ（ポインタが指す変数の場所が持つ）は、中に入らず同じ物かだけを書く（中身は評価器の内部。変数の表のクラスも変わりうる）
+    if (v.bindings instanceof Map && 'parent' in v) return `Scope#${ids.get(v)}`;
     if (v instanceof Map) return `${tag}#${ids.get(v)}{${[...v].map(([k, x]) => `${out(k)}=>${out(x)}`).join(',')}}`;
     if (ArrayBuffer.isView(v)) return `${tag}#${ids.get(v)}[${Array.from(v).join(',')}]`;
     return `${tag}#${ids.get(v)}{${Object.keys(v).map(k => `${k}:${out(v[k])}`).join(',')}}`;
@@ -48,7 +50,7 @@ function traceHashes(trace) {
   return { hash: all.digest('hex').slice(0, 24), each };
 }
 
-function programs() {
+export function programs() {
   const list = [];
   for (const dir of ['samples/c', 'samples/cpp', 'tests/cases', 'tests/cpp-cases']) {
     const abs = join(ROOT, dir);
@@ -74,6 +76,9 @@ function runOne({ src, lang, stdin }) {
   }
 }
 
+if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) main();
+
+function main() {
 const [mode, file] = process.argv.slice(2);
 if (!['--save', '--check'].includes(mode) || !file) {
   console.error('使い方：node scripts/compare-traces.mjs --save|--check 記録.json');
@@ -98,4 +103,5 @@ if (mode === '--save') {
   }
   console.log(diff ? `${diff} 本が違う（全 ${Object.keys(base).length} 本）` : `${Object.keys(base).length} 本すべて、トレース・出力・エラーが同じ`);
   process.exitCode = diff ? 1 : 0;
+}
 }

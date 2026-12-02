@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-016 -->
+<!-- 反映済み: ADR-017 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -225,7 +225,7 @@
         <li>When two or more functions are called in the arguments of one call (<code>printf("%d %d", f(), g())</code>), CVisualizer calls them from left to right (real <code>gcc</code> may call them from right to left; the order is unspecified in C)</li>
         <li>C++ keywords such as <code>new</code> and <code>class</code> can be used as variable names, but the editor colors them as C++ keywords</li>
       </ul>
-      <p>Function calls nested more than 1,000 deep (counting <code>main</code>) cause a “stack overflow” error, because they exceed the depth this tool can handle (in real C, the limit depends on the stack size and is much deeper). Deep recursion takes a few seconds to record (about 1,000 deep).</p>
+      <p>Function calls nested more than 3,000 deep (counting <code>main</code>) cause a “stack overflow” error, because they exceed the depth this tool can handle (in real C, the limit depends on the stack size and is much deeper).</p>
 
       <h3 id="input">Using scanf</h3>
       <p>CVisualizer runs the whole program first and then lets you step through it, so you cannot type input while the program is running. Write the values that <code>scanf</code>, <code>getchar</code> and <code>fgets</code> read in the <strong>“Input” box</strong> below the source before pressing “▶ Run”.</p>

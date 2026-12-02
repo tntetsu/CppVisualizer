@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-016 -->
+<!-- 反映済み: ADR-017 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -16,7 +16,7 @@ C と C++ のプログラムの実行過程を可視化する。出発点は [Py
 |---|---|
 | ソース → AST・構文エラーの説明 | `src/engine/parse.js`（`@lezer/cpp`） |
 | 静的な検査（コンパイルエラー・警告） | `src/engine/check.js` |
-| 評価器 | `src/engine/interpreter.js`（ジェネレーター。駆動役は `src/engine/trampoline.js`。ADR-016） |
+| 評価器 | `src/engine/interpreter.js`（ジェネレーター。駆動役は `src/engine/trampoline.js`。ADR-016。記録の書き込みの追跡は `src/engine/write-tracking.js`。ADR-017） |
 | メモリのモデル（アドレス・ポインタ・ヒープ） | `src/engine/memory.js`（新しく。C の中心） |
 | 値の表現・表示 | `src/engine/values.js` |
 | 標準ライブラリ（`printf`・`scanf`・`string.h`・`stdlib.h`、C++ の `string`・`vector`・`iostream`） | `src/engine/builtins.js` など |
@@ -70,7 +70,7 @@ Phase 1 のあと、Phase 2 の前に、ハーネスエンジニアリングの�
 
 ### 評価器の形（2026-12-01）
 
-正しい再帰が 150 段ほどで止まっていた（評価器が JS のスタックを使い切る）。GoVisualizer の ADR-005 と同じく、評価器をジェネレーター＋トランポリンにした（ADR-016、台帳 XR-018）。呼び出しの深さの上限は 1,000 段（記録の時間で決めた）。
+正しい再帰が 150 段ほどで止まっていた（評価器が JS のスタックを使い切る）。GoVisualizer の ADR-005 と同じく、評価器をジェネレーター＋トランポリンにした（ADR-016、台帳 XR-018）。続けて、記録の時間が深さの 2 乗で増えないように、書き込みを数えて写しを使い回すようにした（ADR-017、台帳 XR-019）。呼び出しの深さの上限は 3,000 段（GoVisualizer と同じ）。
 
 ## 5. C の MVP の範囲（Phase 2）
 

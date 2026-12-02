@@ -6,6 +6,7 @@
  * ctx は { rt, loc, node, argTypes, load, store }。
  */
 import { T, ptr, func, isPointer, isFloating, isInteger, isWide, isCharType, typeName, sameType } from './types.js';
+import { noteHeapWrite } from './write-tracking.js';
 import { CChar, UNINIT, makePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate, scalarRange, rangesOverlap, repeatedByte } from './memory.js';
 import { CRuntimeError, ExitSignal } from './errors.js';
 import { formatFloat, pad } from './format.js';
@@ -459,6 +460,7 @@ export const BUILTINS = {
         `alloc-dealloc-mismatch (operator ${b.__c.allocKind} vs free)`);
     }
     b.__c.freed = true;
+    noteHeapWrite();
     return undefined;
   },
   exit(args) { throw new ExitSignal(Number(num(args[0]))); },

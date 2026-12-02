@@ -22,6 +22,7 @@
  * CVarRef { __type__: 'CVarRef', scope, name } を箱にしたポインタ。配列・構造体の変数は、束縛に箱そのものを置く。
  */
 import { CRuntimeError } from './errors.js';
+import { noteHeapWrite } from './write-tracking.js';
 import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap, isBaseOf } from './types.js';
 
 /** まだ値を入れていない（初期化していない）印。画面では ? */
@@ -143,6 +144,7 @@ export function copyAggregate(v, meta = null) {
 
 /** 構造体・配列の中身を、別の同じ型の値の中身で置き換える（箱は同じまま） */
 export function assignAggregate(dst, src) {
+  noteHeapWrite();   // 中身を書き換える（write-tracking.js。台帳 XR-019）
   if (isCppMap(dst)) { dst.items = src.items.map(p => copyAggregate(p)); return; }   // std::map の代入
   if (Array.isArray(dst) && isVector(dst.__c?.ctype)) {   // std::vector の代入：要素の数も変わる。中身を写す
     const items = src.map(x => copyValue(x));
@@ -275,7 +277,7 @@ function stringElement(s, i, loc, writing) {
   }
   return {
     get: () => new CChar(i === len ? 0 : (s.bytes[i] << 24) >> 24),
-    set: (v) => { s.bytes[i] = (v instanceof CChar ? v.code : Number(v)) & 0xff; },
+    set: (v) => { noteHeapWrite(); s.bytes[i] = (v instanceof CChar ? v.code : Number(v)) & 0xff; },
     type: T.char, where: `[${i}]`,
   };
 }
@@ -310,7 +312,7 @@ function descend(block, obj, type, off, want, loc, writing, path) {
 function child(block, holder, key, type, off, want, loc, writing, path) {
   if (isArray(type) || isStruct(type) || isVector(type)) return descend(block, holder[key], type, off, want, loc, writing, path);
   if (off !== 0 || !compatible(type, want)) throw punning(type, want, loc, writing);
-  return { get: () => holder[key], set: (v) => { holder[key] = v; }, type, where: path };
+  return { get: () => holder[key], set: (v) => { noteHeapWrite(block); holder[key] = v; }, type, where: path };
 }
 
 /** 型の違うポインタを通した読み書き（char * で int のバイトを読むなど。まだ対応していない） */
