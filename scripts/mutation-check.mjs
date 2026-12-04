@@ -209,16 +209,14 @@ const MUTATIONS = [
     ['写しの使い回しで、書き込みの後かを見ない', 'src/engine/write-tracking.js', '#cached(k) { return this.stamps.get(k) === writeEpoch ?', '#cached(k) { return this.stamps.has(k) ?'],
   ].map(([name, file, from, to]) => ({ name: `書き込みの追跡：${name}`, file, from, to, test: 'tests/write-tracking.test.js' })),
   // 呼び出しの深さの上限で、画面が動く（HAR-033、台帳 XR-021）
-  { name: '評価器：呼び出しの深さの上限を 3000 段にする（画面の呼び出しツリーが JS のスタックを使い切る）', file: 'src/engine/interpreter.js',
-    from: 'export const MAX_CALL_DEPTH = 1000;', to: 'export const MAX_CALL_DEPTH = 3000;', test: 'tests/ui-deep-recursion.test.js' },
+  { name: '評価器：呼び出しの深さの上限をなくす（止まらない再帰が、深くなりすぎたと説明せずに最大ステップ数で止まる）', file: 'src/engine/interpreter.js',
+    from: 'export const MAX_CALL_DEPTH = 3000;', to: 'export const MAX_CALL_DEPTH = Infinity;', test: 'tests/ui-deep-recursion.test.js' },
   // 共有のリポジトリの push（HAR-032）
   { name: 'hook：共有のリポジトリの push を、ほかのコマンドとつないでも止めない', file: '.claude/hooks/command-guard.py',
     from: '    if other_push and other_push[1]:', to: '    if False:', test: 'tests/harness.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },
-  { name: '評価器：駆動役が、ジェネレーターを値として返したのを見逃す', file: 'src/engine/trampoline.js',
-    from: '      if (isGenerator(r.value)) { hasErr = true;', to: '      if (false) { hasErr = true;', test: 'tests/trampoline.test.js' },
   { name: '評価器：呼び出しの深さの上限を外す', file: 'src/engine/interpreter.js',
     from: '  if (callDepth + 1 > MAX_CALL_DEPTH) {', to: '  if (false) {', test: 'tests/ub.test.js' },
 ];

@@ -1,22 +1,23 @@
 /**
- * write-tracking.test.js — 書き込みの追跡（記録の時間を再帰の深さの 2 乗にしない。ADR-017、台帳 XR-019）
+ * write-tracking.test.js — 書き込みの追跡（記録の時間を再帰の深さの 2 乗にしない。ADR-017、台帳 XR-019。仕組みは共通コア、C の足し分は src/engine/write-tracking.js。台帳 XR-030）
  *
  * 追跡は、外側のフレームの写しと、書き込みのない物の写しを、前の記録から使い回す。評価器が書き込みを知らせ忘れると、
  * 古い値のまま表示される（落ちないので気づきにくい）。追跡あり・なしのトレースを、イベントごとに同一性の形まで比べる。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Scope } from 'js-interpreter/core';
+import { Scope, TrackingRecorder as CoreTrackingRecorder } from 'js-interpreter/core';
 import { runC } from '../src/engine/c-debugger.js';
 import { TrackingRecorder } from '../src/engine/write-tracking.js';
 import { programs, serializeEvent } from '../scripts/compare-traces.mjs';
 
 function traceOf(src, lang, stdin = '', track = true) {
-  const saved = TrackingRecorder.trackWrites;
-  TrackingRecorder.trackWrites = track;
+  // 既定は共通コアの TrackingRecorder の static（C の派生クラスに置いても、コアは見ない）
+  const saved = CoreTrackingRecorder.trackWrites;
+  CoreTrackingRecorder.trackWrites = track;
   try {
     try { return runC(src, { lang, stdin }).trace; } catch (e) { return e.partialTrace ?? []; }
-  } finally { TrackingRecorder.trackWrites = saved; }
+  } finally { CoreTrackingRecorder.trackWrites = saved; }
 }
 
 /** 追跡あり・なしで、最初に違うイベントの番号（同じなら -1） */

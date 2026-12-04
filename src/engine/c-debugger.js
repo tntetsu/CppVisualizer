@@ -5,11 +5,10 @@
  * （stepIn/Over/Out/Back・humanStep・continue）は TraceDebugger のものを使う。humanStep の停止点は
  * C_NODE_CATEGORIES で決まる。
  */
-import { TraceDebugger, ExecutionError, finalizePartialTrace } from 'js-interpreter/core';
+import { TraceDebugger, ExecutionError, finalizePartialTrace, drive } from 'js-interpreter/core';
 import { parse } from './parse.js';
 import { check } from './check.js';
 import { evaluate, createRecorder, createRuntime, cloneValue, CppThrow } from './interpreter.js';
-import { drive } from './trampoline.js';
 import { CRuntimeError, CCompileError, CSyntaxError, ExitSignal } from './errors.js';
 import { typeName } from './types.js';
 import { collectNotices, noticeText } from './notices.js';

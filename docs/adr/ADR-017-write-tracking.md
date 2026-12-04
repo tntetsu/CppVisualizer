@@ -48,3 +48,13 @@
 - 呼び出しの深さの上限（1,000 段。ADR-016）は、記録の時間が理由だった。止まらない再帰が 0.3 秒で止まるようになったので、GoVisualizer と同じ 3,000 段に上げたが（エンジンでは止まらない再帰 0.4 秒、`sum(2998)` 0.45 秒・85 MB）、画面の呼び出しツリーが JS のスタックを使い切ったので 1,000 段に戻した（ADR-016 の追記、台帳 XR-021）。メモリはまだ深さの 2 乗（トレースがイベントごとに、フレームの数の長さの配列を持つ）
 - 大きな物を作りながら書き換えるプログラム（連結リストを作るループ）は、まだ物の大きさとイベントの数の積に近い（1,000 個で 11.5 秒）。書き込みのたびに、すべての使い回しをやめるため。物ごとに、どの写しがどの物を含むかを覚えれば減らせるが、仕組みが一段複雑になる（このリポジトリで直す。共通コアへ移すなら台帳 XR-019）
 - 共通コアへ移すとき（台帳 XR-019）は、GoVisualizer の手順に、C で足した 3 つ（`shared`・`CachingSeen`・写していない箱）を加える
+
+## 追記（2026-12-05）：共通コアへ移した（台帳 XR-030）
+
+書き込みの追跡の仕組み（`TrackingRecorder`・`TrackedMap`・`noteHeapWrite`）は、共通コア（JSInterpreter の ADR-019、タグ `multilang-core-2026.12.04`）に移った。このリポジトリの `src/engine/write-tracking.js` には、C で足した 3 つだけを残した（[GoVisualizer の docs/write-tracking-core-plan.md](../../../GoVisualizer/docs/write-tracking-core-plan.md) の 7 節の手順どおり）：
+
+- `static` の変数のスコープ：コアの `TrackedMap` の `shared` を使う（使う所は `interpreter.js` のまま）
+- 写しの使い回し（`CachingSeen`）と書き込みの通し番号：コアの `TrackingRecorder` を継ぎ、`createSeen()`・`afterSnapshot(seen)` を上書きする。`TrackedMap` を継いで `noteWrite(k)` で、参照が指しうる変数への代入の通し番号を進める
+- 一度も写していない箱への書き込み：C の `noteHeapWrite(block)` が `recorded` を見てから、コアの `noteHeapWrite()` を呼ぶ
+
+確かめたこと：移す前と後で、全サンプル・全テストの 111 本のトレース・出力・エラーが同一性の形まで同じ（`scripts/compare-traces.mjs`）。追跡あり・なしの比較（`tests/write-tracking.test.js`）は、既定の切り替えをコアの `TrackingRecorder.trackWrites` で行う（派生クラスに置いてもコアは見ない）。
