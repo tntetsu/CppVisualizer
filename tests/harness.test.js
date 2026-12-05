@@ -103,6 +103,39 @@ test('pkill -f・killall は止める（自分のシェルにも当たる。HAR-
   // コミットのメッセージ・heredoc の中の語は数えない（この記録をコミットするときに止まった。HAR-005 追記）
   assert.equal(bash(h, 'git commit -m "pkill -f は使わない（HAR-005）"'), null);
   assert.equal(bash(h, "python3 - <<'EOF'\nx = 'pkill -f node'\nEOF"), null);
+  // pgrep -f の結果をそのまま kill に渡す形も、自分のシェルに当たる（GoVisualizer の HAR-003。HAR-034）
+  assert.equal(bash(h, 'for p in $(pgrep -f "cmp-share.mjs.*rest.jsonl"); do kill $p; done'), 'deny');
+  assert.equal(bash(h, 'kill $(pgrep -f node)'), 'deny');
+  assert.equal(bash(h, 'kill -9 $(pgrep -af "x y")'), 'deny');
+  assert.equal(bash(h, 'pgrep -f capture | xargs kill'), 'deny');
+  assert.equal(bash(h, 'pgrep -fa capture | xargs -r kill -9'), 'deny');
+  assert.equal(bash(h, 'kill $(pgrep -x node)'), null);   // 名前だけで探す（文面で探さない）
+  assert.equal(bash(h, 'echo $(pgrep -f node)'), null);
+  assert.equal(bash(h, "cat > a.md <<'EOF'\nkill $(pgrep -f node)\nEOF"), null);
+});
+
+test('HAR-034：while・until の条件の pgrep -f は止める（待っているシェル自身に当たって抜けない。台帳 XR-022）。Monitor にも効く', () => {
+  const h = 'command-guard.py';
+  // GoVisualizer のループの回（0005・0007）と人のセッションが実際に書いたもの
+  for (const c of [
+    'while pgrep -f mutation-check.mjs >/dev/null; do sleep 5; done; tail -8 /tmp/x.output',
+    'until [ -s /tmp/x.output ] && ! pgrep -f mutation-check >/dev/null; do sleep 5; done; tail -15 /tmp/x.output',
+    'cd /x && until ! pgrep -f "mutation-check.mjs|coverage-check.mjs" >/dev/null; do sleep 15; done; cat /tmp/o',
+    'while pgrep -af node\ndo sleep 1; done',
+  ]) {
+    assert.equal(bash(h, c), 'deny', c);
+    assert.equal(run(h, 'Monitor', { command: c }), 'deny', c);
+  }
+  for (const c of [
+    "while pgrep -f '[m]utation-check' >/dev/null; do sleep 5; done",   // [ ] で自分に当たらない
+    'while pgrep -x node >/dev/null; do sleep 5; done',                  // 名前だけで探す
+    'until grep -q "印を書いた" /tmp/x.output; do sleep 5; done',
+    'pgrep -fa mutation-check',                                          // 待ちでない
+    "cat > a.sh <<'EOF'\nwhile pgrep -f x; do sleep 1; done\nEOF",       // heredoc の中
+  ]) assert.equal(bash(h, c), null, c);
+  const s = JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
+  const m = s.hooks.PreToolUse.find(e => e.hooks.some(x => x.command.includes('command-guard.py'))).matcher;
+  assert.ok(m.split('|').includes('Monitor'), m);
 });
 
 test('push・公開につながる gh の操作は、利用者に確かめる（-C の形も）', () => {

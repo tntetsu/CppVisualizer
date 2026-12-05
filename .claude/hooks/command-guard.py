@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""危ないコマンドを止める・人に確かめる PreToolUse フック（Bash 用。docs/harness-plan.md 3-1・3-7、HAR-005）。
+"""危ないコマンドを止める・人に確かめる PreToolUse フック（Bash・Monitor 用。docs/harness-plan.md 3-1・3-7、HAR-005）。
 
 - 止める（deny）:
     pkill -f・killall … コマンドの文面で探すと、そのコマンドを動かしている自分のシェルにも当たる
                         （2026-11-27、pkill -f capture-js-dom が、その文字列を含むシェルを止めた。HAR-005）。
-                        pgrep -fa で番号を確かめ、kill <番号> で止める
+                        pgrep -fa で番号を確かめ、kill <番号> で止める。pgrep -f の結果をそのまま kill に渡す形も止める（HAR-034）
+    while・until の条件の pgrep -f … 待っているシェル自身（文面に同じ文字列を含む）に当たり、いつまでも抜けない
+                        （GoVisualizer の HAR-009、台帳 XR-022。HAR-034）。run_in_background で流して終わりの知らせを待つ
     このリポジトリの外での git push を、ほかのコマンドとつなぐこと（HAR-032）
                       … 共有のリポジトリには、ほかのセッションのまだ push していないコミットもある。出ていくコミットを
                         確かめてから、push だけのコマンドで行う（確かめるときは、出ていくコミットの一覧を見せる）
@@ -17,7 +19,7 @@
         … CLAUDE.md「確認を取ること」。利用者が許可すれば通る
     rm -rf で、このリポジトリとセッションの一時ディレクトリ（/tmp/claude-*）の外を消す
 
-入力（標準入力の JSON）: { tool_name: "Bash", tool_input: { command }, cwd }
+入力（標準入力の JSON）: { tool_name: "Bash" か "Monitor", tool_input: { command }, cwd }
 """
 import json
 import os
@@ -193,9 +195,31 @@ def outgoing_commits(target):
         return []
 
 
+def pgrep_full_into_kill(command):
+    """pgrep -f の結果を、番号を確かめずに kill に渡す形（$(pgrep -f …) と kill・pgrep -f … | xargs kill）。
+    pgrep -f もコマンドの文面で探すので、自分のシェルに当たる（GoVisualizer の HAR-003。HAR-034）。heredoc・単引用符の中は数えない"""
+    body = re.sub(r"'[^']*'", "''", strip_heredocs(command))
+    full = r"pgrep\s+(?:\S+\s+)*?-[a-zA-Z]*f"
+    if re.search(r"\$\(\s*" + full, body) and re.search(r"(^|[\s;&|(`])kill\b", body):
+        return True
+    return bool(re.search(full + r"[^|;&\n]*\|\s*xargs\s+(?:-\S+\s+)*kill\b", body))
+
+
+def pgrep_full_in_wait(command):
+    """while・until の条件に pgrep -f を書いた待ち（GoVisualizer の HAR-009、台帳 XR-022。HAR-034）。pgrep -f はコマンドの
+    文面で探すので、待っているシェル自身（条件に同じ文字列を含む）に当たり、待つ相手が終わっても抜けない。
+    パターンに [ ] を含む書き方（pgrep -f '[m]utation'）は自分に当たらないので通す。heredoc の中は数えない"""
+    body = strip_heredocs(command)
+    for m in re.finditer(r"(?:^|[\s;&|(])(?:while|until)\b(.*?)(?:;|\n)\s*do\b", body, re.S):
+        for p in re.finditer(r"pgrep\s+((?:\S+\s+)*?-[a-zA-Z]*f[a-zA-Z]*\s+(\S+))", m.group(1)):
+            if "[" not in p.group(2):
+                return True
+    return False
+
+
 def main():
     data = json.load(sys.stdin)
-    if data.get("tool_name") != "Bash":
+    if data.get("tool_name") not in ("Bash", "Monitor"):   # Monitor も command をシェルで動かす（HAR-034）
         return
     command = (data.get("tool_input") or {}).get("command", "")
     cwd = data.get("cwd") or os.getcwd()
@@ -204,6 +228,21 @@ def main():
            for w in commands_of(command)):
         decide("deny", "pkill -f・killall は、コマンドの文面で探すので、このコマンドを動かしているシェルにも当たります"
                        "（HAR-005）。pgrep -fa で番号を確かめてから kill <番号> で止めてください"
+                       "（.claude/hooks/command-guard.py が止めています）。")
+        return
+
+    if pgrep_full_into_kill(command):
+        decide("deny", "pgrep -f の結果をそのまま kill に渡すと、このコマンドを動かしているシェル（文面に同じ文字列を含む）"
+                       "にも当たります（HAR-034）。先に pgrep -fa で番号を確かめ、別のコマンドで kill <番号> としてください"
+                       "（.claude/hooks/command-guard.py が止めています）。")
+        return
+
+    if pgrep_full_in_wait(command):
+        decide("deny", "while・until の条件に pgrep -f を書くと、待っているシェル自身（文面に同じ文字列を含む）に当たり、"
+                       "待つ相手が終わってもいつまでも抜けません（HAR-034。GoVisualizer のループの回が 9〜18 分むだに待った）。"
+                       "長いコマンドは run_in_background で流して終わりの知らせを待ってください（見張りは要りません）。"
+                       "どうしても待つなら、結果のファイルの終わりの行（grep -q '印を書いた' など）で待つか、"
+                       "pgrep -f '[m]utation-check' のようにパターンの 1 文字を [ ] で囲みます"
                        "（.claude/hooks/command-guard.py が止めています）。")
         return
 

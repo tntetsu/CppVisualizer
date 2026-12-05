@@ -72,6 +72,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [031](HAR-031-stale-mutation-targets.md) | 評価器を書き換えて（ADR-016）、わざと壊す確認の 3 つの壊す場所が古くなったのが、全体を流すまで分からなかった | `tests/harness.test.js`（壊す場所がファイルにちょうど 1 か所ある）・`mutation-check.mjs` が表を export | 済み |
 | [032](HAR-032-shared-repo-push-others-commits.md) | 共有の agentic-coding-notes で、出ていくコミットを確かめずに push し、ほかのセッションのコミットまで push した | `command-guard.py`（共有のリポジトリの push は単独のコマンドで。確かめるときに出ていくコミットを見せる）・`tests/harness.test.js`・`mutation-check.mjs` に 1 通り | 済み |
 | [033](HAR-033-ui-deep-recursion.md) | 呼び出しの深さの上限を 3,000 段にして公開したら、画面の呼び出しツリーが深い再帰で JS のスタックを使い切った（エンジンのテスト・`test:dom` では見つからなかった。台帳 XR-021） | `tests/ui-deep-recursion.test.js`（上限の深さで画面を最後まで進め、全タブでエラーがない）・`mutation-check.mjs` に 1 通り | 済み |
+| [034](HAR-034-pgrep-wait-and-parallel-mutation.md) | 確認の終わりを `while pgrep -f …` で待つ見張りが自分のシェルに当たって抜けない・`pgrep -f` の結果をそのまま kill に渡す・わざと壊す確認が長い（GoVisualizer の HAR-009・HAR-003。台帳 XR-022） | `command-guard.py`（待ちの条件の `pgrep -f`・kill に渡す形を止める。Monitor にも）・`mutation-check.mjs`（4 つ並べる・止めたら片付ける）・`tests/harness.test.js`・`mutation-check.mjs` に 3 通り | 済み |
 
 ## エージェントが使う道具
 

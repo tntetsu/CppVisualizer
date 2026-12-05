@@ -9,10 +9,11 @@
  * 対応するテストが**失敗する**ことを確かめる。失敗しなかった（見逃した）ものがあれば終了コード 1。
  * テストやハーネスを変えたら流す。壊し方を足すときは、下の MUTATIONS に足す（見逃したら、テストを直す）。
  * 本物の処理系の結果（tests/.cache/）は一時的な作業ツリーにも写すので、gcc・gdb は流し直さない。
+ * 作業ツリーを CPPV_MUTATION_JOBS（既定は 4 と CPU の数の小さいほう）だけ作り、並べて流す（HAR-034、台帳 XR-022）。
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { overlayFiles } from './lib/worktree-overlay.mjs';
@@ -211,6 +212,13 @@ const MUTATIONS = [
   // 呼び出しの深さの上限で、画面が動く（HAR-033、台帳 XR-021）
   { name: '評価器：呼び出しの深さの上限をなくす（止まらない再帰が、深くなりすぎたと説明せずに最大ステップ数で止まる）', file: 'src/engine/interpreter.js',
     from: 'export const MAX_CALL_DEPTH = 3000;', to: 'export const MAX_CALL_DEPTH = Infinity;', test: 'tests/ui-deep-recursion.test.js' },
+  // 見張りが自分に当たる（HAR-034、台帳 XR-022）
+  { name: 'hook：while・until の条件の pgrep -f を止めない', file: '.claude/hooks/command-guard.py',
+    from: '    if pgrep_full_in_wait(command):', to: '    if False:', test: 'tests/harness.test.js' },
+  { name: 'hook：[ ] で自分に当たらない pgrep -f の待ちも止める', file: '.claude/hooks/command-guard.py',
+    from: '            if "[" not in p.group(2):', to: '            if True:', test: 'tests/harness.test.js' },
+  { name: 'hook：pgrep -f の結果をそのまま kill に渡す形を止めない', file: '.claude/hooks/command-guard.py',
+    from: '    if pgrep_full_into_kill(command):', to: '    if False:', test: 'tests/harness.test.js' },
   // 共有のリポジトリの push（HAR-032）
   { name: 'hook：共有のリポジトリの push を、ほかのコマンドとつないでも止めない', file: '.claude/hooks/command-guard.py',
     from: '    if other_push and other_push[1]:', to: '    if False:', test: 'tests/harness.test.js' },
@@ -225,57 +233,86 @@ const MUTATIONS = [
 export { MUTATIONS };
 if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) main();
 
-function main() {
-const only = process.argv.slice(2);
-const hashAtStart = hashOf('mutation');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
-const targets = MUTATIONS.filter(m => !only.length || only.some(o => m.name.includes(o)));
+async function main() {
+  const only = process.argv.slice(2);
+  const hashAtStart = hashOf('mutation');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
+  const targets = MUTATIONS.filter(m => !only.length || only.some(o => m.name.includes(o)));
+  // 並べる数（HAR-034。GoVisualizer の HAR-009 を写した。台帳 XR-022）：作業ツリーを 1 つずつ作り、それぞれで 1 通りずつ流す。
+  // 1 つずつ順に流すと時間がかかり、1 回分の作業の待ちのいちばん長い所だった。画面のテストは空いたポートを探し、本物の結果のキャッシュは作業ツリーごとなので、並べてもぶつからない
+  const jobs = Math.max(1, Math.min(Number(process.env.CPPV_MUTATION_JOBS) || Math.min(4, cpus().length), targets.length));
 
-// 一時的な作業ツリー：HEAD に、今の作業中の変更（追跡中・未追跡）を重ねる
-const dir = mkdtempSync(join(tmpdir(), 'cppv-mutation-'));
-const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8' });
-git('worktree', 'add', '--detach', dir, 'HEAD');
-process.on('exit', () => { try { git('worktree', 'remove', '--force', dir); } catch { rmSync(dir, { recursive: true, force: true }); } });
-const overlay = overlayFiles(ROOT);
-for (const f of overlay.copy) {
-  mkdirSync(dirname(join(dir, f)), { recursive: true });
-  cpSync(join(ROOT, f), join(dir, f));
-}
-for (const f of overlay.remove) rmSync(join(dir, f), { force: true });
-symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'));
-if (existsSync(join(ROOT, 'tests/.cache'))) cpSync(join(ROOT, 'tests/.cache'), join(dir, 'tests/.cache'), { recursive: true });
-
-/** テストを流し、通ったか */
-const passes = (test) => spawnSync('node', ['--test', test], { cwd: dir, encoding: 'utf8', timeout: 600_000 }).status === 0;
-
-// 壊す前に、使うテストがすべて通ることを確かめる（もともと失敗していたら、見つけたことにならない）
-for (const t of new Set(targets.map(m => m.test))) {
-  if (!passes(t)) { console.log(`✗ 壊す前から ${t} が失敗している（先に直す）`); process.exit(1); }
-}
-
-let missed = 0;
-for (const m of targets) {
-  const p = join(dir, m.file);
-  const orig = m.from === null ? null : readFileSync(p, 'utf8');
-  if (orig !== null && orig.split(m.from).length !== 2) {
-    console.log(`? ${m.name}：壊す場所が見つからない（${m.file}。ソースが変わったら、ここを直す）`);
-    missed++;
-    continue;
+  // 一時的な作業ツリー：HEAD に、今の作業中の変更（追跡中・未追跡）を重ねる
+  const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8' });
+  const overlay = overlayFiles(ROOT);
+  const dirs = [];
+  process.on('exit', () => {
+    for (const p of running) p.kill('SIGKILL');
+    for (const dir of dirs) { try { git('worktree', 'remove', '--force', dir); } catch { rmSync(dir, { recursive: true, force: true }); } }
+  });
+  // 止められたときも片付ける（止めた後に一時的な作業ツリーが残った。GoVisualizer の HAR-009。HAR-034）
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => process.exit(130));
+  const running = new Set();
+  for (let w = 0; w < jobs; w++) {
+    const dir = mkdtempSync(join(tmpdir(), 'cppv-mutation-'));
+    git('worktree', 'add', '--detach', dir, 'HEAD');
+    dirs.push(dir);
+    for (const f of overlay.copy) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      cpSync(join(ROOT, f), join(dir, f));
+    }
+    for (const f of overlay.remove) rmSync(join(dir, f), { force: true });
+    symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'));
+    if (existsSync(join(ROOT, 'tests/.cache'))) cpSync(join(ROOT, 'tests/.cache'), join(dir, 'tests/.cache'), { recursive: true });
   }
-  writeFileSync(p, orig === null ? m.to : orig.replace(m.from, m.to));
-  const caught = !passes(m.test);
-  if (orig === null) rmSync(p); else writeFileSync(p, orig);
-  console.log(`${caught ? '✓' : '✗'} ${m.name}${caught ? '' : `：${m.test} が見逃した`}`);
-  if (!caught) missed++;
-}
-console.log(missed ? `\n${targets.length} 通りのうち ${missed} 通りを見逃した（テストを直す）` : `\n${targets.length} 通りすべてを、テストが見つけた`);
-// 全部を流して見逃しがなければ、印を書く（テスト・hook を変えたコミットの前に、hook が照らし合わせる）
-if (!missed && !only.length) {
-  if (hashOf('mutation') === hashAtStart) {
-    writeStamp('mutation', { mutations: targets.length }, hashAtStart);
-    console.log('印を書いた（.harness/mutation.json）');
-  } else {
-    console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+
+  /**
+   * テストを流し、通ったか。時間切れは 'timeout'（見つけたことにしない。GoVisualizer の HAR-002）。
+   * node --test は SIGTERM を自分で受け止めるので、忙しいと止まらない（40 分以上止まらなかった）。SIGKILL で止める
+   */
+  function passes(dir, test) {
+    return new Promise((res) => {
+      const p = spawn('node', ['--test', test], { cwd: dir, stdio: 'ignore' });
+      running.add(p);
+      const timer = setTimeout(() => p.kill('SIGKILL'), 600_000);
+      p.on('close', (code, signal) => { clearTimeout(timer); running.delete(p); res(signal === 'SIGKILL' ? 'timeout' : code === 0); });
+    });
   }
-}
-process.exit(missed ? 1 : 0);
+  /** 仕事の列を、作業ツリーの数だけ並べて片付ける（作業ツリーごとに 1 つずつ） */
+  async function pool(items, work) {
+    const queue = [...items];
+    await Promise.all(dirs.map(async (dir) => { while (queue.length) await work(dir, queue.shift()); }));
+  }
+
+  // 壊す前に、使うテストがすべて通ることを確かめる（もともと失敗していたら、見つけたことにならない）
+  const broken = [];
+  await pool([...new Set(targets.map(m => m.test))], async (dir, t) => { if (await passes(dir, t) !== true) broken.push(t); });
+  if (broken.length) { console.log(`✗ 壊す前から ${broken.join('・')} が失敗している（先に直す）`); process.exit(1); }
+
+  let missed = 0;
+  await pool(targets, async (dir, m) => {
+    const p = join(dir, m.file);
+    const orig = m.from === null ? null : readFileSync(p, 'utf8');
+    if (orig !== null && orig.split(m.from).length !== 2) {
+      console.log(`? ${m.name}：壊す場所が見つからない（${m.file}。ソースが変わったら、ここを直す）`);
+      missed++;
+      return;
+    }
+    writeFileSync(p, orig === null ? m.to : orig.replace(m.from, m.to));
+    const r = await passes(dir, m.test);
+    const caught = r === false;
+    if (orig === null) rmSync(p); else writeFileSync(p, orig);
+    console.log(`${caught ? '✓' : '✗'} ${m.name}${caught ? '' : r === 'timeout' ? `：${m.test} が 10 分で終わらない（時間切れ。テストの書き方を直す）` : `：${m.test} が見逃した`}`);
+    if (!caught) missed++;
+  });
+  console.log(missed ? `\n${targets.length} 通りのうち ${missed} 通りを見逃した（テストを直す）` : `\n${targets.length} 通りすべてを、テストが見つけた（${jobs} つ並べて流した）`);
+  // 全部を流して見逃しがなければ、印を書く（テスト・hook を変えたコミットの前に、hook が照らし合わせる）
+  if (!missed && !only.length) {
+    if (hashOf('mutation') === hashAtStart) {
+      writeStamp('mutation', { mutations: targets.length }, hashAtStart);
+      console.log('印を書いた（.harness/mutation.json）');
+    } else {
+      console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+    }
+  }
+  process.exit(missed ? 1 : 0);
 }

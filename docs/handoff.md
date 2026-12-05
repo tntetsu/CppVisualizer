@@ -4,14 +4,18 @@
 
 JavaVisualizer から写したファイルの対応表と、写すときの注意は [handoff-history.md](handoff-history.md) の「3. JavaVisualizer から写すもの」「4. JavaVisualizer で分かったこと」。
 
-## 0. 最新（2026-12-05。台帳の課題 XR-030）
+## 0. 最新（2026-12-05。台帳の課題 XR-030・XR-022）
 
 ### 今の状態
 
-- **台帳 XR-030（利用者の依頼、2026-12-05）の CppVisualizer の側は済み・コミット済み・未 push・未公開**：駆動役を共通コアの `drive` に置き換えて `trampoline.js` を消し、`write-tracking.js` は C の足し分（`CachingSeen`・書き込みの通し番号・`recorded`）だけをコアの `TrackingRecorder`・`TrackedMap` の派生クラスとして残した（GoVisualizer の write-tracking-core-plan.md の 7 節）。呼び出しの深さの上限を 3,000 段に（`sum(2998)` が動く。ADR-016 例 4、前の上限で失敗を確かめた）。CI の参照を `multilang-core-2026.12.04`・`multilang-2026.12.05` に、CLAUDE.md の「最新」も上げた。ADR-016・017・HAR-033 に追記、マニュアル 4 つの「1,000」を「3,000」に。`scripts/lib/site-dom-compare.mjs` に GoVisualizer のサイトの名前の引数を写し戻した
+- **台帳 XR-022（利用者の依頼、2026-12-05）＝ HAR-034 は済み・コミット済み・未 push**（GoVisualizer の HAR-009・HAR-003 を正に戻した）：`command-guard.py` が while・until の条件の `pgrep -f`（`[ ]` 入りは通す）と、`pgrep -f` の結果をそのまま kill に渡す形を止める。Monitor にも効く（matcher `Bash|Monitor`）。`mutation-check.mjs` は作業ツリー 4 つで並べ（`CPPV_MUTATION_JOBS`）、止めたら片付ける。壊し方 3 通りを足し 91 通りすべて検出（並べないと 463 秒 → 167〜200 秒）。途中で止めても作業ツリーは残らない。3 つの確認の同時：順に 417 秒 → 同時に 267 秒（2 回とも通った。空きメモリの最小 1.4〜1.7 GB）を CLAUDE.md の「ルーチン」に書いた。台帳 XR-022 に CppVisualizer の側を書いた（agentic-coding-notes に名指しでコミット、未 push。Java・Python の写しが残るので「まだ」）。画面・エンジンは変えていないので `test:dom` の違いは見ていない（測る中で流して違いなし）
+  - **確認待ち**：このリポジトリと agentic-coding-notes の push（文書以外を含むので CI が走る。公開は要らない）
+
+- **台帳 XR-030（利用者の依頼、2026-12-05）の CppVisualizer の側は済み・push・公開済み**（`657e585`。CI 47447479289・公開の手動の実行 47447834013 とも成功。agentic-coding-notes の `5d205ac` も push 済み）：駆動役を共通コアの `drive` に置き換えて `trampoline.js` を消し、`write-tracking.js` は C の足し分（`CachingSeen`・書き込みの通し番号・`recorded`）だけをコアの `TrackingRecorder`・`TrackedMap` の派生クラスとして残した（GoVisualizer の write-tracking-core-plan.md の 7 節）。呼び出しの深さの上限を 3,000 段に（`sum(2998)` が動く。ADR-016 例 4、前の上限で失敗を確かめた）。CI の参照を `multilang-core-2026.12.04`・`multilang-2026.12.05` に、CLAUDE.md の「最新」も上げた。ADR-016・017・HAR-033 に追記、マニュアル 4 つの「1,000」を「3,000」に。`scripts/lib/site-dom-compare.mjs` に GoVisualizer のサイトの名前の引数を写し戻した
   - 確かめたこと：移す前と後の 111 本のトレースが同一性の形まで同じ（`compare-traces.mjs`）。画面を `multilang-2026.12.01.4` → `2026.12.05` に上げても C 版・C++ 版の 59 本・4,189 件が同じ（HEAD＋古い画面 と 作業中＋新しい画面を `site-dom-compare.mjs` で比べた）。全テスト 1070 件・`coverage:check`・`test:dom`（違いなし）・わざと壊す確認（mutation、88 通りすべて検出。駆動役の 1 通りは共通コアのテストへ移したので外し、上限の 1 通りは「上限をなくす」に替えた）・`ui-deep-recursion` が 3,000 段で通る
   - 台帳 XR-030 に CppVisualizer の側の済みを書いた（agentic-coding-notes に名指しでコミット、未 push。Python・Java が残るので「まだ」のまま）
-  - **確認待ち**：このリポジトリの push と公開（手動の実行）、agentic-coding-notes の push（ほかのセッションの変更があるかを `git log @{u}..HEAD` で見てから）。公開したら、サイトで `sum(2998)` と止まらない再帰（3,000 段）を確かめる
+  - 公開したサイトで確かめた：止まらない再帰は C 版（日本語）・C++ 版（英語）とも 0.5 秒で 3,000 段の上限の説明を出し、最後まで進めて全タブを開いてもブラウザのエラー 0 件。**ただし `sum(2998)` は、深さより先に画面の最大ステップ数 50,000（画面の作業ブランチの `debugger-adapter.js`。全言語共通）に当たって止まる**（エラー 0 件。この形の再帰で画面が最後まで動くのは約 1,920 段まで）。ADR-016 の追記の例をこれに合わせて直した（未コミット。HAR-028 のとおり次の作業と一緒に出す）
+  - **利用者の判断（2026-12-05）：画面の最大ステップ数は 50,000 のまま**（ADR-016 の追記に記録。未コミット）
 - Phase 10（型変換の演算子）・HAR-024（画面の回帰テストのキャッシュ）・HAR-025（台帳 XR-011：`?code=` のサンプルを読み終えるまで待つ）は push・公開済み
 - 台帳 XR-010（ポートのぶつかり）：3 つのリポジトリとも済み。このセッションで、画面の回帰テストを 2 つ同時に流して両方通ることを確かめ、台帳に書いた（push 済み）
 - **台帳 XR-012（利用者の依頼）＝ HAR-026 は済み・push 済み**：運用中のリポジトリを守る hook が、兄弟のタグの一覧（`git -C ../JSInterpreter tag -l`）と heredoc の中身を止めていた。PyVisualizer の直しを写した。ゲート：全テスト・`coverage:check`・わざと壊す確認（mutation、73 通り）は通した（画面は変えていないので `test:dom` は要らない）。台帳の XR-012 は、JavaVisualizer の側がまだなので「まだ」のまま（agentic-coding-notes も push 済み）
@@ -45,7 +49,7 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 ### 次のセッションの最初にやること
 
 1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる。push・公開は利用者に確認を取ってから
-2. XR-030 の push・公開が済んでいなければ、利用者に確認を取って行う。残った課題（phase10-report 4 節）は保留（利用者の判断）。次に何をするかは利用者に聞く
+2. 残った課題（phase10-report 4 節）は保留（利用者の判断）。次に何をするかは利用者に聞く
 3. 台帳の「まだ」の項目（XR-001：学期後のマージ・XR-009：ハーネスの共有の置き場、学期後・XR-013：Java・Python の側の写し・XR-014：Java・Python の側の写し・XR-019：Java の側と共通コアへ移すこと）。GoVisualizer の続き（Phase 0）は GoVisualizer で起動したセッションで。XR-003・006・007・008・010・011・012 は済み
 
 ### 利用者とのやり取りで決まっていること
