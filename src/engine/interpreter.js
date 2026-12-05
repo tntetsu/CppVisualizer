@@ -692,8 +692,10 @@ function* _eval(node, env, rt, depth, callDepth) {
       }
       const v = yield val(node.argument);
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
-      // 関数のローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
-      if (isStruct(fn.returnType) && node.argument.type === 'Identifier' && isContainer(v) && v.__c.region === 'stack' && !isParam(fn, node.argument.name)) { v.__c.elided = true; noteHeapWrite(); }
+      // すべての return が同じローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
+      if (node.nrvo && isStruct(fn.returnType) && isContainer(v) && v.__c.region === 'stack') { v.__c.elided = true; noteHeapWrite(); }
+      // 値で受け取った引数・ほかのローカル変数を返す：中身を返り値へ移す（ADR-019。string・vector・map は空になる）
+      if (node.moveOut) { moveFrom(v, fn.returnType); noteHeapWrite(); }
       yield destroyTemps(rt, d, callDepth);
       return new ReturnSignal(r);
     }
@@ -1348,6 +1350,26 @@ const sameTypeOrConst = (vt, elem) => vt.to === elem || typeName(vt.to) === type
 // ── クラス（ADR-009 の追記 5b） ──
 
 const isParam = (fn, name) => fn.params.some(p => p.name === name);
+
+/**
+ * 移したあとの元の値（ADR-019）：libstdc++ の string・vector・map は空になる。クラスは、暗黙のムーブコンストラクタがあれば
+ * （デストラクタ・写すコンストラクタ・代入の演算子を書いていなければ）フィールドごとに移し、なければ写すので変わらない
+ */
+function moveFrom(v, t) {
+  if (isStringType(t)) { if (isCppString(v)) v.bytes.length = 0; }
+  else if (isVector(t)) { if (Array.isArray(v)) v.length = 0; }
+  else if (isMap(t)) { if (isCppMap(v)) v.items.length = 0; }
+  else if (isArray(t)) { if (Array.isArray(v)) for (const x of v) moveFrom(x, t.of); }
+  else if (isStruct(t) && v?.fields) {
+    for (const f of t.fields) if (implicitMove(f.owner ?? t)) moveFrom(v.fields[f.name], f.type);
+  }
+}
+function implicitMove(st) {
+  const ovs = st.cls?.ovs;
+  if (!ovs) return true;
+  return !ovs.get(`~${st.tag}`) && !ovs.get('operator=')
+    && !(ovs.get(st.tag) ?? []).some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && o.type.params[0].to === st);
+}
 
 /** メンバー関数の中の this */
 function thisOf(env) {

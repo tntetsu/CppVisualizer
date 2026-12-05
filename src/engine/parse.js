@@ -1442,7 +1442,7 @@ class Converter {
     const qualified = `${owner.tag}::${d.name}`;   // Stack<int>::Stack（gdb の関数名と同じ）
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
-      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst })),
       ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
       owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override, constMethod,
       body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
@@ -1662,6 +1662,7 @@ class Converter {
       // 名前のない引数の型（int *・char **・int[]・const void *・int (*)(int)。プロトタイプ・関数へのポインタの型）
       const ai = di < 0 ? pk.findIndex(k => k.name.startsWith('Abstract')) : -1;
       const base = this.baseType(di >= 0 ? pk.slice(0, di) : ai >= 0 ? pk.slice(0, ai) : pk);
+      const isConst = this.lastConst;   // const string s（return で移さない。ADR-019）
       if (di < 0) {
         if (base === T.void && ps.length === 1 && ai < 0) break;   // (void)
         let type = ai >= 0 ? this.abstractDeclarator(pk[ai], base) : base;
@@ -1676,7 +1677,7 @@ class Converter {
       if (arrayParam) type = ptr(type.of);
       if (isFunc(type)) type = ptr(type);   // 関数の型の引数は、関数へのポインタ（int g(int) → int (*g)(int)）
       const defaultArg = optional ? this.exprIn(ctx.src.indexOf('=', pk[di].to) + 1, p.to) : null;
-      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam, defaultArg });
+      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam, defaultArg, isConst });
     }
     return { params, variadic };
   }
@@ -1715,7 +1716,7 @@ class Converter {
     body.functionBody = true;
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
-      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst })),
       ctype: d.type,
       returnType: d.type.ret,
       variadic: d.variadic,

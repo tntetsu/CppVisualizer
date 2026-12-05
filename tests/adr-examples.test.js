@@ -890,3 +890,31 @@ test('ADR-018 例 7：string("abc", 2)（文字列と文字の数）は「まだ
   const e = cppError(cppProg('    string s("abc", 2);\n    cout << s << endl;', '#include <string>'));
   assert.match(e.message, /string の作り方のうち、.* はまだ対応していません/);
 });
+
+// ── ADR-019：return で中身を移す（ムーブ）。g++ と同じく、値で受け取った引数・別々のローカル変数を返すと、元は空になる ──
+/** 名前が name のフレームの、最後の時点の変数 v の書き方 */
+function lastVarIn(src, name, v) {
+  const ev = new CDebugger(src, { lang: 'cpp' }).trace.filter(e => e.callStack.at(-1)?.name === name).at(-1);
+  assert.ok(ev, `フレーム ${name} がない`);
+  return vm.literal(ev.frameEnvs.at(-1)[v]);
+}
+const movePre = '#include <string>\nstring pick(string a, string b) {\n    return b;\n}\nstring make() {\n    string t = "made";\n    return t;\n}\nstring keep(const string s) {\n    return s;\n}';
+
+test('ADR-019 例 1：値で受け取った引数 b を return b; で返すと、中身が返り値へ移り、b は "" になる（g++ と同じ）', () => {
+  const src = cppProg('    string z = pick("x", "y");\n    cout << z << endl;', movePre);
+  assert.equal(lastVarIn(src, 'pick', 'b'), '""');
+  assert.equal(cppOut(src), 'y\n');
+});
+
+test('ADR-019 例 2：すべての return が同じローカル変数 t を返すときは、移さずにそのまま返す（t は "made" のまま）', () => {
+  assert.equal(lastVarIn(cppProg('    string w = make();\n    cout << w << endl;', movePre), 'make', 't'), '"made"');
+});
+
+test('ADR-019 例 3：const の引数は移せないので、写して返す（s は変わらない）', () => {
+  assert.equal(lastVarIn(cppProg('    string k = keep("k");\n    cout << k << endl;', movePre), 'keep', 's'), '"k"');
+});
+
+test('ADR-019 例 4：2 つのローカル変数のどちらかを返す関数では、返した変数もデストラクタが呼ばれる（g++ と同じ出力）', () => {
+  const pre = 'class Tag {\npublic:\n    Tag(int k) : id(k) {\n    }\n    ~Tag() {\n        cout << "bye " << id << endl;\n    }\n    int id;\n};\nTag twoLocals(int c) {\n    Tag x(1);\n    Tag y(2);\n    if (c > 0) {\n        return x;\n    }\n    return y;\n}';
+  assert.equal(cppOut(cppProg('    Tag t = twoLocals(0);\n    cout << t.id << endl;', pre)), 'bye 2\nbye 1\n2\nbye 2\n');
+});

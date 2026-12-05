@@ -137,7 +137,8 @@ class Checker {
       this.addCapture(ctx, c.name, info, c.byRef);
     }
     const fn = { id: { name: e.lambdaName }, lambda: e, outerFn: owner, returnType: e.returnType, deduceReturn: !e.returnType, params: e.params };
-    const saved = { scopes: this.scopes, fn: this.fn, lambdaCtx: this.lambdaCtx };
+    const saved = { scopes: this.scopes, fn: this.fn, lambdaCtx: this.lambdaCtx, returns: this.returns };
+    this.returns = null;
     this.scopes = [ctx.captureScope, new Map()];
     this.fn = fn;
     this.lambdaCtx = ctx;
@@ -632,11 +633,32 @@ class Checker {
   functionDef(fn) {
     this.fn = fn;
     this.scopes.push(new Map());
-    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam }, p);
+    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst }, p);
     if (fn.isCtor) this.initList(fn);
+    this.returns = [];
     this.block(fn.body, true);
+    this.returnMoves(fn, this.returns);
+    this.returns = null;
     this.scopes.pop();
     this.fn = null;
+  }
+
+  /**
+   * return x; の x を、写すか・移すか・そのまま返すか（ADR-019）。g++ と同じく：すべての return が同じローカル変数を返すなら、
+   * その変数をそのまま呼び出し元へ渡す（NRVO。s.nrvo）。ほかの、値で受け取った引数・ローカル変数を返す return は、中身を返り値へ移す
+   * （s.moveOut。string・vector・map は空になる。クラスはフィールドごとに移す）
+   */
+  returnMoves(fn, returns) {
+    const ret = fn.returnType;
+    if (!ret || isRef(ret) || !(isStruct(ret) || isStringType(ret) || isVector(ret) || isMap(ret))) return;
+    const auto = (r) => r.info && !r.info.isStatic && !isRef(r.info.type) && sameType(r.info.type, ret) && (r.info.param || r.info.local);
+    const named = returns.filter(r => r.s.argument);
+    const first = named[0]?.info;
+    if (first && !first.param && named.every(r => r.info === first) && auto(named[0])) {
+      for (const r of named) r.s.nrvo = true;
+      return;
+    }
+    for (const r of named) if (auto(r) && !r.info.isConst) r.s.moveOut = true;
   }
 
   varDecl(decl) {
@@ -826,6 +848,7 @@ class Checker {
         if (s.argument) {
           const t = this.rvalue(s.argument);
           this.sequence(s.argument);
+          this.returns?.push({ s, info: s.argument.type === 'Identifier' ? this.lookup(s.argument.name) : null });
           if (isVoid(ret) && !isVoid(t)) throw this.error(`void の関数 ${this.fn.id.name} は値を返せません`, s, "'return' with a value, in function returning void");
           if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return');
           if (isStruct(ret) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;

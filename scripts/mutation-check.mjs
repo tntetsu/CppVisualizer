@@ -237,6 +237,13 @@ const MUTATIONS = [
     from: '            e.fill = true;', to: '', test: 'tests/adr-examples.test.js' },
   { name: '作り方：P p = P{…}; で { } で書いたことを落とす', file: 'src/engine/check.js',
     from: '{ brace = d.init.brace; d.ctorArgs', to: '{ d.ctorArgs', test: 'tests/adr-examples.test.js' },
+  // return で移す（ADR-019）
+  { name: '移す：値の引数を返しても移さない', file: 'src/engine/check.js',
+    from: '    for (const r of named) if (auto(r) && !r.info.isConst) r.s.moveOut = true;', to: '', test: 'tests/adr-examples.test.js' },
+  { name: '移す：const の引数も移す', file: 'src/engine/check.js',
+    from: 'if (auto(r) && !r.info.isConst) r.s.moveOut', to: 'if (auto(r)) r.s.moveOut', test: 'tests/adr-examples.test.js' },
+  { name: '移す：別々のローカル変数を返す関数も NRVO にする', file: 'src/engine/check.js',
+    from: 'named.every(r => r.info === first) && auto(named[0])', to: 'auto(named[0])', test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },
