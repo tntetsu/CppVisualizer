@@ -1064,3 +1064,36 @@ test('ADR-025 例 4：読むだけなら止めない。const のメンバー関�
   const body = '    Shelf s;\n    s.titles.push_back("C");\n    s.titles.push_back("C++");\n    const Shelf &view = s;\n    const vector<int> v = {1, 2};\n    vector<int> w = v;\n    w.push_back(3);\n    string a = "x";\n    string &r = a;\n    r += "y";\n    cout << view.total() << " " << v[1] << " " << w.size() << " " << a << endl;';
   assert.equal(cppOut(cppProg(body, pre)), '4 2 3 xy\n');
 });
+
+// ── ADR-026：const へのポインタの指す先を書き換えることを止める ──
+test('ADR-026 例 1：const int *p の *p = 0;・a[i] = 0; はコンパイルエラー（gcc と同じ文面）', () => {
+  const e = runError(prog('    int n = 5;\n    reset(&n);', 'void reset(const int *p) {\n    *p = 0;\n}'));
+  assert.match(e.message, /\*p は const を指すポインタの先なので、代入することはできません/);
+  assert.equal(e.gcc, "assignment of read-only location '*p'");
+  const f = runError(prog('    int a[3] = {1, 2, 3};\n    clear(a, 3);', 'void clear(const int *a, int n) {\n    for (int i = 0; i < n; i++) {\n        a[i] = 0;\n    }\n}'));
+  assert.equal(f.gcc, "assignment of read-only location '*(a + (sizetype)((long unsigned int)i * 4))'");
+  // gcc の書き方に合わせていない添字の式も、止めることは同じ（文面の場所の書き方だけが gcc と違う）
+  const g = runError(prog('    int a[3] = {1, 2, 3};\n    rev(a, 3);', 'void rev(const int *a, int n) {\n    for (int i = 0; i < n; i++) {\n        a[n - 1 - i] = i;\n    }\n}'));
+  assert.match(g.message, /a\[n - 1 - i\] は const を指すポインタの先なので、代入することはできません/);
+});
+
+test('ADR-026 例 2：const struct Point *p の p->x += 1; はコンパイルエラー（gcc と同じ文面）', () => {
+  const e = runError(prog('    struct Point pt = {1, 2};\n    moveRight(&pt);', 'struct Point {\n    int x;\n    int y;\n};\nvoid moveRight(const struct Point *p) {\n    p->x += 1;\n}'));
+  assert.match(e.message, /p->x は const のオブジェクトのフィールドなので、代入することはできません/);
+  assert.equal(e.gcc, "assignment of member 'x' in read-only object");
+});
+
+test('ADR-026 例 3：const Counter *c の c->add()（const でないメンバー関数）はコンパイルエラー（g++ と同じ文面）', () => {
+  const pre = 'class Counter {\npublic:\n    void add() {\n        count++;\n    }\nprivate:\n    int count = 0;\n};\nvoid show(const Counter *c) {\n    c->add();\n}';
+  const e = cppError(cppProg('    Counter c;\n    show(&c);', pre));
+  assert.match(e.message, /c は const のオブジェクトを指すポインタなので、中身を書き換える add\(\) は使えません/);
+  assert.equal(e.gcc, "passing 'const Counter' as 'this' argument discards qualifiers [-fpermissive]");
+});
+
+test('ADR-026 例 4：ポインタそのものは書き換えられる（const char *s の s++・s = "…"）。int *const q は指す先を書き換えられるが、q は書き換えられない', () => {
+  const body = '    const char *s = "abc";\n    s++;\n    printf("%s ", s);\n    s = "xyz";\n    int a = 1;\n    int *const q = &a;\n    *q = 7;\n    printf("%s %d\\n", s, a);';
+  assert.equal(stdout(prog(body)), 'bc xyz 7\n');
+  const e = runError(prog('    int a = 1, b = 2;\n    int *const q = &a;\n    q = &b;'));
+  assert.match(e.message, /q は const の変数なので、代入することはできません/);
+  assert.equal(e.gcc, "assignment of read-only variable 'q'");
+});

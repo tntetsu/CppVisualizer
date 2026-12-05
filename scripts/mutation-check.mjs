@@ -286,6 +286,13 @@ const MUTATIONS = [
     from: '    if (e.computed && (e.vecIndex || e.stringIndex)) {', to: '    if (false) {', test: 'tests/adr-examples.test.js' },
   { name: '範囲 for：フィールドの vector の要素を、オブジェクトの中から数える', file: 'src/engine/interpreter.js',
     from: '      : isVector(t) ? (i) => makePtr(obj, i * Math.max(t.of.size, 1), t.of)', to: '', test: 'tests/adr-examples.test.js' },
+  // const へのポインタの指す先（ADR-026）
+  { name: 'const：const int *p の *p を書き換えられない場所としない', file: 'src/engine/check.js',
+    from: "    if (e.type === 'UnaryExpression' && e.operator === '*') {   // *p", to: "    if (false) {   // *p", test: 'tests/adr-examples.test.js' },
+  { name: 'const：const へのポインタの -> のフィールドを見ない', file: 'src/engine/check.js',
+    from: " || this.pointeeConst(e.object) : !!this.readOnly(e.object);", to: " : !!this.readOnly(e.object);", test: 'tests/adr-examples.test.js' },
+  { name: 'const：int *const p のポインタそのものを書き換えられるとする', file: 'src/engine/check.js',
+    from: "      if (b.selfConst) return", to: "      if (false) return", test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

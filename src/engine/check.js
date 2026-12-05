@@ -642,6 +642,7 @@ class Checker {
     }
     // const のオブジェクト（const のメンバー関数の中の自分も）で、const でないメンバー関数は呼べない（ADR-025）
     if (!ov.isStatic && !ov.isConst) {
+      if (obj && arrow && this.pointeeConst(obj)) throw this.discardsError(obj, `${name}()`, e, true);   // const P *q の q->set()（ADR-026）
       if (obj ? (arrow ? obj.type === 'ThisExpression' && this.fn?.constMethod : !!this.readOnly(obj)) : this.fn?.constMethod) {
         throw this.discardsError(obj && !arrow ? obj : null, `${name}()`, e);
       }
@@ -741,7 +742,7 @@ class Checker {
   functionDef(fn) {
     this.fn = fn;
     this.scopes.push(new Map());
-    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst }, p);
+    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst, selfConst: !!p.selfConst }, p);
     if (fn.isCtor) this.initList(fn);
     this.returns = [];
     this.block(fn.body, true);
@@ -824,7 +825,7 @@ class Checker {
         d.ctorArgs = null;
       }
       if (isAuto(d.ctype)) this.deduceAuto(d);
-      d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst };
+      d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst, selfConst: !!d.selfConst };
       if (d.staticOwner || d.staticMember) d.binding = this.staticDefinition(d);
       this.declare(d.id.name, d.binding, d);
       if (isStruct(d.ctype) && d.ctype.cls) { this.classVar(d); continue; }
@@ -1304,6 +1305,7 @@ class Checker {
       if (isRef(b.type)) return b.type.isConst ? { what: 'reference', name: e.name, ja: `${e.name} は const の参照` } : null;
       let t = b.type;
       while (isArray(t)) t = t.of;   // const char *names[3]：要素はポインタで、const はその指す先
+      if (b.selfConst) return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };   // int *const p（ADR-026）
       if (!b.isConst || isPointer(t)) return null;
       return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };
     }
@@ -1312,7 +1314,13 @@ class Checker {
       if (!['at', 'front', 'back'].includes(m) || !this.readOnly(e.callee.object)) return null;
       return { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の${e.mapMethod ? ' map の値' : e.stringMethod ? '文字列の文字' : ' vector の要素'}` };
     }
+    if (e.type === 'UnaryExpression' && e.operator === '*') {   // *p（const int *p の指す先。ADR-026）
+      return this.pointeeConst(e.argument) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const を指すポインタの先` } : null;
+    }
     if (e.type !== 'MemberExpression') return null;
+    if (e.computed && !e.vecIndex && !e.mapIndex && !e.stringIndex && isPointer(e.object.ctype) && !e.swapped) {   // p[i]（ADR-026）
+      return this.pointeeConst(e.object) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const を指すポインタの先` } : null;
+    }
     if (e.computed && (e.vecIndex || e.stringIndex)) {   // v[i]・s[i]：const の vector・文字列の要素（ADR-025）
       return this.readOnly(e.object) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の${e.stringIndex ? '文字列の文字' : ' vector の要素'}` } : null;
     }
@@ -1324,8 +1332,65 @@ class Checker {
     if (!e.field) return null;
     const owner = e.field.owner ?? (e.arrow ? decay(e.object.ctype).to : e.object.ctype);
     const name = cpp ? `${owner.tag}::${e.field.name}` : e.field.name;
-    const ro = e.arrow ? e.object.type === 'ThisExpression' && this.fn?.constMethod : !!this.readOnly(e.object);
+    const ro = e.arrow ? (e.object.type === 'ThisExpression' && this.fn?.constMethod) || this.pointeeConst(e.object) : !!this.readOnly(e.object);
     return ro ? { member: true, name, ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const のオブジェクトのフィールド` } : null;
+  }
+
+  /**
+   * ポインタの値の式 x の、指す先の連なりの終わりが const か（ADR-026）：const int *p・const char *names[2]・const struct P *q・
+   * フィールドの const char *name から、*・[ ]・+ でたどった式。const はいちばん奥の型に付く（const int **pp の *pp は const でない）
+   */
+  constBase(x) {
+    switch (x.type) {
+      case 'Identifier': {
+        if (x.thisField) return !!x.thisField.isConst;
+        const b = x.binding;
+        return !!(b && b.kind === 'var' && b.isConst && !isRef(b.type));
+      }
+      case 'MemberExpression':
+        if (x.computed) return !x.vecIndex && !x.mapIndex && !x.stringIndex && this.constBase(x.swapped ? x.property : x.object);
+        return !!x.field?.isConst;
+      case 'UnaryExpression':
+        if (x.operator === '*') return this.constBase(x.argument);
+        return x.operator === '&' && !!(x.argument.lvalue && this.readOnly(x.argument));
+      case 'BinaryExpression':   // p + 1・p - 1（ポインタの値になる 2 項の演算は + と - だけ）
+        return this.constBase(isPointer(decay(x.left.ctype)) ? x.left : x.right);
+      case 'UpdateExpression': return this.constBase(x.argument);
+      default: return false;
+    }
+  }
+
+  /** ポインタの値の式 x の指す先が const か（*x・x[i]・x->f を書き換えられないか。ADR-026） */
+  pointeeConst(x) {
+    const t = decay(x.ctype);
+    return isPointer(t) && !isPointer(t.to) && !isFunc(t.to) && this.constBase(x);
+  }
+
+  /**
+   * gcc・g++ の文面の、ポインタの先の書き方（ADR-026）：*p（g++ は * p）、p[0] は *p、p[2] は *(p + 8)（バイトの数）、
+   * p[i] は *(p + (sizetype)((long unsigned int)i * 4))。ほかの添字の式は、gcc の書き方に合わせていない
+   */
+  derefText(p, idx) {
+    const cpp = this.ast.lang === 'cpp';
+    if (!idx && p.type === 'BinaryExpression' && p.operator === '+' && isPointer(decay(p.left.ctype))) return this.derefText(p.left, p.right);
+    // const int *const p の *p：gcc・g++ は (const int *)p と書く
+    const P = p.type === 'Identifier' && p.binding?.selfConst ? `(const ${cpp ? gppTypeName(decay(p.ctype)) : gccTypeName(decay(p.ctype))})${p.name}` : this.gccText(p);
+    const isLit = (x) => x.type === 'Literal' && isInteger(x.ctype);
+    if (!idx || (isLit(idx) && Number(idx.value) === 0)) return `${cpp && !P.startsWith('(') ? '* ' : '*'}${P}`;
+    const n = Math.max(decay(p.ctype).to.size, 1);
+    if (isLit(idx)) return `*(${P} + ${Number(idx.value) * n})`;
+    if (idx.type === 'Identifier' && isInteger(idx.ctype)) {
+      const i = idx.name, unsigned = idx.ctype === T.ulong;
+      const inner = n === 1 ? i : unsigned ? `${i} * ${n}` : cpp ? `((long unsigned int)${i}) * ${n}` : `(long unsigned int)${i} * ${n}`;
+      const off = n === 1 ? (cpp ? `((sizetype)${i})` : `(sizetype)${i}`) : cpp ? `((sizetype)(${inner}))` : `(sizetype)(${inner})`;
+      return `*(${P} + ${off})`;
+    }
+    // p[i + 1]：*(p + ((sizetype)i + 1) * 4)（g++ は *(p + ((((sizetype)i) + 1) * 4))）
+    if (idx.type === 'BinaryExpression' && idx.operator === '+' && idx.left.type === 'Identifier' && isInteger(idx.left.ctype) && isLit(idx.right) && n > 1) {
+      const i = idx.left.name, k = Number(idx.right.value);
+      return cpp ? `*(${P} + ((((sizetype)${i}) + ${k}) * ${n}))` : `*(${P} + ((sizetype)${i} + ${k}) * ${n})`;
+    }
+    return `*(${this.sourceOf(p)} + ${this.sourceOf(idx)})`;
   }
 
   /** gcc・g++ の文面での式の書き方（a[i + 1] は g++ では a[(i + 1)]、p.a は g++ では p.P::a） */
@@ -1355,6 +1420,8 @@ class Checker {
     }
     if (e.type === 'Literal' && e.raw != null) return e.raw;
     if (e.type === 'BinaryExpression') return `${this.gccText(e.left)} ${e.operator} ${this.gccText(e.right)}`;
+    if (e.type === 'UnaryExpression' && e.operator === '*') return this.derefText(e.argument, null);   // ADR-026
+    if (e.type === 'MemberExpression' && e.computed && isPointer(e.object.ctype) && !e.swapped) return this.derefText(e.object, e.property);
     if (e.type === 'MemberExpression' && e.computed) {
       const i = this.gccText(e.property);
       return `${this.gccText(e.object)}[${cpp && e.property.type === 'BinaryExpression' ? `(${i})` : i}]`;
@@ -1390,10 +1457,10 @@ class Checker {
    * const のオブジェクトで、オブジェクトを書き換えるメンバー関数を呼ぶ（ADR-025）：
    * g++ は「passing 'const P' as 'this' argument discards qualifiers」と書く。obj はオブジェクトの式（なければ this）
    */
-  discardsError(obj, name, at) {
-    const what = obj ? this.constQuoted(obj) : `'const ${this.fn.owner.tag}'`;
-    const t = obj?.ctype;
-    const kind = !obj ? 'const のメンバー関数の中のオブジェクト（自分）' : isStringType(t) ? 'const の文字列' : isVector(t) ? 'const の vector' : isMap(t) ? 'const の map' : 'const のオブジェクト';
+  discardsError(obj, name, at, viaPointer = false) {
+    const t = viaPointer ? decay(obj.ctype).to : obj?.ctype;
+    const what = viaPointer ? `'const ${gppFull(t)}'` : obj ? this.constQuoted(obj) : `'const ${this.fn.owner.tag}'`;
+    const kind = viaPointer ? 'const のオブジェクトを指すポインタ' : !obj ? 'const のメンバー関数の中のオブジェクト（自分）' : isStringType(t) ? 'const の文字列' : isVector(t) ? 'const の vector' : isMap(t) ? 'const の map' : 'const のオブジェクト';
     const tail = !obj || (isStruct(t) && t.cls) ? `（const のオブジェクトで呼べるのは、const を付けたメンバー関数だけです）` : '';
     return this.error(`${obj ? `${this.sourceOf(obj)} は ` : ''}${kind}なので、中身を書き換える ${name} は使えません${tail}`, at,
       `passing ${what} as 'this' argument discards qualifiers [-fpermissive]`);

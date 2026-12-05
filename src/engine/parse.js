@@ -1402,6 +1402,7 @@ class Converter {
         const di = fk.findIndex(k => this.isDeclarator(k));
         if (di < 0) throw ctx.syntaxError('フィールドの名前がありません', fd.from, 'declaration does not declare anything');
         const base = this.baseType(fk.slice(0, di));
+        const fieldConst = this.lastConst;   // const char *name（指す先が const。ADR-026）
         for (const d of fk.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
           if (d.name === 'BitfieldClause') throw ctx.unsupported('ビットフィールド', d.from, 'bit-fields');
           if (!this.isDeclarator(d)) {
@@ -1420,7 +1421,7 @@ class Converter {
           const { name, type } = this.declarator(d, base);
           if (fields.some(f => f.name === name)) throw ctx.syntaxError(`フィールド ${name} が 2 つあります`, d.from, `duplicate member '${name}'`);
           if (isArray(type) && type.length == null) throw ctx.unsupported('長さのない配列のフィールド', d.from, 'flexible array members');
-          fields.push({ name, type, loc: ctx.pm.loc(d.from) });
+          fields.push({ name, type, loc: ctx.pm.loc(d.from), ...(fieldConst ? { isConst: true } : {}) });
           if (cls) cls.access.set(name, access);
         }
       }
@@ -1525,7 +1526,7 @@ class Converter {
     const qualified = `${owner.tag}::${d.name}`;   // Stack<int>::Stack（gdb の関数名と同じ）
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
-      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst })),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst, selfConst: !!p.selfConst })),
       ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
       owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override, constMethod, isStatic,
       body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
@@ -1646,7 +1647,9 @@ class Converter {
       case 'PointerDeclarator': {
         const inner = kids(d).find(k => this.isDeclarator(k) || k.name === 'TypeIdentifier');
         if (!inner) return { name: null, type: ptr(base), nameNode: null };
-        return this.declarator(inner, ptr(base));
+        const r = this.declarator(inner, ptr(base));
+        if (inner.name === 'Identifier' && kids(d).some(k => k.name === 'const')) r.selfConst = true;   // int *const p（ポインタそのものが const。ADR-026）
+        return r;
       }
       case 'ArrayDeclarator': {
         const ks = kids(d);
@@ -1754,13 +1757,13 @@ class Converter {
         params.push({ name: null, type, loc: ctx.pm.loc(p.from) });
         continue;
       }
-      let { name, type } = this.declarator(pk[di], base);
+      let { name, type, selfConst } = this.declarator(pk[di], base);
       // 配列の引数はポインタ（int a[] → int *a、int m[][3] → int (*m)[3]）
       const arrayParam = isArray(type);   // int a[] と書いた（sizeof(a) の注意に使う）
       if (arrayParam) type = ptr(type.of);
       if (isFunc(type)) type = ptr(type);   // 関数の型の引数は、関数へのポインタ（int g(int) → int (*g)(int)）
       const defaultArg = optional ? this.exprIn(ctx.src.indexOf('=', pk[di].to) + 1, p.to) : null;
-      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam, defaultArg, isConst });
+      params.push({ name, type, loc: ctx.pm.loc(pk[di].from), arrayParam, defaultArg, isConst, ...(selfConst ? { selfConst: true } : {}) });
     }
     return { params, variadic };
   }
@@ -1800,7 +1803,7 @@ class Converter {
     body.functionBody = true;
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
-      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst })),
+      params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst, selfConst: !!p.selfConst })),
       ctype: d.type,
       returnType: d.type.ret,
       variadic: d.variadic,
@@ -1900,7 +1903,7 @@ class Converter {
       }
       decls.push(ctx.node('VariableDeclarator', d.from, d.to, {
         id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }),
-        ctype: type, init, isConst, ...(r.staticOwner ? { staticOwner: r.staticOwner } : {}),
+        ctype: type, init, isConst, ...(r.staticOwner ? { staticOwner: r.staticOwner } : {}), ...(r.selfConst ? { selfConst: true } : {}),
       }));
     }
     const vars = decls.filter(x => x.type === 'VariableDeclarator');
