@@ -1732,8 +1732,8 @@ function* construct(node, env, rt, d, cd) {
 function* methodCallRt(node, env, rt, d, cd) {
   const m = node.method;
   let fn = rt.functions.get(m.key);
-  let thisPtr;
-  if (!m.obj) thisPtr = thisOf(env);
+  let thisPtr = null;
+  if (m.isStatic) { /* static のメンバー関数：this がない（ADR-023） */ } else if (!m.obj) thisPtr = thisOf(env);
   else if (m.arrow) {
     thisPtr = yield rv(m.obj, env, rt, d, cd);
     if (thisPtr === null || thisPtr === UNINIT) locate(thisPtr, m.owner, m.obj.loc);   // ヌル・値のないポインタの説明
@@ -2231,7 +2231,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
   // static の変数は、型の欄に static を付けて見せる（呼び出しをまたいで残る変数と分かるように。ADR-006）
   for (const [k, t] of fn.staticTypes ?? []) frame.varTypes[k] = `static ${typeName(t)}`;
   fenv.fn = fn;
-  if (fn.owner) {   // メンバー関数：this（呼んだオブジェクトを指すポインタ。ADR-009 の追記 5b）
+  if (fn.owner && !fn.isStatic) {   // メンバー関数：this（呼んだオブジェクトを指すポインタ。ADR-009 の追記 5b。static のメンバー関数にはない）
     fenv.define('this', thisPtr);
     fenv.types.set('this', ptr(fn.owner));
     frame.varTypes.this = `${fn.owner.tag} *`;

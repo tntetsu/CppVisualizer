@@ -265,6 +265,13 @@ const MUTATIONS = [
     from: "if (di.args.length === 1 && a.type === 'ConstructExpression' && a.ctype === f.type) di.args = a.args;", to: '', test: 'tests/adr-examples.test.js' },
   { name: '初期化：= のない { } の配列を宣言として読み直さない', file: 'src/engine/parse.js',
     from: "      case 'FunctionDefinition': return [this.arrayBraceDecl(n, true) ?? this.functionDef(n)];", to: "      case 'FunctionDefinition': return [this.functionDef(n)];", test: 'tests/oracle.test.js' },
+  // static のメンバー（ADR-023）
+  { name: 'static：メンバー関数の中の count を static のメンバーとして引かない', file: 'src/engine/check.js',
+    from: "      if (sr) return { kind: 'static', ...sr };", to: '', test: 'tests/adr-examples.test.js' },
+  { name: 'static：static のメンバー関数にも this を作る', file: 'src/engine/interpreter.js',
+    from: '  if (fn.owner && !fn.isStatic) {', to: '  if (fn.owner) {', test: 'tests/adr-examples.test.js' },
+  { name: 'static：定義のない static のメンバーを使っても止めない', file: 'src/engine/check.js',
+    from: '      const sm = st.cls?.statics?.find(x => x.used && !x.defined);', to: '      const sm = null;', test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

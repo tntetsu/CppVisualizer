@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-022 -->
+<!-- 反映済み: ADR-023 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -59,7 +59,7 @@ Not supported yet: casts to pointer-to-function types, pointers to arrays, varia
 
 **C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort` (also with a comparison function or lambda, called in the same order as libstdc++), `reverse`, `max`, `min` and `swap` from `<algorithm>`, lambda expressions (captures `[x]`, `[&x]`, `[=]`, `[&]`), classes (`public`/`private`/`protected`, member functions, constructors, destructors), inheritance and virtual functions (`virtual`, `override`, pure virtual functions, virtual destructors), operator overloading (`+`, `==`, `<`, `+=`, `cout << obj` and so on), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
 
-Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[]`, `operator=`, `++`) function objects (classes with `operator()`, which can also be passed to `sort` as the comparison), conversion operators (`operator int()`, `explicit operator bool()`), and the casts `int(x)` and `static_cast<int>(x)` are also supported.
+Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[]`, `operator=`, `++`) function objects (classes with `operator()`, which can also be passed to `sort` as the comparison), conversion operators (`operator int()`, `explicit operator bool()`), static members (`static int count;`, `Counter::total()`), and the casts `int(x)` and `static_cast<int>(x)` are also supported.
 
 Templates (`template <typename T>`): function templates (the types are deduced from the arguments, as in `maxOf(3, 5)`, or written as `maxOf<double>(…)`) and class templates (`Stack<int>`, with member functions defined inside the class). The call stack shows the chosen types, as in `maxOf<int>`, and variables are shown with their actual types (`int a`).
 

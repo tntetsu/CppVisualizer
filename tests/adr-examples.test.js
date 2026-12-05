@@ -979,3 +979,34 @@ test('ADR-022 例 4：コンストラクタの引数に { } を書く C c{{2, 3}
   const e = cppError(cppProg('    C c{{2, 3}};\n    cout << c.s << endl;', 'struct V {\n    int x;\n    int y;\n};\nclass C {\npublic:\n    C(V v) : s(v.x + v.y) {\n    }\n    int s;\n};'));
   assert.match(e.message, /コンストラクタの引数に \{ … \} を書くこと（c。引数の型の名前を付けて書きます） はまだ対応していません/);
 });
+
+// ── ADR-023：static のメンバー（クラスに 1 つだけある変数・オブジェクトなしで呼ぶメンバー関数） ──
+const staticPre = 'class Counter {\npublic:\n    Counter() {\n        count++;\n    }\n    static int total() {\n        return count;\n    }\n    static int count;\n};\nint Counter::count = 0;';
+
+test('ADR-023 例 1：static int count; は、オブジェクトでなくクラスに 1 つだけある変数（大域の変数 Counter::count として見せる）', () => {
+  const src = cppProg('    Counter a;\n    Counter b;\n    cout << Counter::count << a.count << endl;', staticPre);
+  assert.equal(cppOut(src), '22\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const last = dbg.trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(last.env.at(-1)['Counter::count'], 2);
+  assert.equal(Object.keys(last.frameEnvs.at(-1).a.fields).length, 0);   // オブジェクトの中にはない
+});
+
+test('ADR-023 例 2：static のメンバー関数 Counter::total() は、オブジェクトなしで呼べ、this がない', () => {
+  const src = cppProg('    Counter a;\n    int n = Counter::total();\n    cout << n << endl;', staticPre);
+  assert.equal(cppOut(src), '1\n');
+  const inTotal = new CDebugger(src, { lang: 'cpp' }).trace.find(e => e.callStack.at(-1)?.name === 'Counter::total');
+  assert.ok(inTotal);
+  assert.equal('this' in (inTotal.frameEnvs.at(-1) ?? {}), false);
+});
+
+test('ADR-023 例 3：クラスの外の定義（int Counter::count = 0;）がないと、g++ のリンクと同じ文面で止める', () => {
+  const e = cppError(cppProg('    cout << Counter::count << endl;', 'class Counter {\npublic:\n    static int count;\n};'));
+  assert.match(e.message, /static のメンバー Counter::count の定義がありません/);
+  assert.equal(e.gcc, "undefined reference to `Counter::count'");
+});
+
+test('ADR-023 例 4：static のメンバー関数の中では、オブジェクトのフィールドは使えない（g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    cout << C::f() << endl;', 'class C {\npublic:\n    static int f() {\n        return k;\n    }\n    int k;\n};'));
+  assert.equal(e.gcc, "invalid use of member 'C::k' in static member function");
+});

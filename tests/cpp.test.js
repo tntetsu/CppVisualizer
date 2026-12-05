@@ -234,6 +234,22 @@ test('ADR-022：まだ対応していないメンバーの初期値・{ } の初
   }
 });
 
+// static のメンバー（ADR-023）：まだ対応していない書き方は、誤りとせず止める（g++ は通す）
+test('ADR-023：まだ対応していない static のメンバー', () => {
+  const cases = [
+    ['template <typename T>\nclass Box {\npublic:\n    static inline int n = 0;\n    T v;\n};', '    Box<int> b;\n    b.v = 1;\n    cout << b.v << endl;', /クラステンプレートの static のメンバー はまだ対応していません/, 'static inline'],
+    ['#include <string>\nclass Box {\npublic:\n    static string name;\n};\nstring Box::name = "x";', '    cout << Box::name << endl;', /数の型でない static のメンバー（name） はまだ対応していません/, 'static string'],
+    ['class Box {\npublic:\n    static int n;\n};\nint Box::n = 1;\nBox make() {\n    return Box();\n}', '    cout << make().n << endl;', /変数でない式から static のメンバーを使うこと（Box::n と書きます） はまだ対応していません/, 'make().n'],
+  ];
+  for (const [pre, body, re, mark] of cases) {
+    const src = prog(body, pre);
+    const e = unsupported(src);
+    assert.match(e.message, re);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);
+    assert.match(e.gcc, /not supported yet/);
+  }
+});
+
 // g++ は警告だけで通すが、エンジンは止める（大域の変数はキャプチャしなくても使える。tests/stricter/ と同じ考え。ADR-004 の追記）
 test('大域の変数をキャプチャすると止める（g++ は警告 capture of variable … with non-automatic storage duration）', () => {
   const src = prog('    auto f = [g]() {\n        return g;\n    };\n    cout << f() << endl;', 'int g = 1;');

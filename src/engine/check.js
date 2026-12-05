@@ -74,6 +74,8 @@ class Checker {
     if (owner) {
       const f = owner.fields.find(x => x.name === name);
       if (f) return { kind: 'field', field: f, type: f.type };
+      const sr = this.staticOf(owner, name);   // static のデータメンバー（ADR-023）
+      if (sr) return { kind: 'static', ...sr };
       const mo = this.methodOwner(owner, name);
       if (mo) return { kind: 'method', owner: mo, name };
     }
@@ -154,6 +156,29 @@ class Checker {
     e.captured = ctx.captured;
     e.ctype = closure(func(fn.returnType, e.params.map(p => p.ctype)), e);
     return e.ctype;
+  }
+
+  /** static のデータメンバー name（自分になければ基底クラスへたどる。ADR-023）：{ sm, owner } か null */
+  staticOf(st, name) {
+    for (let t = st; t; t = t.base) {
+      const sm = t.cls?.statics?.find(x => x.name === name);
+      if (sm) return { sm, owner: t };
+    }
+    return null;
+  }
+
+  /** 名前 e を static のデータメンバーにする：大域の変数 Counter::count を指す名前に書き換える（ADR-023） */
+  useStatic(e, { sm, owner }) {
+    if (!this.accessible(owner, sm.access)) {
+      throw this.error(`${owner.tag} の ${sm.name} は ${sm.access} なので、${sm.access === 'private' ? 'クラスの外' : 'クラスとその派生クラスの外'}からは使えません`, e,
+        `'${gppTypeName(sm.type)} ${sm.qualified}' is ${sm.access} within this context`);
+    }
+    sm.used ??= e;
+    e.name = sm.qualified;
+    delete e.qualifier;
+    e.binding = sm.binding;
+    e.lvalue = true;
+    return sm.type;
   }
 
   /** メンバー関数 name を持つクラス（自分になければ基底クラスへたどる。コンストラクタ・デストラクタは継がない。Phase 7） */
@@ -320,6 +345,11 @@ class Checker {
       if (item.type === 'FunctionDeclaration') this.functionDef(item);
       else if (item.type === 'VariableDeclaration') this.varDecl(item);
     }
+    // static のデータメンバーを使ったのに、クラスの外の定義（int Counter::count = 0;）がない：g++ のリンクのエラー（ADR-023）
+    for (const st of this.ast.structs.values()) {
+      const sm = st.cls?.statics?.find(x => x.used && !x.defined);
+      if (sm) throw this.error(`static のメンバー ${sm.qualified} の定義がありません（クラスの外に ${typeName(sm.type)} ${sm.qualified} = 0; のように書きます）`, sm.used, `undefined reference to \`${sm.qualified}'`);
+    }
     const main = this.globals.get('main');
     if (!main?.defined) {
       throw new CCompileError('main 関数がありません（プログラムは main から始まります）', { line: 1, column: 1 }, "undefined reference to `main'");
@@ -344,12 +374,14 @@ class Checker {
         if (same) {
           if (defined && same.defined) throw this.error(`メンバー関数 ${cls.name}::${name} の定義が 2 つあります`, node, `redefinition of '${gppTypeName(type.ret)} ${cls.name}::${name}(${type.params.map(gppTypeName).join(', ')})'`);
           if (defined) { same.defined = true; same.node = node; same.params = params; }
-          same.virtual ||= !!flags.virtual; same.pure ||= !!flags.pure; same.override ||= !!flags.override;
+          same.virtual ||= !!flags.virtual; same.pure ||= !!flags.pure; same.override ||= !!flags.override; same.isStatic ||= !!flags.isStatic;
           if (node) same.nodes.push(node);
           return;
         }
-        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override });
+        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override, isStatic: !!flags.isStatic });
       };
+      // static のデータメンバー（ADR-023）：大域の変数 Counter::count の束縛（メンバー関数の本体は、クラスの外の定義より先に検査する）
+      for (const sm of cls.statics ?? []) sm.binding = { kind: 'var', type: sm.type, name: sm.qualified, loc: sm.loc, local: false, isStatic: false, staticMember: sm };
       for (const p of cls.protos) add(p.name, p.ctype, p.params, null, false, p);
       for (const m of cls.methods) add(m.methodName, m.ctype, m.params, m, true, m);
       for (const [name, list] of cls.ovs) {
@@ -586,8 +618,13 @@ class Checker {
       throw this.error(`${st.tag}::${name} は ${ov.access} なので、${ov.access === 'private' ? 'クラスの外' : 'クラスとその派生クラスの外'}からは呼べません`, e,
         `'${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' is ${ov.access} within this context`);
     }
+    // static のメンバー関数の中から、オブジェクトなしで static でないメンバー関数は呼べない（ADR-023）
+    if (!obj && !ov.isStatic && this.fn?.isStatic) {
+      throw this.error(`${name} は static でないメンバー関数なので、static のメンバー関数の中からはオブジェクトなしで呼べません`, e,
+        `cannot call member function '${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' without object`);
+    }
     e.defaultArgs = this.checkArgs(e.arguments, ov.type, ov.params, `${st.tag}::${name}`);
-    e.method = { key: ov.key, obj, arrow, owner: st };
+    e.method = { key: ov.key, obj: ov.isStatic ? null : obj, arrow, owner: st, isStatic: ov.isStatic };
     // 仮想関数：呼ぶ関数は、実行するときにオブジェクトの実際の型の表から選ぶ（Animal::speak() と書いたら選ばない。Phase 7）
     if (ov.virtual && !e.callee.qualifier) e.method.vsig = vsig(name, ov.type);
     if (isStruct(ov.type.ret) && this.needsDtor(ov.type.ret)) e.tempDtor = true;
@@ -709,6 +746,26 @@ class Checker {
     for (const r of named) if (auto(r) && !r.info.isConst) r.s.moveOut = true;
   }
 
+  /**
+   * static のデータメンバーの定義（クラスの外の int Counter::count = 0;、またはクラスの中で値を決めたもの。ADR-023）：
+   * クラスの宣言と合わせ、メンバー関数の本体と同じ束縛を返す
+   */
+  staticDefinition(d) {
+    let sm = d.staticMember;
+    if (!sm) {
+      const st = this.ast.structs.get(d.staticOwner) ?? [...this.ast.structs.values()].find(x => x.tag === d.staticOwner);
+      if (!st?.cls) throw this.error(`クラス ${d.staticOwner} がありません`, d, `'${d.staticOwner}' has not been declared`);
+      const name = d.id.name.slice(d.staticOwner.length + 2);
+      sm = st.cls.statics.find(x => x.name === name);
+      if (!sm) throw this.error(`${d.id.name} は、クラス ${st.tag} の static のメンバーとして宣言されていません`, d, `'${gppTypeName(d.ctype)} ${d.id.name}' is not a static data member of 'class ${st.tag}'`);
+      if (sm.defined) throw this.error(`${d.id.name} の定義が 2 つあります`, d, `redefinition of '${gppTypeName(sm.type)} ${d.id.name}'`);
+      if (!sameType(sm.type, d.ctype)) throw this.error(`${d.id.name} の型が、クラスの中の宣言（${typeName(sm.type)}）と違います`, d, `conflicting declaration '${gppTypeName(d.ctype)} ${d.id.name}'`);
+      sm.defined = true;
+    }
+    sm.binding.node = d;
+    return sm.binding;
+  }
+
   varDecl(decl) {
     for (const d of decl.declarations) {
       if (isVoid(d.ctype)) throw this.error(`変数 ${d.id.name} の型を void にはできません`, d, `variable or field '${d.id.name}' declared void`);
@@ -745,6 +802,7 @@ class Checker {
       }
       if (isAuto(d.ctype)) this.deduceAuto(d);
       d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
+      if (d.staticOwner || d.staticMember) d.binding = this.staticDefinition(d);
       this.declare(d.id.name, d.binding, d);
       if (isStruct(d.ctype) && d.ctype.cls) { this.classVar(d); continue; }
       if (isRef(d.ctype)) {
@@ -1192,7 +1250,14 @@ class Checker {
         if (e.isString) e.lvalue = true;
         return e.ctype;
       case 'Identifier': {
+        if (e.qualifier) {   // Counter::count（static のデータメンバー。ADR-023）
+          const sr = this.staticOf(e.qualifier, e.name);
+          if (sr) return this.useStatic(e, sr);
+          if (this.methodOwner(e.qualifier, e.name)) throw this.error(`${e.qualifier.tag}::${e.name} はメンバー関数です。${e.qualifier.tag}::${e.name}() のように呼び出します`, e, 'invalid use of non-static member function');
+          throw this.error(`${e.qualifier.tag} に ${e.name} はありません`, e, `'${e.name}' is not a member of '${e.qualifier.tag}'`);
+        }
         const info = e.std ? null : this.lookup(e.name);
+        if (info?.kind === 'static') return this.useStatic(e, info);
         if (this.ast.lang === 'cpp' && !info) {
           const st = this.stdName(e);
           if (st) return st;
@@ -1211,6 +1276,8 @@ class Checker {
         }
         if (info.kind === 'enum') { e.enumValue = info.value; return T.int; }
         if (info.kind === 'field') {
+          // static のメンバー関数の中：オブジェクトがないので、フィールドは使えない（ADR-023）
+          if (this.fn?.isStatic) throw this.error(`${e.name} はフィールドです。static のメンバー関数の中では、オブジェクトのフィールドは使えません（static のメンバーだけ使えます）`, e, `invalid use of member '${(info.field.owner ?? this.fn.owner).tag}::${e.name}' in static member function`);
           // 基底クラスの private のフィールドは、派生クラスのメンバー関数からも使えない（Phase 7）
           const fo = info.field.owner ?? this.fn.owner;
           const acc = fo.cls?.access.get(info.field.name);
@@ -1283,6 +1350,13 @@ class Checker {
           throw this.error('. は構造体に付けます', e, `request for member '${e.property.name}' in something not a structure or union`);
         }
         if (!st.fields) throw this.error(`${typeName(st)} の中身が定義されていません`, e, `invalid use of undefined type '${typeName(st)}'`);
+        const sr = this.staticOf(st, e.property.name);
+        if (sr) {   // a.count・p->count（static のデータメンバー。オブジェクトは使わない。ADR-023）
+          if (!['Identifier', 'ThisExpression'].includes(e.object.type)) throw this.unsupportedError(`変数でない式から static のメンバーを使うこと（${sr.owner.tag}::${sr.sm.name} と書きます）`, e, 'accessing a static member through an expression');
+          e.type = 'Identifier';
+          delete e.object; delete e.property; delete e.arrow; delete e.computed;
+          return this.useStatic(e, sr);
+        }
         const mOwner = this.methodOwner(st, e.property.name);
         if (mOwner) {
           const ov = mOwner.cls.ovs.get(e.property.name)[0];
@@ -1305,6 +1379,7 @@ class Checker {
       case 'LambdaExpression': return this.lambdaExpr(e);
       case 'ThisExpression':
         if (!this.fn?.owner) throw this.error('this はメンバー関数の中でだけ使えます', e, "invalid use of 'this' in non-member function");
+        if (this.fn.isStatic) throw this.error('static のメンバー関数には this がありません（オブジェクトなしで呼ぶ関数です）', e, "'this' is unavailable for static member functions");
         return ptr(this.fn.owner);
       case 'ConstructExpression': {
         if (isStruct(e.ctype) && e.ctype.abstract) throw this.error(`${e.ctype.tag} は純粋仮想関数（= 0）のある抽象クラスなので、オブジェクトを作れません`, e, `cannot allocate an object of abstract type '${e.ctype.tag}'`);
@@ -1909,6 +1984,8 @@ class Checker {
       const q = e.callee.qualifier, here = this.fn?.owner;
       const mo = this.methodOwner(q, e.callee.name);
       if (!mo) throw this.error(`${q.tag} にメンバー関数 ${e.callee.name} はありません`, e, `'${e.callee.name}' is not a member of '${q.tag}'`);
+      // Counter::total()（static のメンバー関数はオブジェクトなしで、どこからでも呼べる。ADR-023）
+      if (mo.cls.ovs.get(e.callee.name).every(ov => ov.isStatic)) return this.methodCall(e, mo, null, false, e.callee.name);
       if (!here || !(here === q || isBaseOf(q, here))) {
         throw this.error(`${q.tag}::${e.callee.name}() は、${q.tag} かその派生クラスのメンバー関数の中で呼びます`, e, `cannot call member function without object`);
       }

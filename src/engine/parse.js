@@ -1281,7 +1281,7 @@ class Converter {
 
   isDeclarator(k) {
     return ['Identifier', 'PointerDeclarator', 'ArrayDeclarator', 'FunctionDeclarator', 'InitDeclarator', 'ParenthesizedDeclarator',
-      'FieldIdentifier', 'ReferenceDeclarator'].includes(k.name);
+      'FieldIdentifier', 'ReferenceDeclarator', 'ScopedIdentifier'].includes(k.name);
   }
 
   /** 型の指定のノードの列 → 型 */
@@ -1366,7 +1366,7 @@ class Converter {
       if (st.fields) throw ctx.syntaxError(`struct ${st.tag} の定義が 2 つあります`, s.from, `redefinition of 'struct ${st.tag}'`);
       const fields = [];
       // C++ のクラス（ADR-009 の追記 5b）：アクセス指定・メンバー関数・コンストラクタ・デストラクタ
-      const cls = ctx.lang === 'cpp' ? { name: st.tag, isClass, access: new Map(), protos: [], methods: [] } : null;
+      const cls = ctx.lang === 'cpp' ? { name: st.tag, isClass, access: new Map(), protos: [], methods: [], statics: [] } : null;
       let access = isClass ? 'private' : 'public';
       const items = cls ? kids(list).filter(k => !['{', '}', ';'].includes(k.name)) : kids(list).filter(k => k.name === 'FieldDeclaration');
       if (cls) st.cls = cls;   // メンバー関数の本体を読む前に（本体の中で型の名前を使う）
@@ -1391,11 +1391,12 @@ class Converter {
           cls.protos.push({
             name: d.name, ctype: d.type, params: d.params, access, loc: ctx.pm.loc(fd.from),
             virtual: fk.some(k => k.name === 'virtual') || pure, pure, override: /\b(override|final)\b/.test(text(ctx, fk[di])),
+            isStatic: fk.slice(0, di).some(k => text(ctx, k) === 'static'),
           });
           cls.access.set(d.name, access);
           continue;
         }
-        if (cls && kids(fd).some(k => text(ctx, k) === 'static')) throw ctx.unsupported('static のメンバー', fd.from, 'static members');
+        if (cls && kids(fd).some(k => text(ctx, k) === 'static')) { this.staticMember(fd, st, access); continue; }
         const fk = kids(fd);
         const di = fk.findIndex(k => this.isDeclarator(k));
         if (di < 0) throw ctx.syntaxError('フィールドの名前がありません', fd.from, 'declaration does not declare anything');
@@ -1444,6 +1445,48 @@ class Converter {
   }
 
   /**
+   * static のデータメンバー（static int count;・static const int LIMIT = 10;・static inline int n = 0;。ADR-023）。
+   * クラスに 1 つだけある変数：名前 Counter::count の大域の変数にする（gdb の名前と同じ）。クラスの中で値を決めたもの
+   * （const・constexpr・inline）は、ここで大域の変数の宣言を作る。そうでなければ、クラスの外の int Counter::count = 0; が定義
+   */
+  staticMember(fd, st, access) {
+    const ctx = this.ctx;
+    const fk = kids(fd);
+    const di = fk.findIndex(k => this.isDeclarator(k));
+    if (di < 0) throw ctx.syntaxError('フィールドの名前がありません', fd.from, 'declaration does not declare anything');
+    if (st.templateName) throw ctx.unsupported('クラステンプレートの static のメンバー', fd.from, 'static members of class templates');
+    const words = fk.slice(0, di).map(k => text(ctx, k));
+    const base = this.baseType(fk.slice(0, di).filter(k => text(ctx, k) !== 'constexpr'));
+    const isConst = words.includes('const') || words.includes('constexpr');
+    const isInline = words.includes('inline') || words.includes('constexpr');
+    const items = fk.slice(di).filter(k => k.name !== ',' && k.name !== ';');
+    for (let i = 0; i < items.length; i++) {
+      const d = items[i];
+      if (!this.isDeclarator(d)) continue;
+      const { name, type, nameNode } = this.declarator(d, base);
+      if (isFunc(type)) continue;
+      if (!isArith(type)) throw ctx.unsupported(`数の型でない static のメンバー（${name}）`, d.from, 'static data members of non-arithmetic types');
+      const iv = items[i + 1] && !this.isDeclarator(items[i + 1]) ? items[i + 1] : null;
+      const qualified = `${st.tag}::${name}`;
+      const sm = { name, qualified, type, isConst, access, loc: ctx.pm.loc(d.from), defined: false };
+      st.cls.statics.push(sm);
+      st.cls.access.set(name, access);
+      if (iv && !isInline && !(isConst && isInteger(type))) {
+        throw isConst
+          ? ctx.syntaxError(`static のメンバー ${name} は整数の型でないので、クラスの中で値を決めるには constexpr を付けます`, d.from, `'constexpr' needed for in-class initialization of static data member 'const ${typeName(type)} ${qualified}' of non-integral type [-fpermissive]`)
+          : ctx.syntaxError(`static のメンバー ${name} の値は、クラスの外で決めます（int ${qualified} = 0; のように書きます。const か inline を付ければクラスの中で決められます）`, d.from, `ISO C++ forbids in-class initialization of non-const static member '${qualified}'`);
+      }
+      if (!iv && !isInline) continue;   // クラスの外の定義を待つ
+      const init = iv ? (iv.name === 'InitializerList' ? new ExprParser(ctx, ctx.tokens(iv.from, iv.to), iv.to).parseInitializer() : this.exprIn(iv.from, iv.to)) : null;
+      sm.defined = true;
+      const decl = ctx.node('VariableDeclarator', d.from, (iv ?? d).to, {
+        id: ctx.node('Identifier', nameNode.from, nameNode.to, { name: qualified }), ctype: type, init: init?.initList && init.elements.length <= 1 ? (init.elements[0] ?? null) : init, isConst, staticMember: sm,
+      });
+      this.pendingMethods.push(ctx.node('VariableDeclaration', fd.from, fd.to, { kind: isConst ? 'const' : 'let', declarations: [decl], static: false, global: true }));
+    }
+  }
+
+  /**
    * メンバー関数・コンストラクタ・デストラクタの定義（クラスの中、またはクラスの外の Counter::add）→ FunctionDeclaration。
    * 名前は Counter::add（ビュー・gdb の関数名と同じ）。owner：クラスの型、methodName：add・Counter・~Counter
    */
@@ -1456,6 +1499,7 @@ class Converter {
     const bodyNode = ks.find(k => k.name === 'CompoundStatement');
     if (di < 0 || !bodyNode) throw ctx.syntaxError('関数の定義が正しくありません', n.from, 'expected declaration specifiers');
     const specs = ks.slice(0, di).filter(k => k.name !== 'virtual');   // virtual は型ではない（仮想関数。Phase 7）
+    const isStatic = specs.some(k => text(ctx, k) === 'static');   // static のメンバー関数（this がない。ADR-023）
     const ret = specs.length === 0 ? T.void : this.baseType(specs);
     const d = this.declarator(ks[di], ret);
     let name = d.name;
@@ -1482,7 +1526,7 @@ class Converter {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
       params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst })),
       ctype: d.type, returnType: d.type.ret, variadic: d.variadic, static: false,
-      owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override, constMethod,
+      owner, methodName: name, isCtor, isDtor, initList, access, virtual: virt, override, constMethod, isStatic,
       body, bodyEnd: ctx.pm.loc(bodyNode.to - 1),
     });
   }
@@ -1733,6 +1777,7 @@ class Converter {
       const proto = owner.cls.protos.find(p => p.name === m.methodName);
       if (!proto && !m.isCtor && !m.isDtor) throw ctx.syntaxError(`クラス ${ownerName} にメンバー関数 ${m.methodName} の宣言がありません`, scoped.from, `no declaration matches '${gccTypeNameOf(m)}'`);
       m.access = owner.cls.access.get(m.methodName) ?? 'public';
+      if (proto?.isStatic) m.isStatic = true;   // static はクラスの中の宣言にだけ書く（ADR-023）
       // 既定値はクラスの中の宣言に書く（定義には書かない）。宣言の既定値を定義の引数に写す
       if (proto) m.params.forEach((p, i) => { if (!p.defaultArg && proto.params[i]?.defaultArg) p.defaultArg = proto.params[i].defaultArg; });
       owner.cls.methods.push(m);
@@ -1805,6 +1850,12 @@ class Converter {
         }
       }
       const r = this.declarator(d, base);
+      // int Counter::count = 0;（static のデータメンバーの定義。ADR-023）：名前 Counter::count の大域の変数
+      if (r.owner && !isFunc(r.type)) {
+        if (!global) throw ctx.syntaxError(`関数の中では ${r.owner}::${r.name} を定義できません（関数の外に書きます）`, d.from, `qualified-id in declaration before '=' token`);
+        r.name = `${r.owner}::${r.name}`;
+        r.staticOwner = r.owner;
+      }
       if (isFunc(r.type)) {
         decls.push(ctx.node('FunctionPrototype', d.from, d.to, { id: { type: 'Identifier', name: r.name }, ctype: r.type, params: r.params }));
         continue;
@@ -1847,7 +1898,7 @@ class Converter {
       }
       decls.push(ctx.node('VariableDeclarator', d.from, d.to, {
         id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }),
-        ctype: type, init, isConst,
+        ctype: type, init, isConst, ...(r.staticOwner ? { staticOwner: r.staticOwner } : {}),
       }));
     }
     const vars = decls.filter(x => x.type === 'VariableDeclarator');
