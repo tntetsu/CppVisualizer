@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""授業で運用中のリポジトリを守る PreToolUse フック（docs/harness-plan.md 3-2、HAR-007。heredoc・git tag の一覧は HAR-026）。
+"""授業で運用中のリポジトリを守る PreToolUse フック（docs/harness-plan.md 3-2、HAR-007。heredoc・git tag の一覧は HAR-026。引用符の中の > ・区切りは HAR-035）。
 
 CLAUDE.md の「JSInterpreter・JSVisualizer・BhvVisualizer の main には触らない」を、文章でなく仕組みで強制する。
 
@@ -82,18 +82,60 @@ def strip_heredocs(command):
     return "\n".join(out)
 
 
+def mask_quotes(s):
+    """引用符（'…'・"…"）の中の文字を _ に置き換えた、同じ長さの文字列。引用符の中の > ・ | ・ ; は、リダイレクト・区切りではない
+    （GoVisualizer の HAR-010・台帳 XR-023。HAR-035：node -e "…filter(c=>/^(maybe|run):/…)" の => と / を、/^(maybe への書き込みと読んで止めた）"""
+    out, q, esc = [], None, False
+    for ch in s:
+        if esc:
+            out.append("_" if q else ch)
+            esc = False
+        elif ch == "\\" and q != "'":
+            out.append(ch)
+            esc = True
+        elif q:
+            if ch == q:
+                q = None
+                out.append(ch)
+            else:
+                out.append("_")
+        else:
+            if ch in ("'", '"'):
+                q = ch
+            out.append(ch)
+    return "".join(out)
+
+
+REDIRECT = r"(?<![0-9&<>])>>?\s*([^\s;&|<>]+)"
+
+
+def split_segments(command):
+    """&& ・ || ・ ; ・ | ・改行で区切る（引用符の中では区切らない。HAR-035）"""
+    masked, out, start = mask_quotes(command), [], 0
+    for m in re.finditer(r"&&|\|\||;|\||\n", masked):
+        out.append(command[start:m.start()])
+        start = m.end()
+    out.append(command[start:])
+    return out
+
+
 def bash_target(command, cwd):
     """コマンドが守るリポジトリを書き換えるなら、その名前（読むだけなら None）。
     && ・ || ・ ; ・ | で区切り、cd で移った先を追う。区切れない書き方（bash -c の中など）は調べない"""
     eff = cwd
-    for seg in re.split(r"&&|\|\||;|\||\n", strip_heredocs(command)):
-        # リダイレクトの書き込み先（2> などの番号つき・<・>& は除く）
-        for m in re.finditer(r"(?<![0-9&<>])>>?\s*([^\s;&|<>]+)", seg):
-            name = protected_of_path(os.path.expanduser(m.group(1)), eff)
+    for seg in split_segments(strip_heredocs(command)):
+        # リダイレクトの書き込み先（2> などの番号つき・<・>& は除く。引用符の中の > は数えない。HAR-035）
+        masked, spans = mask_quotes(seg), []
+        for m in re.finditer(REDIRECT, masked):
+            spans.append(m.span())
+            target = seg[m.start(1):m.end(1)].strip("'\"")
+            name = protected_of_path(os.path.expanduser(target), eff)
             if name:
                 return name
+        for a, b in reversed(spans):
+            seg = seg[:a] + " " + seg[b:]
         try:
-            words = shlex.split(re.sub(r"(?<![0-9&<>])>>?\s*[^\s;&|<>]+", " ", seg))
+            words = shlex.split(seg)
         except ValueError:
             continue
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):

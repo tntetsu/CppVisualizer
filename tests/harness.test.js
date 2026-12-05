@@ -59,7 +59,17 @@ test('運用中のリポジトリを書き換えるコマンドは止める', ()
     // heredoc で書く先は止める（中身は調べない。HAR-026）
     "cat > ../JSVisualizer/x.txt <<'EOF'\nhello\nEOF",
     "echo hi\ncd ../JSVisualizer && git commit -m x",   // 改行で区切った 2 つ目のコマンド
+    'echo x > "../JSVisualizer/a b.txt"',   // 引用符で囲んだ書き込み先（HAR-035）
+    "echo x > '../BhvVisualizer/c.txt'",
   ]) assert.equal(bash(h, c), 'deny', c);
+  // 引用符の中の > ・ ; ・ | は、リダイレクト・区切りではない（GoVisualizer の HAR-010、台帳 XR-023。HAR-035）
+  for (const c of [
+    "grep -n 'a > ../JSVisualizer/x' notes.md",
+    'echo "x; cd ../JSVisualizer && git commit -m x; y"',
+    'node -e "f(x=>../JSVisualizer/a)"',
+    'node -e "c.filter(c=>/^(maybe|run|runN):/.test(c))"',   // GoVisualizer のループで止まったもの（/^(maybe への書き込みと読んだ）
+    "echo 'a | tee ../BhvVisualizer/x.txt'",
+  ]) assert.equal(bash(h, c), null, c);
   // その中で動いているシェルからの書き換え
   assert.equal(bash(h, 'git commit -am x', join(PROJECTS, 'JSVisualizer')), 'deny');
 });

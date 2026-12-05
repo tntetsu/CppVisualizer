@@ -4,12 +4,12 @@
 
 JavaVisualizer から写したファイルの対応表と、写すときの注意は [handoff-history.md](handoff-history.md) の「3. JavaVisualizer から写すもの」「4. JavaVisualizer で分かったこと」。
 
-## 0. 最新（2026-12-05。台帳の課題 XR-030・XR-022）
+## 0. 最新（2026-12-05。台帳の課題 XR-030・XR-022・XR-023）
 
 ### 今の状態
 
-- **台帳 XR-022（利用者の依頼、2026-12-05）＝ HAR-034 は済み・コミット済み・未 push**（GoVisualizer の HAR-009・HAR-003 を正に戻した）：`command-guard.py` が while・until の条件の `pgrep -f`（`[ ]` 入りは通す）と、`pgrep -f` の結果をそのまま kill に渡す形を止める。Monitor にも効く（matcher `Bash|Monitor`）。`mutation-check.mjs` は作業ツリー 4 つで並べ（`CPPV_MUTATION_JOBS`）、止めたら片付ける。壊し方 3 通りを足し 91 通りすべて検出（並べないと 463 秒 → 167〜200 秒）。途中で止めても作業ツリーは残らない。3 つの確認の同時：順に 417 秒 → 同時に 267 秒（2 回とも通った。空きメモリの最小 1.4〜1.7 GB）を CLAUDE.md の「ルーチン」に書いた。台帳 XR-022 に CppVisualizer の側を書いた（agentic-coding-notes に名指しでコミット、未 push。Java・Python の写しが残るので「まだ」）。画面・エンジンは変えていないので `test:dom` の違いは見ていない（測る中で流して違いなし）
-  - **確認待ち**：このリポジトリと agentic-coding-notes の push（文書以外を含むので CI が走る。公開は要らない）
+- **台帳 XR-023（利用者の依頼、2026-12-05）＝ HAR-035 は済み・コミット済み・未 push**（GoVisualizer の HAR-010 を正に戻した）：`protect-production.py` が引用符の中の `>`・`;`・`|` をリダイレクト・区切りと読まない（`mask_quotes`・`split_segments`）。`tests/harness.test.js` に通す 5 例・止める 2 例（通す例は直す前の hook で失敗を確かめた）。わざと壊す確認に 2 通り・heredoc の壊す場所を直した。台帳 XR-023 に CppVisualizer の側を書いた（agentic-coding-notes に名指しでコミット、未 push。Java・Python が残るので「まだ」）。ゲート：全テスト 1,071 件・わざと壊す確認 93 通りすべて検出（画面・エンジンは変えていない）。**確認待ち**：2 つのリポジトリの push
+- **台帳 XR-022（利用者の依頼、2026-12-05）＝ HAR-034 は済み・push 済み**（`ff4d2db`、CI 47455941274 成功。agentic-coding-notes の `7236de2` も push 済み）（GoVisualizer の HAR-009・HAR-003 を正に戻した）：`command-guard.py` が while・until の条件の `pgrep -f`（`[ ]` 入りは通す）と、`pgrep -f` の結果をそのまま kill に渡す形を止める。Monitor にも効く（matcher `Bash|Monitor`）。`mutation-check.mjs` は作業ツリー 4 つで並べ（`CPPV_MUTATION_JOBS`）、止めたら片付ける。壊し方 3 通りを足し 91 通りすべて検出（並べないと 463 秒 → 167〜200 秒）。途中で止めても作業ツリーは残らない。3 つの確認の同時：順に 417 秒 → 同時に 267 秒（2 回とも通った。空きメモリの最小 1.4〜1.7 GB）を CLAUDE.md の「ルーチン」に書いた。台帳 XR-022 に CppVisualizer の側を書いた（agentic-coding-notes に名指しでコミット、未 push。Java・Python の写しが残るので「まだ」）。画面・エンジンは変えていないので `test:dom` の違いは見ていない（測る中で流して違いなし）
 
 - **台帳 XR-030（利用者の依頼、2026-12-05）の CppVisualizer の側は済み・push・公開済み**（`657e585`。CI 47447479289・公開の手動の実行 47447834013 とも成功。agentic-coding-notes の `5d205ac` も push 済み）：駆動役を共通コアの `drive` に置き換えて `trampoline.js` を消し、`write-tracking.js` は C の足し分（`CachingSeen`・書き込みの通し番号・`recorded`）だけをコアの `TrackingRecorder`・`TrackedMap` の派生クラスとして残した（GoVisualizer の write-tracking-core-plan.md の 7 節）。呼び出しの深さの上限を 3,000 段に（`sum(2998)` が動く。ADR-016 例 4、前の上限で失敗を確かめた）。CI の参照を `multilang-core-2026.12.04`・`multilang-2026.12.05` に、CLAUDE.md の「最新」も上げた。ADR-016・017・HAR-033 に追記、マニュアル 4 つの「1,000」を「3,000」に。`scripts/lib/site-dom-compare.mjs` に GoVisualizer のサイトの名前の引数を写し戻した
   - 確かめたこと：移す前と後の 111 本のトレースが同一性の形まで同じ（`compare-traces.mjs`）。画面を `multilang-2026.12.01.4` → `2026.12.05` に上げても C 版・C++ 版の 59 本・4,189 件が同じ（HEAD＋古い画面 と 作業中＋新しい画面を `site-dom-compare.mjs` で比べた）。全テスト 1070 件・`coverage:check`・`test:dom`（違いなし）・わざと壊す確認（mutation、88 通りすべて検出。駆動役の 1 通りは共通コアのテストへ移したので外し、上限の 1 通りは「上限をなくす」に替えた）・`ui-deep-recursion` が 3,000 段で通る
