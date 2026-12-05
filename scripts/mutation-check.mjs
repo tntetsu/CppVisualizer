@@ -226,6 +226,13 @@ const MUTATIONS = [
   // 共有のリポジトリの push（HAR-032）
   { name: 'hook：共有のリポジトリの push を、ほかのコマンドとつないでも止めない', file: '.claude/hooks/command-guard.py',
     from: '    if other_push and other_push[1]:', to: '    if False:', test: 'tests/harness.test.js' },
+  // テンプレート（ADR-018、台帳 XR-025）
+  { name: 'テンプレート：型引数が 1 つに決まらなくても止めない', file: 'src/engine/check.js',
+    from: '    if (have && !sameType(have, A)) return { conflict: P.name, a: have, b: A };', to: '', test: 'tests/compile-errors.test.js' },
+  { name: 'テンプレート：< > に書いた型パラメータも引数から推論する', file: 'src/engine/check.js',
+    from: '    if (fixed.has(P.name)) return null;', to: '', test: 'tests/adr-examples.test.js' },
+  { name: 'テンプレート：呼び出しの名前に型引数を付けない', file: 'src/engine/parse.js',
+    from: '        fn.id = { ...fn.id, name: key };', to: '', test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

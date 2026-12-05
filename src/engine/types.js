@@ -152,6 +152,32 @@ export function func(ret, params, variadic = false) {
 }
 
 /**
+ * テンプレートの型パラメータ（template <typename T> の T。ADR-018）。関数テンプレートの引数の形（型引数を決めるための型）にだけ使い、
+ * 実行する関数・変数の型には現れない（実体を作るときに、決まった型に置き換える）
+ */
+export function tparam(name) {
+  return Object.freeze(new CType('tparam', { name, size: 0, align: 1 }));
+}
+
+/** 引数の形の中の、型パラメータを含むクラステンプレート（Stack<T>）。決まった型引数で実体を作る前の形（ADR-018） */
+export function tinst(template, args) {
+  return Object.freeze(new CType('tinst', { template, args, name: `${template}<${args.map(a => typeName(a)).join(', ')}>`, size: 0, align: 1 }));
+}
+
+/** 型パラメータを含む形か */
+export function hasTparam(t) {
+  if (!t) return false;
+  switch (t.kind) {
+    case 'tparam': case 'tinst': return true;
+    case 'ptr': case 'ref': return hasTparam(t.to);
+    case 'array': case 'vector': return hasTparam(t.of);
+    case 'map': return hasTparam(t.key) || hasTparam(t.val);
+    case 'func': return hasTparam(t.ret) || t.params.some(hasTparam);
+    default: return false;
+  }
+}
+
+/**
  * 構造体の型。定義（フィールド）は defineStruct で足す（struct Node の中で struct Node * を使えるように、先に作る）。
  * @param {string|null} tag struct のタグ（struct Node の Node）。無名なら null
  */

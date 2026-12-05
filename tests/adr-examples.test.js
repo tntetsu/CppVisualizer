@@ -836,3 +836,41 @@ test('ADR-017 例 1：深い再帰（sum(998)）の記録で、変数を写す�
   try { events = runC(sumProg(998)).trace.length; } finally { Scope.prototype.snapshotFrom = orig; }
   assert.ok(k < events * 5, `写した回数 ${k}・イベント ${events}`);
 });
+
+// ── ADR-018：テンプレート（台帳 XR-025。見せ方は GoVisualizer の ADR-007 の案 A） ──
+const tplPre = 'template <typename T>\nT maxOf(T a, T b) {\n    if (a > b) {\n        return a;\n    }\n    return b;\n}\ntemplate <typename T>\nclass Stack {\npublic:\n    void push(T v) {\n        items[n] = v;\n        n++;\n    }\n    T pop() {\n        n--;\n        return items[n];\n    }\nprivate:\n    T items[10];\n    int n = 0;\n};';
+/** 名前が name のフレームの、最初のイベントの { 名前, 変数の型（画面の言語プロファイルが引くもの） } */
+function frameView(src, name) {
+  const cpp = createCppProfile({ a: { label: 'a', code: '' } });
+  const ev = new CDebugger(src, { lang: 'cpp' }).trace.find(e => e.callStack.at(-1)?.name === name && Object.keys(e.callStack.at(-1).varTypes).length);
+  assert.ok(ev, `フレーム ${name} がない`);
+  const f = ev.callStack.at(-1);
+  return { name: f.name, types: Object.fromEntries(Object.keys(f.varTypes).map(k => [k, cpp.varType(k, f, ev.callStack)])) };
+}
+
+test('ADR-018 例 1：maxOf(3, 5) と呼ぶと、コールスタックは maxOf<int>（推論した型引数）、変数は int a・int b', () => {
+  const src = cppProg('    int x = maxOf(3, 5);\n    cout << x << endl;', tplPre);
+  assert.deepEqual(frameView(src, 'maxOf<int>'), { name: 'maxOf<int>', types: { a: 'int', b: 'int' } });
+  assert.equal(cppOut(src), '5\n');
+});
+
+test('ADR-018 例 2：maxOf<double>(2, 7.5) と型を書くと、2 は double に変換して maxOf<double> を呼ぶ', () => {
+  const src = cppProg('    double z = maxOf<double>(2, 7.5);\n    cout << z << endl;', tplPre);
+  assert.deepEqual(frameView(src, 'maxOf<double>').types, { a: 'double', b: 'double' });
+  assert.equal(cppOut(src), '7.5\n');
+});
+
+test('ADR-018 例 3：Stack<int> st; の変数の型は Stack<int>、メンバー関数のフレームは Stack<int>::push', () => {
+  const src = cppProg('    Stack<int> st;\n    st.push(10);\n    cout << st.pop() << endl;', tplPre);
+  assert.deepEqual(frameView(src, 'Stack<int>::push'), { name: 'Stack<int>::push', types: { this: 'Stack<int> *', v: 'int' } });
+  const cpp = createCppProfile({ a: { label: 'a', code: '' } });
+  const ev = new CDebugger(src, { lang: 'cpp' }).trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(cpp.varType('st', ev.callStack[0], ev.callStack), 'Stack<int>');
+  assert.equal(cppOut(src), '10\n');
+});
+
+test('ADR-018 例 4：maxOf(3, 2.5) は T が 1 つに決まらないコンパイルエラー（英語は g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    cout << maxOf(3, 2.5) << endl;', tplPre));
+  assert.match(e.message, /関数テンプレート maxOf の T が 1 つに決まりません（int と double）/);
+  assert.equal(e.gcc, "no matching function for call to 'maxOf(int, double)'");
+});

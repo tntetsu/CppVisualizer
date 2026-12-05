@@ -141,6 +141,8 @@ def fname(frame):
         return 'lambda'
     if '::operator()(' in name:
         return re.sub(r'\[abi:\w+\]', '', name.split('::operator()(')[0]) + '::operator()'
+    # テンプレートの型引数の std::string（gdb は std::__cxx11::basic_string<char, …> と書く）は string（エンジン・画面の書き方。ADR-018）
+    name = name.replace('std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >', 'string').replace(' >', '>')
     return re.sub(r'\[abi:\w+\]', '', name.split('(')[0])   # getOwner[abi:cxx11] → getOwner
 
 
@@ -184,15 +186,30 @@ def user_frames():
 _line_start = {}
 
 
-def line_start(line):
-    """その行の最初の命令のアドレス"""
+def function_of_pc(pc):
+    """pc を含む関数（ブロックを外へたどる）"""
+    b = gdb.block_for_pc(pc)
+    while b is not None and b.function is None:
+        b = b.superblock
+    return b.function if b is not None else None
+
+
+def line_start(line, frame=None):
+    """その行の最初の命令のアドレス。テンプレートの実体（maxOf<int>・maxOf<double>）では同じ行が実体ごとに別の番地になるので、
+    frame の関数の中のものを選ぶ（ADR-018。全体の最小を使うと、2 つ目の実体の宣言の行を通り済みと読んでいた）"""
     if line not in _line_start:
         try:
             sals = gdb.decode_line(f'{SRC}:{line}')[1]
-            _line_start[line] = min(s.pc for s in sals) if sals else None
+            _line_start[line] = sorted(s.pc for s in sals)
         except gdb.error:
-            _line_start[line] = None
-    return _line_start[line]
+            _line_start[line] = []
+    pcs = _line_start[line]
+    if frame is not None:
+        fn = frame.function()
+        mine = [pc for pc in pcs if fn is not None and getattr(function_of_pc(pc), "name", None) == fn.name]
+        if mine:
+            return mine[0]
+    return pcs[0] if pcs else None
 
 
 def is_closure(t):
@@ -219,7 +236,7 @@ def visible_vars(frame, line, visited):
                 continue
             # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
-            if not sym.is_argument and not is_static and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line)):
+            if not sym.is_argument and not is_static and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line, frame)):
                 continue
             try:
                 val = sym.value(frame)

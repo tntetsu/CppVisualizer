@@ -13,6 +13,7 @@ import { CCompileError } from './errors.js';
 import {
   T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
+  hasTparam,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -52,6 +53,13 @@ class Checker {
 
   error(msg, node, gcc) {
     return new CCompileError(msg, node.loc, gcc);
+  }
+
+  /** まだ対応していない書き方（CUnsupportedError と同じ扱いの印を付けた誤り） */
+  unsupportedError(what, node, whatEn) {
+    const err = this.error(`${what} はまだ対応していません`, node, `${whatEn} ${/s$/.test(whatEn) ? 'are' : 'is'} not supported yet`);
+    err.unsupported = true;
+    return err;
   }
 
   lookup(name) {
@@ -275,6 +283,12 @@ class Checker {
     for (const [name, value] of this.ast.enumConsts) this.globals.set(name, { kind: 'enum', type: T.int, value });
     // 関数は、定義より前で使ってよい（プロトタイプがなくても）。Phase 2 で、宣言の前の呼び出しの扱いを gcc に合わせる
     for (const item of this.ast.body) {
+      if (item.type === 'FunctionTemplate') {
+        // 関数テンプレート（ADR-018）：呼び出しごとに型引数を決めて実体を作る（call → templateCall）
+        if (this.globals.has(item.name)) throw this.unsupportedError(`関数テンプレートと同じ名前（${item.name}）の関数・変数`, item, 'overloading a function template with another declaration');
+        this.globals.set(item.name, { kind: 'template', tpl: item.template, node: item });
+        continue;
+      }
       if (this.ast.lang === 'cpp') {
         // C++：同じ名前の関数を、引数の型を変えて何度も宣言・定義できる（多重定義。ADR-009 の追記 5a）
         if (item.type === 'FunctionPrototypes') for (const pr of item.prototypes) this.addOverload(pr, false);
@@ -476,6 +490,48 @@ class Checker {
     return best[0].ov;
   }
 
+  /**
+   * 関数テンプレートの呼び出し（ADR-018。台帳 XR-025）：書いた型引数（maxOf<double>(…)）と、引数の型からの推論で型引数を決め、
+   * 実体（maxOf<int>）を作って呼ぶ。実体は本体の関数の並びの後ろに足し、run() の関数の検査がそのまま検査する（本物の実体化と同じく、
+   * 本体の誤りは実体ごとに見つかる）。決まらないときは g++ と同じく no matching function for call to …
+   */
+  templateCall(e, tpl) {
+    const name = tpl.name;
+    for (const a of e.arguments) if (a.ctype === undefined) this.expr(a);
+    const argText = e.arguments.map(a => (a.isString ? 'const char*' : gppTypeName(decay(a.ctype)))).join(', ');
+    const explicit = e.callee.templateArgs ?? [];
+    const written = explicit.length ? `${name}<${explicit.map(gppTypeName).join(', ')}>` : name;   // g++ は書いた型引数も付ける
+    const noMatch = (ja) => this.error(ja, e, `no matching function for call to '${written}(${argText})'`);
+    if (explicit.length > tpl.tparams.length) throw noMatch(`関数テンプレート ${name} の < > の中の型が多すぎます（型パラメータは ${tpl.tparams.join(', ')} の ${tpl.tparams.length} つ）`);
+    const b = new Map(explicit.map((t, i) => [tpl.tparams[i], t]));
+    const n = e.arguments.length, np = tpl.params.length, required = tpl.paramInfo.filter(p => !p.defaultArg).length;
+    if (n < required || n > np) throw noMatch(`関数テンプレート ${name} の引数の数が合いません（${np} 個のところに ${n} 個）`);
+    for (const [i, a] of e.arguments.entries()) {
+      const P = tpl.params[i];
+      if (!hasTparam(P)) continue;
+      const A = isRef(a.ctype) ? a.ctype.to : a.ctype;
+      const fixed = new Set(tpl.tparams.slice(0, explicit.length));   // < > に書いた型パラメータは推論しない（引数を変換する）
+      const r = isRef(P) ? deduce(P.to, A, b, fixed) : deduce(P, decay(A), b, fixed);
+      if (r?.conflict) {
+        throw noMatch(`関数テンプレート ${name} の ${r.conflict} が 1 つに決まりません（${typeName(r.a)} と ${typeName(r.b)}）。引数の型をそろえるか、${name}<${typeName(r.a)}>(…) のように < > の中に型を書きます`);
+      }
+      if (r) throw noMatch(`${i + 1} 番目の引数の型 ${typeName(decay(A))} が、関数テンプレート ${name} の引数の形 ${typeName(P)} に合いません`);
+    }
+    const missing = tpl.tparams.find(t => !b.has(t));
+    if (missing) throw noMatch(`関数テンプレート ${name} の型パラメータ ${missing} が引数から決まりません（${name}<int>(…) のように < > の中に型を書きます）`);
+    const { fn, fresh } = tpl.instantiate(tpl.tparams.map(t => b.get(t)));
+    if (fresh) this.ast.body.push(fn);   // run() の関数の検査がこのあと検査する（for … of は足した要素もたどる）
+    e.callee.fnKey = fn.key;
+    e.callee.funcName = fn.key;
+    e.callee.ctype = fn.ctype;
+    e.callee.template = fn.template;
+    this.callAt = e;
+    e.defaultArgs = this.checkArgs(e.arguments, fn.ctype, fn.params, fn.key);
+    this.callAt = null;
+    if (isStruct(fn.ctype.ret) && this.needsDtor(fn.ctype.ret)) e.tempDtor = true;
+    return this.callResult(e, fn.ctype.ret);
+  }
+
   /** メンバー関数の呼び出し（obj.f()・p->f()・メンバー関数の中の f()。ADR-009 の追記 5b） */
   methodCall(e, st, obj, arrow, name) {
     const ovs = st.cls.ovs.get(name);
@@ -539,6 +595,7 @@ class Checker {
   addOverload(node, defined) {
     const name = node.id.name;
     let info = this.globals.get(name);
+    if (info?.kind === 'template') throw this.unsupportedError(`関数テンプレートと同じ名前（${name}）の関数・変数`, node, 'overloading a function template with another declaration');
     if (info && info.kind !== 'func') throw this.error(`${name} はすでに宣言されています`, node, `'${name}' redeclared as different kind of entity`);
     if (!info) this.globals.set(name, (info = { kind: 'func', type: node.ctype, defined: false, overloads: [] }));
     const same = info.overloads.find(ov => ov.type.params.length === node.ctype.params.length
@@ -1041,6 +1098,7 @@ class Checker {
           }
           e.thisField = info.field; e.lvalue = true; return isRef(info.type) ? info.type.to : info.type;
         }
+        if (info.kind === 'template') throw this.unsupportedError(`関数テンプレート ${e.name} を、呼び出さずに値として使うこと`, e, `using the function template '${e.name}' as a value`);
         if (info.kind === 'method') throw this.error(`${e.name} はメンバー関数です。${e.name}() のように呼び出します`, e, 'invalid use of non-static member function');
         if (info.kind === 'func') {
           e.funcName = e.name;
@@ -1726,6 +1784,7 @@ class Checker {
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp') {
       const info = this.lookup(e.callee.name);
+      if (info?.kind === 'template') return this.templateCall(e, info.tpl);
       if (info?.kind === 'method') return this.methodCall(e, info.owner, null, false, info.name);
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
@@ -1795,6 +1854,30 @@ class Checker {
     if (ff && e.arguments[ff.fmt]?.isString) this.formatArgs(e, ff);
     return this.callResult(e, ft.ret);
   }
+}
+
+/**
+ * 型引数の推論（ADR-018）：引数の形 P（型パラメータを含む）と引数の型 A を照らし合わせ、型パラメータ → 型を b に足す。
+ * 合わなければ { conflict, a, b }（同じ型パラメータに違う型）か { mismatch: true }、合えば null
+ */
+function deduce(P, A, b, fixed = new Set()) {
+  if (P.kind === 'tparam') {
+    if (fixed.has(P.name)) return null;
+    const have = b.get(P.name);
+    if (have && !sameType(have, A)) return { conflict: P.name, a: have, b: A };
+    if (!have) b.set(P.name, A);
+    return null;
+  }
+  if (!hasTparam(P)) return null;   // 型パラメータを含まない引数は、実体の検査で変換を確かめる
+  if (P.kind === 'ptr' && isPointer(A)) return deduce(P.to, A.to, b, fixed);
+  if (P.kind === 'array' && isArray(A)) return deduce(P.of, A.of, b, fixed);
+  if (P.kind === 'vector' && isVector(A)) return deduce(P.of, A.of, b, fixed);
+  if (P.kind === 'map' && isMap(A)) return deduce(P.key, A.key, b, fixed) ?? deduce(P.val, A.val, b, fixed);
+  if (P.kind === 'tinst' && isStruct(A) && A.template?.name === P.template && A.template.args.length === P.args.length) {
+    for (const [i, p] of P.args.entries()) { const r = deduce(p, A.template.args[i], b, fixed); if (r) return r; }
+    return null;
+  }
+  return { mismatch: true };
 }
 
 /** 仮想関数の形（表の鍵）：名前と引数の型 */

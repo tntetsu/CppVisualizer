@@ -17,7 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, mapType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -100,6 +100,21 @@ class Ctx {
     this.enumConsts = new Map();
     this.macros = new Map();     // name → { params: string[]|null, body: token[] }
     this.includes = new Set();
+    // テンプレート（ADR-018。台帳 XR-025）：名前 → { tparams, node }。関数テンプレートは静的な検査が型引数を決めてから実体を作る
+    this.classTemplates = new Map();
+    this.funcTemplates = new Map();
+  }
+
+  /**
+   * 型パラメータの名前（T）を型に結び付けて fn を動かす（テンプレートの実体を作るとき。ADR-018）。T は typedef の名前と同じに
+   * 引けるので、宣言・式の解析器・キャストがそのまま使える。終わったら元に戻す
+   */
+  withTypes(bindings, fn) {
+    const saved = [...bindings.keys()].map(k => [k, this.typedefs.has(k), this.typedefs.get(k)]);
+    for (const [k, v] of bindings) this.typedefs.set(k, v);
+    try { return fn(); } finally {
+      for (const [k, had, v] of saved) { if (had) this.typedefs.set(k, v); else this.typedefs.delete(k); }
+    }
   }
 
   node(type, from, to, props = {}) {
@@ -271,7 +286,7 @@ class ExprParser {
   typeAhead(k = 1) {
     const tk = this.peek(k);
     if (tk?.t === 'id' && this.ctx.lang === 'cpp' && this.ctx.usingStd && (TEMPLATES.has(tk.v) || tk.v === 'string')) return true;
-    return !!tk && tk.t === 'id' && (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v));
+    return !!tk && tk.t === 'id' && (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v) || (this.ctx.classTemplates.has(tk.v) && this.peek(k + 1)?.v === '<'));
   }
 
   /** 型の語（int・struct など。C++ では bool も） */
@@ -380,6 +395,21 @@ class ExprParser {
     const tk = this.next();
     switch (tk.t) {
       case 'id':
+        // テンプレート（ADR-018）：Stack<int>()・Stack<int>{…}（作る式）、maxOf<double>(…)（型引数を書いた呼び出し）
+        if (this.ctx.lang === 'cpp' && this.at('<') && this.ctx.classTemplates.has(tk.v)) {
+          const type = this.ctx.converter.instantiateClass(tk.v, this.typeArgList(), tk.from);
+          if (!this.at('(') && !this.at('{')) throw this.ctx.syntaxError(`${typeName(type)} のあとには ( か { が必要です`, this.posHere(), `expected primary-expression before ${this.peek() ? quoteTok(this.peek()) : 'end of input'}`);
+          const open = this.next();
+          const close = open.v === '(' ? ')' : '}';
+          const args = [];
+          if (!this.at(close)) do args.push(this.parseExpr(2)); while (this.at(',') && this.next());
+          const end = this.expect(close);
+          return this.node('ConstructExpression', tk.from, end.to, { ctype: type, args, brace: open.v === '{' });
+        }
+        if (this.ctx.lang === 'cpp' && this.at('<') && this.ctx.funcTemplates.has(tk.v) && !this.ctx.isTypeName(tk.v)) {
+          const templateArgs = this.typeArgList();
+          return this.node('Identifier', tk.from, this.toks[this.i - 1].to, { name: tk.v, templateArgs });
+        }
         if (this.ctx.lang === 'cpp' && this.ctx.typedefs.get(tk.v)?.cls && (this.at('(') || this.at('{'))) {
           // Counter(5)・Counter{1, 2}：クラスのオブジェクトを作る式（ADR-009 の追記 5b）
           const open = this.next();
@@ -501,6 +531,15 @@ class ExprParser {
     return this.node('ConstructExpression', start.from, end.to, { ctype: EXCEPTIONS[name], args, brace: false });
   }
 
+  /** テンプレートの型引数の並び < 型, 型 > を読む（ADR-018） */
+  typeArgList() {
+    this.expect('<');
+    const types = [];
+    do types.push(this.parseTypeName({ noArray: true })); while (this.at(',') && this.next());
+    this.closeAngle();
+    return types;
+  }
+
   /** < 型 > を読む（>> は 2 つの > に分ける） */
   templateArgs(name) {
     this.expect('<');
@@ -577,6 +616,12 @@ class ExprParser {
   parseTypeName({ noArray = false } = {}) {
     const words = [];
     const tk0 = this.peek();
+    if (this.ctx.lang === 'cpp' && tk0?.t === 'id' && this.ctx.classTemplates.has(tk0.v) && this.peek(1)?.v === '<') {
+      this.next();
+      let type = this.ctx.converter.instantiateClass(tk0.v, this.typeArgList(), tk0.from);   // Stack<int>（ADR-018）
+      while (this.at('*')) { this.next(); type = ptr(type); }
+      return type;
+    }
     if (this.ctx.lang === 'cpp' && tk0?.t === 'id' && (TEMPLATES.has(tk0.v) || (tk0.v === 'string' && this.ctx.usingStd))) {
       this.next();
       let type = tk0.v === 'string' ? T.string : this.templateArgs(tk0.v);
@@ -899,6 +944,7 @@ export function parse(source, { lang = 'c' } = {}) {
   if (lang === 'cpp') tree.iterate({ enter: (n) => { if (n.name === 'LambdaExpression') ctx.lambdas.set(n.from, n.node); } });
   const body = [];
   for (const n of kids(tree.topNode)) body.push(...conv.top(n));
+  body.push(...conv.takeMethods());   // 関数の本体の中で実体を作ったクラステンプレートのメンバー関数（ADR-018）
   return {
     type: 'Program', body, loc: { line: 1, column: 1 }, end: null, range: [0, source.length], source,
     includes: [...ctx.includes], structs: ctx.structs, enumConsts: ctx.enumConsts, lang, usingStd: ctx.usingStd,
@@ -933,7 +979,6 @@ const isStructType = (t) => t?.kind === 'struct';
  */
 const CPP_UNSUPPORTED = {
   friend: ['friend', 'friend declarations'],
-  TemplateDeclaration: ['テンプレートの定義（template <…>）', 'templates'],
   NamespaceDefinition: ['名前空間の定義（namespace）', 'namespace definitions'],
 };
 function cppUnsupported(ctx, tree) {
@@ -1027,12 +1072,117 @@ class Converter {
       case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', n.from, 'unions');
       case ';': return [];
       case 'UsingDeclaration': this.using(n); return [];
+      case 'TemplateDeclaration': return this.templateDecl(n);
     }
     if (n.name.startsWith('Preproc')) { this.preproc(n); return []; }
     // x = 3;（関数の外の代入）：gcc は型のない宣言（int x = 3）と読んで警告する（gcc 14 からはエラー）
     const src = text(ctx, n);
     throw ctx.syntaxError(`ここに「${src.split('\n')[0].slice(0, 20)}」は書けません（関数の外に書けるのは、宣言と関数の定義です）`, n.from,
       /^\s*[A-Za-z_]\w*\s*=[^=]/.test(src) ? 'data definition has no type or storage class' : 'expected declaration');
+  }
+
+  /**
+   * template <typename T> …（ADR-018。台帳 XR-025）。型パラメータは typename・class だけ。中身は関数（関数テンプレート）か
+   * クラス（クラステンプレート）。どちらも、決まった型引数ごとに、型パラメータをその型に結び付けて木を変換し直して実体を作る
+   * （本物の C++ の実体化と同じ考え方。実体の名前は maxOf<int>・Stack<int>）
+   */
+  templateDecl(n) {
+    const ctx = this.ctx;
+    const ks = kids(n);
+    const plist = ks.find(k => k.name === 'TemplateParameterList');
+    const tparams = [];
+    for (const p of kids(plist).filter(k => !['<', '>', ','].includes(k.name))) {
+      const src = text(ctx, p);
+      if (p.name !== 'TypeParameterDeclaration' || /=/.test(src)) {
+        if (/=/.test(src)) throw ctx.unsupported(`既定の型引数（${src}）`, p.from, 'default template arguments');
+        if (/^\s*template\b/.test(src)) throw ctx.unsupported(`テンプレートを受け取るテンプレートの引数（${src}）`, p.from, 'template template parameters');
+        throw ctx.unsupported(`型でないテンプレートの引数（${src}。型パラメータは typename T・class T だけ）`, p.from, 'non-type template parameters');
+      }
+      if (src.includes('...')) throw ctx.unsupported(`可変個の型パラメータ（${src}）`, p.from, 'variadic templates');
+      const id = kids(p).find(k => k.name === 'TypeIdentifier');
+      if (!id) throw ctx.syntaxError('型パラメータの名前がありません（template <typename T> のように書きます）', p.from, "expected identifier before '>' token");
+      tparams.push(text(ctx, id));
+    }
+    if (!tparams.length) throw ctx.unsupported('テンプレートの特殊化（template <>）', n.from, 'explicit template specializations');
+    const inner = ks.find(k => !['template', 'TemplateParameterList', ';'].includes(k.name));
+    if (inner?.name === 'FunctionDefinition') return this.functionTemplate(n, inner, tparams);
+    if (inner?.name === 'ClassSpecifier' || inner?.name === 'StructSpecifier') {
+      const tagNode = kids(inner).find(k => k.name === 'TypeIdentifier');
+      if (!tagNode || !kids(inner).some(k => k.name === 'FieldDeclarationList')) {
+        throw ctx.unsupported('クラステンプレートの宣言だけ（template <typename T> class Stack;）', inner.from, 'class template declarations without a definition');
+      }
+      const name = text(ctx, tagNode);
+      if (ctx.classTemplates.has(name) || ctx.typedefs.has(name)) throw ctx.syntaxError(`クラス ${name} の定義が 2 つあります`, inner.from, `redefinition of 'class ${name}'`);
+      ctx.classTemplates.set(name, { tparams, node: inner });
+      return [];
+    }
+    throw ctx.unsupported(`テンプレートのこの書き方（${text(ctx, inner ?? n).split('\n')[0].slice(0, 30)}。関数テンプレートとクラステンプレートの定義だけ）`, (inner ?? n).from, 'this kind of template declaration');
+  }
+
+  /** 関数テンプレート → FunctionTemplate（引数の形と、型引数から実体を作る関数。型引数は静的な検査が決める） */
+  functionTemplate(n, fdef, tparams) {
+    const ctx = this.ctx;
+    const ks = kids(fdef);
+    const di = ks.findIndex(k => ['FunctionDeclarator', 'PointerDeclarator', 'ReferenceDeclarator'].includes(k.name));
+    if (di < 0) throw ctx.syntaxError('関数の定義が正しくありません', fdef.from, 'expected declaration specifiers');
+    if (ks[di].name === 'FunctionDeclarator' && kids(ks[di])[0]?.name === 'ScopedIdentifier') {
+      throw ctx.unsupported('クラスの外での、クラステンプレートのメンバー関数の定義（メンバー関数はクラスの中で定義します）', fdef.from, 'out-of-class definitions of class template members');
+    }
+    if (di === 0) throw ctx.syntaxError('関数の戻り値の型がありません（T maxOf(T a, T b) のように、名前の前に型を書きます）', fdef.from, "return type defaults to 'int'");
+    // 引数の形：型パラメータを、型パラメータの型（tparam）に結び付けて読む
+    const generic = new Map(tparams.map(t => [t, tparam(t)]));
+    let pattern;
+    this.generic = (this.generic ?? 0) + 1;
+    try {
+      pattern = ctx.withTypes(generic, () => this.declarator(ks[di], this.baseType(ks.slice(0, di))));
+    } finally { this.generic--; }
+    const name = pattern.name;
+    if (ctx.funcTemplates.has(name)) throw ctx.unsupported(`関数テンプレートの多重定義（同じ名前 ${name} の関数テンプレートを 2 つ書くこと）`, fdef.from, 'overloaded function templates');
+    if (!isFunc(pattern.type)) throw ctx.syntaxError('関数の定義が正しくありません', fdef.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
+    const instances = new Map();
+    const tpl = {
+      name, tparams, loc: ctx.pm.loc(fdef.from),
+      params: pattern.type.params, ret: pattern.type.ret, paramInfo: pattern.params,
+      /** types（型パラメータの順の型）の実体。{ fn, fresh }（fresh：いま作った） */
+      instantiate: (types) => {
+        const key = `${name}<${types.map(t => typeName(t)).join(', ')}>`;
+        let fn = instances.get(key);
+        if (fn) return { fn, fresh: false };
+        fn = ctx.withTypes(new Map(tparams.map((t, i) => [t, types[i]])), () => this.functionDef(fdef));
+        fn.id = { ...fn.id, name: key };
+        fn.key = key;
+        fn.template = { name, args: types };
+        instances.set(key, fn);
+        return { fn, fresh: true };
+      },
+    };
+    ctx.funcTemplates.set(name, tpl);
+    return [ctx.node('FunctionTemplate', n.from, n.to, { name, template: tpl })];
+  }
+
+  /**
+   * クラステンプレートの実体（Stack<int>）。同じ型引数なら同じ型。クラスの本体を、型パラメータとクラスの名前（Stack は
+   * この実体を指す）を結び付けて変換し直す。メンバー関数は pendingMethods に入る（プログラムの本体に関数として置く）
+   */
+  instantiateClass(name, types, pos) {
+    const ctx = this.ctx;
+    const tpl = ctx.classTemplates.get(name);
+    if (types.length !== tpl.tparams.length) {
+      throw ctx.syntaxError(`クラステンプレート ${name} の < > の中には型を ${tpl.tparams.length} つ書きます`, pos,
+        `wrong number of template arguments (${types.length}, should be ${tpl.tparams.length})`);
+    }
+    // 関数テンプレートの引数の形の中（Stack<T>）：まだ実体を作らない
+    if (types.some(hasTparam)) return tinst(name, types);
+    const key = `${name}<${types.map(t => typeName(t)).join(', ')}>`;
+    const have = ctx.structs.get(key);
+    if (have) return have;
+    const st = tagType(ctx, 'struct', key, pos);
+    st.templateName = name;
+    st.template = { name, args: types };
+    const bindings = new Map(tpl.tparams.map((t, i) => [t, types[i]]));
+    bindings.set(name, st);   // クラスの中の Stack は、この実体（注入されたクラス名）
+    ctx.withTypes(bindings, () => this.structSpec(tpl.node, key));
+    return st;
   }
 
   /** using namespace std;（C++。ほかの using はまだ） */
@@ -1109,6 +1259,9 @@ class Converter {
           if (ctx.lang === 'cpp' && (name === 'ostream' || name === 'istream') && ctx.usingStd && !ctx.typedefs.has(name)) { words.push({ t: 'base', type: name === 'ostream' ? T.ostream : T.istream }); break; }
           if (ctx.lang === 'cpp' && EXCEPTIONS[name] && ctx.usingStd && !ctx.typedefs.has(name)) { words.push({ t: 'base', type: EXCEPTIONS[name] }); break; }
           if (TYPE_WORDS.has(name)) { words.push({ t: 'word', v: name, from: s.from }); break; }   // _Bool（lezer は型の名前と読む）
+          if (!ctx.typedefs.has(name) && ctx.classTemplates.has(name)) {
+            throw ctx.syntaxError(`クラステンプレート ${name} は、${name}<int> のように < > の中に型を書いて使います`, s.from, 'class template argument deduction failed:');   // g++（C++17）はクラスの型引数を初期化子から決めようとして失敗する
+          }
           if (!ctx.typedefs.has(name)) throw ctx.syntaxError(`型 ${name} が見つかりません`, s.from, `unknown type name '${name}'`);
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
           break;
@@ -1129,13 +1282,15 @@ class Converter {
     return specifierType(ctx, words, specs[0]?.from ?? 0);
   }
 
-  structSpec(s) {
+  structSpec(s, tagOverride = null) {
     const ctx = this.ctx;
     const tagNode = kids(s).find(k => k.name === 'TypeIdentifier');
     const list = kids(s).find(k => k.name === 'FieldDeclarationList');
     const isClass = s.name === 'ClassSpecifier';
     let st;
-    if (tagNode) {
+    if (tagOverride) {
+      st = tagType(ctx, 'struct', tagOverride, s.from);   // クラステンプレートの実体（Stack<int>。ADR-018）
+    } else if (tagNode) {
       st = tagType(ctx, 'struct', text(ctx, tagNode), s.from);
     } else {
       st = struct(null);
@@ -1253,7 +1408,9 @@ class Converter {
     const specs = ks.slice(0, di).filter(k => k.name !== 'virtual');   // virtual は型ではない（仮想関数。Phase 7）
     const ret = specs.length === 0 ? T.void : this.baseType(specs);
     const d = this.declarator(ks[di], ret);
-    const name = d.name;
+    let name = d.name;
+    // クラステンプレートの実体（ADR-018）：コンストラクタ・デストラクタの名前 Stack・~Stack は、実体の名前 Stack<int> と同じに扱う
+    if (owner.templateName && (name === owner.templateName || name === `~${owner.templateName}`)) name = name.replace(owner.templateName, owner.tag);
     const isCtor = name === owner.tag, isDtor = name === `~${owner.tag}`;
     const virt = ks.slice(0, di).some(k => k.name === 'virtual');
     const constMethod = /\)\s*const\b/.test(text(ctx, ks[di]));   // int get() const（g++ の文面に const を付ける）
@@ -1270,7 +1427,7 @@ class Converter {
     }
     const body = this.block(bodyNode);
     body.functionBody = true;
-    const qualified = `${owner.tag}::${name}`;
+    const qualified = `${owner.tag}::${d.name}`;   // Stack<int>::Stack（gdb の関数名と同じ）
     return ctx.node('FunctionDeclaration', n.from, n.to, {
       id: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: qualified }),
       params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg })),
@@ -1319,6 +1476,11 @@ class Converter {
     const ctx = this.ctx;
     const ks = kids(s);
     const name = text(ctx, ks[0]).replace(/\s+/g, '').replace(/^std::/, '');
+    if (ctx.lang === 'cpp' && ctx.classTemplates.has(text(ctx, ks[0]))) {
+      const targs = kids(ks.find(k => k.name === 'TemplateArgumentList')).filter(k => !['<', '>', ','].includes(k.name));
+      if (targs.some(k => k.name !== 'TypeDescriptor')) throw ctx.unsupported(`型でないテンプレートの引数（${text(ctx, s)}）`, s.from, 'non-type template arguments');
+      return this.instantiateClass(text(ctx, ks[0]), targs.map(td => this.typeDescriptor(td)), s.from);
+    }
     if (ctx.lang !== 'cpp' || !TEMPLATES.has(name)) throw ctx.unsupported(`テンプレート ${text(ctx, s)}`, s.from, `the template ${text(ctx, s)}`);
     const args = kids(ks.find(k => k.name === 'TemplateArgumentList')).filter(k => k.name === 'TypeDescriptor').map(td => this.typeDescriptor(td));
     const want = name === 'map' ? 2 : 1;

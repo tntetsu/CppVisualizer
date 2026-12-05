@@ -26,14 +26,34 @@ test('まだ対応していない：using namespace std; のほかの using', ()
   assert.match(e.message, /using（using std::cout;） はまだ対応していません/);
 });
 
+// テンプレート（ADR-018。台帳 XR-025）：関数テンプレートとクラステンプレート（メンバー関数はクラスの中）の外の書き方は止める（g++ は通す）
+test('ADR-018：まだ対応していないテンプレートの書き方', () => {
+  const cases = [
+    ['template <int N>\nint times(int x) {\n    return x * N;\n}', '    cout << times<3>(2) << endl;', /型でないテンプレートの引数（int N。型パラメータは typename T・class T だけ） はまだ対応していません/, 'template <int N>'],
+    ['template <typename T = int>\nT zero() {\n    return T();\n}', '    cout << zero() << endl;', /既定の型引数（typename T = int） はまだ対応していません/, 'template <typename T = int>'],
+    ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}\ntemplate <>\nint twice(int x) {\n    return x + x;\n}', '    cout << twice(3) << endl;', /テンプレートの特殊化（template <>） はまだ対応していません/, 'template <>'],
+    ['template <typename T>\nclass Box {\npublic:\n    T v;\n    T get();\n};\ntemplate <typename T>\nT Box<T>::get() {\n    return v;\n}', '    Box<int> b;\n    b.v = 1;\n    cout << b.get() << endl;', /クラスの外での、クラステンプレートのメンバー関数の定義（メンバー関数はクラスの中で定義します） はまだ対応していません/, 'T Box<T>::get'],
+    ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}\ntemplate <typename T>\nT twice(T x, T y) {\n    return x * y;\n}', '    cout << twice(3) << endl;', /関数テンプレートの多重定義（同じ名前 twice の関数テンプレートを 2 つ書くこと） はまだ対応していません/, 'T twice(T x, T y)'],
+    ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}\ndouble twice(double x) {\n    return x + x;\n}', '    cout << twice(3) << endl;', /関数テンプレートと同じ名前（twice）の関数・変数 はまだ対応していません/, 'double twice'],
+    ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    int (*f)(int) = twice;\n    cout << f(3) << endl;', /関数テンプレート twice を、呼び出さずに値として使うこと はまだ対応していません/, '= twice'],
+    ['template <typename T>\nclass Box;', '', /クラステンプレートの宣言だけ（template <typename T> class Stack;） はまだ対応していません/, 'class Box;'],
+  ];
+  for (const [pre, body, re, mark] of cases) {
+    const src = prog(body, pre);
+    const e = unsupported(src);
+    assert.match(e.message, re);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);
+    assert.match(e.gcc, /not supported yet/);
+  }
+});
+
 // 継承は黙って読み飛ばしていた（class B : public A の A のフィールドが B になかった）。ほかは紛らわしい構文エラーだった（ADR-009 の追記 5d）
-test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・テンプレート・名前空間', () => {
+test('まだ対応していない：多重継承・private の継承・仮想関数のない基底クラスへの仮想関数・friend・名前空間', () => {
   const cases = [
     ['class A {\npublic:\n    int x;\n};\nclass C {\npublic:\n    int z;\n};\nclass B : public A, public C {\npublic:\n    int y;\n};', '    B b;\n    b.x = 1;\n    cout << b.x << endl;', /多重継承（基底クラスを 2 つ以上書くこと） はまだ対応していません/, ': public'],
     ['class A {\npublic:\n    int x;\n};\nclass B : private A {\npublic:\n    int y;\n};', '    B b;\n    b.y = 1;\n    cout << b.y << endl;', /private の継承（public で継承します） はまだ対応していません/, ': private'],
     ['class A {\npublic:\n    int x;\n};\nclass B : public A {\npublic:\n    virtual int f() {\n        return 1;\n    }\n};', '    B b;\n    cout << b.f() << endl;', /仮想関数のないクラスを基底にして、派生クラスで仮想関数を足すこと/, 'class B'],
     ['class A {\n    friend void g();\n    int x;\n};', '', /friend はまだ対応していません/, 'friend'],
-    ['template <typename T>\nT twice(T x) {\n    return x * 2;\n}', '    cout << twice(3) << endl;', /テンプレートの定義（template <…>） はまだ対応していません/, 'template'],
 
     ['namespace my {\nint f() {\n    return 1;\n}\n}', '    cout << my::f() << endl;', /名前空間の定義（namespace） はまだ対応していません/, 'namespace my'],
   ];

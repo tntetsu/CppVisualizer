@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-017 -->
+<!-- 反映済み: ADR-018 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -62,7 +62,9 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 参照を返す関数（`int &first(…)`・`Vec &operator+=`・`operator[]`・`operator=`・`++`）、関数オブジェクト（`operator()` を書いたクラス。`sort` の比べ方にも渡せる）、型変換の演算子（`operator int()`・`explicit operator bool()`）、キャストの `int(x)`・`static_cast<int>(x)` も使えます。
 
-まだ使えないもの：多重継承、テンプレートの定義、`mutable`・`auto` の引数のラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
+テンプレート（`template <typename T>`）：関数テンプレート（`maxOf(3, 5)` のように引数から型を決める・`maxOf<double>(…)` と書く）と、クラステンプレート（`Stack<int>`。メンバー関数はクラスの中で定義）が使えます。コールスタックには `maxOf<int>` のように決まった型が付き、変数は実際の型（`int a`）で表示します。
+
+まだ使えないもの：多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、イテレータを使う書き方、`set` などほかのコンテナ。
 
 ## 動かし方
 
