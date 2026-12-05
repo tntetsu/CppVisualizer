@@ -8,7 +8,7 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal, drive } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream,
+  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -690,6 +690,11 @@ function* _eval(node, env, rt, depth, callDepth) {
         yield destroyTemps(rt, d, callDepth);
         return new ReturnSignal(ref);
       }
+      if (node.argument.copyCtor && isStruct(fn.returnType)) {   // 写すコンストラクタを呼んで返す（ADR-020。移すときもクラスの決まりで）
+        const r = yield copyOf(node.argument, fn.returnType, env, rt, d, callDepth, node.moveOut);
+        yield destroyTemps(rt, d, callDepth);
+        return new ReturnSignal(r);
+      }
       const v = yield val(node.argument);
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
       // すべての return が同じローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
@@ -1364,6 +1369,52 @@ function moveFrom(v, t) {
     for (const f of t.fields) if (implicitMove(f.owner ?? t)) moveFrom(v.fields[f.name], f.type);
   }
 }
+/**
+ * 写すコンストラクタを書いたクラスの値を写す（ADR-020）。node（左辺値）の指すオブジェクトを、新しい箱へ写す。
+ * move：return で移す（ADR-019）。写したあと、暗黙のムーブのある部分の元を空にする
+ */
+function* copyOf(node, st, env, rt, d, cd, move = false) {
+  const box = makeStorage(st, 'zero', rt.alloc.meta(st, 'stack', null));
+  yield copyInto(box, node, st, env, rt, d, cd, move);
+  return box;
+}
+function* copyInto(box, node, st, env, rt, d, cd, move = false) {
+  const tok = rt.recorder.enter(node, env, d, cd);
+  const p = yield addrOf(node, env, rt, d, cd);
+  const src = locate(p, st, node.loc).get();
+  rt.recorder.exit(tok, src);
+  assignAggregate(box, src);   // まず中身を写す（写すコンストラクタを呼ぶ所は、下で作り直す）
+  yield copyParts(makePtr(box, 0, st), makePtr(p.base, p.offset, st), st, rt, d, cd, node.loc, null, true);
+  if (move) { moveFrom(src, st); noteHeapWrite(); }
+}
+/**
+ * dst の st の部分を、src から写す。書いた写すコンストラクタがあれば呼ぶ。なければ（コンパイラが作る写すコンストラクタ）、
+ * 基底クラス・フィールドのうち、写すコンストラクタを呼ぶ所だけを順に（gdb はコンパイラが作るものの中に入らないので、印 implicit）
+ */
+function* copyParts(dst, src, st, rt, d, cd, loc, site, whole) {
+  const ov = userCopyCtor(st);
+  if (ov) {
+    if (whole) {   // 作る前のオブジェクト（写した中身は使わない。コンストラクタが初期化する）
+      const obj = locate(dst, st, loc).get();
+      assignAggregate(obj, makeStorage(st, 'uninit'));
+      unconstructStrings(obj, st);
+    }
+    const fn = rt.functions.get(ov.key);
+    const rest = (ov.params ?? []).slice(1).map(q => q.defaultArg);
+    const args = [{ __type__: 'CRef', ptr: src, to: st }, ...(yield argValues([], { ctype: { params: fn.ctype.params.slice(1) } }, rest, null, rt, d, cd))];
+    yield callFunction(fn, args, rt, d, cd, loc, null, dst, site);
+    return;
+  }
+  if (st.base && needsCopyCall(st.base)) yield copyParts(makePtr(dst.base, dst.offset, st.base), makePtr(src.base, src.offset, st.base), st.base, rt, d, cd, loc, 'implicit', false);
+  for (const f of st.fields) {
+    if ((f.owner ?? st) !== st || !needsCopyCall(f.type)) continue;
+    const n = isArray(f.type) ? f.type.length : 1, et = isArray(f.type) ? f.type.of : f.type;
+    for (let i = 0; i < n; i++) {
+      const off = f.offset + i * et.size;
+      yield copyParts(makePtr(dst.base, dst.offset + off, et), makePtr(src.base, src.offset + off, et), et, rt, d, cd, loc, 'implicit', true);
+    }
+  }
+}
 function implicitMove(st) {
   const ovs = st.cls?.ovs;
   if (!ovs) return true;
@@ -1423,6 +1474,7 @@ function* argValues(nodes, fn, defaults, env, rt, d, cd) {
   for (let i = 0; i < nodes.length; i++) {
     const a = nodes[i];
     if (isRef(ps[i])) { args.push((yield refTo(a, ps[i], env, rt, d, cd))); continue; }
+    if (a.copyCtor && isStruct(ps[i])) { args.push((yield copyOf(a, ps[i], env, rt, d, cd))); continue; }   // 写すコンストラクタ（ADR-020）
     const v = yield rv(a, env, rt, d, cd);
     args.push(isStruct(ps[i]) ? v : convert(v, decay(a.ctype), ps[i], a.loc));
   }
@@ -1815,8 +1867,9 @@ function* initAggregate(box, type, init, env, rt, d, cd) {
     return;
   }
   if (!init.initList) {
-    // 構造体の値で初期化（Point q = p;）
-    assignAggregate(box, (yield rv(init, env, rt, d, cd)));
+    // 構造体の値で初期化（Point q = p;）。写すコンストラクタを書いたクラスは、それを呼ぶ（ADR-020）
+    if (init.copyCtor) yield copyInto(box, init, type, env, rt, d, cd);
+    else assignAggregate(box, (yield rv(init, env, rt, d, cd)));
     return;
   }
   if (isArray(type)) {
@@ -1993,6 +2046,7 @@ function* callOperator(node, env, rt, d, cd) {
     const a = oc.args[i], p = ps[i];
     if (isRef(p) && isStream(p.to)) args.push((yield rv(a, env, rt, d, cd)));
     else if (isRef(p)) args.push((yield refTo(a, p, env, rt, d, cd)));
+    else if (a.copyCtor && isStruct(p)) args.push((yield copyOf(a, p, env, rt, d, cd)));   // 写すコンストラクタ（ADR-020）
     else {
       const v = yield rv(a, env, rt, d, cd);
       args.push(isStruct(p) ? v : convert(v, decay(a.ctype), p, a.loc));
@@ -2049,6 +2103,7 @@ function* call(node, env, rt, d, cd) {
   for (let i = 0; i < node.arguments.length; i++) {
     const a = node.arguments[i];
     if (isRef(argTypes[i])) { args.push((yield refTo(a, argTypes[i], env, rt, d, cd))); continue; }   // 参照の引数：呼び出し元の場所に結び付ける
+    if (a.copyCtor && isStruct(argTypes[i])) { args.push((yield copyOf(a, argTypes[i], env, rt, d, cd))); continue; }   // 写すコンストラクタ（ADR-020）
     const v = yield rv(a, env, rt, d, cd);
     args.push(isStruct(argTypes[i]) ? v : convert(v, decay(a.ctype), argTypes[i], a.loc));
   }

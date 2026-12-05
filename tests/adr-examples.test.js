@@ -918,3 +918,23 @@ test('ADR-019 例 4：2 つのローカル変数のどちらかを返す関数�
   const pre = 'class Tag {\npublic:\n    Tag(int k) : id(k) {\n    }\n    ~Tag() {\n        cout << "bye " << id << endl;\n    }\n    int id;\n};\nTag twoLocals(int c) {\n    Tag x(1);\n    Tag y(2);\n    if (c > 0) {\n        return x;\n    }\n    return y;\n}';
   assert.equal(cppOut(cppProg('    Tag t = twoLocals(0);\n    cout << t.id << endl;', pre)), 'bye 2\nbye 1\n2\nbye 2\n');
 });
+
+// ── ADR-020：書いた写すコンストラクタを、本物と同じ所で呼ぶ ──
+const copyPre = 'class C {\npublic:\n    C() {\n    }\n    C(const C &o) : n(o.n + 1) {\n        cout << "copy " << n << endl;\n    }\n    int n = 0;\n};\nstruct Holder {\n    C c;\n    int k = 0;\n};\nvoid take(C c) {\n    cout << "take " << c.n << endl;\n}\nC give(C c) {\n    return c;\n}';
+
+test('ADR-020 例 1：C b = a; と C b(a); は、書いた写すコンストラクタを呼ぶ（g++ と同じ出力）', () => {
+  assert.equal(cppOut(cppProg('    C a;\n    C b = a;\n    C e(a);\n    cout << b.n << e.n << endl;', copyPre)), 'copy 1\ncopy 1\n11\n');
+});
+
+test('ADR-020 例 2：値で渡す引数・値で返す return も、写すコンストラクタを呼ぶ（give(a) は 2 回）', () => {
+  assert.equal(cppOut(cppProg('    C a;\n    take(a);\n    C g = give(a);\n    cout << g.n << endl;', copyPre)), 'copy 1\ntake 1\ncopy 1\ncopy 2\n2\n');
+});
+
+test('ADR-020 例 3：写すコンストラクタを書いていない構造体を写すと、フィールドのクラスの写すコンストラクタを呼ぶ', () => {
+  assert.equal(cppOut(cppProg('    Holder h1;\n    Holder h2 = h1;\n    cout << h2.c.n << endl;', copyPre)), 'copy 1\n1\n');
+});
+
+test('ADR-020 例 4：写すコンストラクタのあるクラスの vector は「まだ対応していません」（黙って写さない）', () => {
+  const e = cppError(cppProg('    vector<C> v;\n    cout << v.size() << endl;', `#include <vector>\n${copyPre}`));
+  assert.match(e.message, /写すコンストラクタのあるクラス（C）を vector・map の要素にすること はまだ対応していません/);
+});

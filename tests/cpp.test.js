@@ -195,3 +195,31 @@ test('参照を返す関数の誤り：関数の中の変数・一時的な値�
   const e3 = err(prog('    int y = bad();\n    cout << y << endl;', 'int &bad() {\n    int a[2] = {1, 2};\n    return a[0];\n}'));
   assert.equal(e3.cause?.kind, 'dangling');
 });
+
+// 写すコンストラクタ（ADR-020）：書いた写すコンストラクタを呼べない所で写すときは、黙って写さず止める（g++ は通す）
+test('ADR-020：写すコンストラクタのあるクラスを、まだ写せない所で写す', () => {
+  const pre = 'class C {\npublic:\n    C() {\n    }\n    C(const C &o) {\n        cout << "copy" << endl;\n    }\n};';
+  const cases = [
+    ['    vector<C> v;', /写すコンストラクタのあるクラス（C）を vector・map の要素にすること はまだ対応していません/, 'vector<C>'],
+    ['    C a[2];\n    for (C x : a) {\n        cout << 1 << endl;\n    }', /範囲 for で値として受け取ること はまだ対応していません/, 'for (C x'],
+    ['    C c;\n    auto f = [c]() {\n        return 1;\n    };\n    cout << f() << endl;', /ラムダ式で値としてキャプチャすること はまだ対応していません/, '[c]'],
+    ['    C c;\n    try {\n        throw c;\n    } catch (C &e) {\n        cout << 1 << endl;\n    }', /throw で投げること はまだ対応していません/, 'throw c'],
+    ['    try {\n        throw C();\n    } catch (C e) {\n        cout << 1 << endl;\n    }', /値として catch すること はまだ対応していません/, 'catch (C e)'],
+  ];
+  for (const [body, re, mark] of cases) {
+    const src = prog(body, `#include <vector>\n${pre}`);
+    const e = unsupported(src);
+    assert.match(e.message, re);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);
+    assert.match(e.gcc, /not supported yet/);
+  }
+});
+
+// g++ は警告だけで通すが、エンジンは止める（大域の変数はキャプチャしなくても使える。tests/stricter/ と同じ考え。ADR-004 の追記）
+test('大域の変数をキャプチャすると止める（g++ は警告 capture of variable … with non-automatic storage duration）', () => {
+  const src = prog('    auto f = [g]() {\n        return g;\n    };\n    cout << f() << endl;', 'int g = 1;');
+  const e = unsupported(src);
+  assert.match(e.message, /g はキャプチャできません/);
+  assert.equal(e.gcc, "capture of variable 'g' with non-automatic storage duration");
+  assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes('[g]')) + 1);
+});

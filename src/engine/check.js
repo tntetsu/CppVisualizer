@@ -13,7 +13,7 @@ import { CCompileError } from './errors.js';
 import {
   T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
-  hasTparam,
+  hasTparam, needsCopyCall, userCopyCtor,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -93,6 +93,7 @@ class Checker {
   /** キャプチャした変数を、ラムダ式の本体の一番外のスコープに置く（値のキャプチャは書き換えられない） */
   addCapture(ctx, name, info, byRef) {
     const t = isRef(info.type) ? info.type.to : info.type;
+    if (!byRef) this.copyUnsupported(t, ctx.node ?? info.node, 'ラムダ式で値としてキャプチャすること');
     const entry = { kind: 'var', type: byRef ? ref(t) : t, capture: { byRef }, outer: info };
     ctx.captureScope.set(name, entry);
     ctx.captured.push({ name, byRef, type: t, info });
@@ -118,7 +119,7 @@ class Checker {
     owner.lambdaCount = (owner.lambdaCount ?? 0) + 1;
     e.lambdaName = `lambda#${owner.lambdaCount}`;
     e.ownerName = owner.id?.name ?? null;   // g++ の文面（main()::<lambda(int)>）
-    const ctx = { outerScopes: this.scopes, parent: this.lambdaCtx, captureDefault: e.captureDefault, captureScope: new Map(), captured: [] };
+    const ctx = { node: e, outerScopes: this.scopes, parent: this.lambdaCtx, captureDefault: e.captureDefault, captureScope: new Map(), captured: [] };
     // 書いたキャプチャ（[x]・[&x]）：外の関数の局所変数
     for (const c of e.captures) {
       if (c.init) {   // [m = k + 1]：初期化の式の型の、値のキャプチャ（外の変数ではない）
@@ -272,6 +273,7 @@ class Checker {
   }
 
   declare(name, info, node) {
+    if (info.kind === 'var') this.copyUnsupported(isRef(info.type) ? info.type.to : info.type, node);
     const scope = this.scopes.at(-1) ?? this.globals;
     const prev = scope.get(name);
     if (prev && !(prev.kind === 'func' && info.kind === 'func')) {
@@ -393,6 +395,7 @@ class Checker {
   memberInits() {
     for (const st of this.ast.structs.values()) {
       if (!st.cls) continue;
+      for (const f of st.fields) if ((f.owner ?? st) === st && f.loc) this.copyUnsupported(f.type, f);   // vector<C> のフィールド（ADR-020）
       for (const f of st.fields) {
         const di = f.defaultInit;
         if (!di || (f.owner ?? st) !== st) continue;
@@ -411,6 +414,18 @@ class Checker {
   /** クラスのコンストラクタの組（なければ null） */
   ctorsOf(st) {
     return st?.cls?.ovs?.get(st.tag) ?? null;
+  }
+
+  /** 値で写す式：書いた写すコンストラクタを呼ぶ印（ADR-020）。作る式・関数の結果（一時的な値）は写さない（C++17） */
+  markCopy(e, t) {
+    if (isStruct(t) && e.lvalue && needsCopyCall(t)) e.copyCtor = true;
+  }
+
+  /** 写すコンストラクタを書いたクラスを、まだ写せない所で写す（ADR-020）。where がなければ vector・map の要素 */
+  copyUnsupported(t, at, where = null) {
+    const inner = (x) => isVector(x) ? inner(x.of) : isMap(x) ? (inner(x.key) ?? inner(x.val)) : isArray(x) ? inner(x.of) : isStruct(x) && needsCopyCall(x) ? x : null;
+    const st = where ? (isStruct(t) && needsCopyCall(t) ? t : null) : (isVector(t) || isMap(t)) ? inner(t) : null;
+    if (st) throw this.unsupportedError(`写すコンストラクタのあるクラス（${typeName(st)}）を${where ?? ' vector・map の要素にすること'}`, at, 'copying a class with a user-declared copy constructor here');
   }
 
   /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
@@ -452,6 +467,7 @@ class Checker {
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: fname });
       if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
+      if (i < np) this.markCopy(a, ft.params[i]);
     });
     const defaults = params ? params.slice(n).map(p => p.defaultArg) : [];
     for (const [k, d] of defaults.entries()) { if (d && d.ctype === undefined) { this.rvalue(d); this.convertible(d, ft.params[n + k], d, 'arg', { index: n + k + 1, fn: fname }); } }
@@ -558,6 +574,8 @@ class Checker {
     if (st.abstract) throw this.error(`${st.tag} は純粋仮想関数（= 0）のある抽象クラスなので、変数にできません（派生クラスの変数にするか、ポインタ・参照で使います）`, d, `cannot declare variable '${d.id.name}' to be of abstract type '${st.tag}'`);
     let brace = d.brace;
     if (d.init?.type === 'ConstructExpression' && d.init.ctype === st) { brace = d.init.brace; d.ctorArgs = d.init.args; d.ctorAt = d.init; d.init = null; }
+    // C b(a)・C b{a}（同じクラスの値から作る）：写すコンストラクタを書いていなければ、コンパイラが作るもので写す（C b = a; と同じ。ADR-020）
+    if (d.ctorArgs?.length === 1 && !userCopyCtor(st) && sameType(this.expr(d.ctorArgs[0]), st)) { d.init = d.ctorArgs[0]; d.ctorArgs = null; brace = false; }
     if (d.ctorArgs && brace && !this.ctorsOf(st)) {   // P p{1, 2}・P p = P{1, 2}：コンストラクタのない構造体はフィールドを順に
       d.init = { type: 'ArrayExpression', initList: true, elements: d.ctorArgs, loc: d.loc, range: d.range };
       d.ctorArgs = null;
@@ -655,7 +673,7 @@ class Checker {
     const named = returns.filter(r => r.s.argument);
     const first = named[0]?.info;
     if (first && !first.param && named.every(r => r.info === first) && auto(named[0])) {
-      for (const r of named) r.s.nrvo = true;
+      for (const r of named) { r.s.nrvo = true; r.s.argument.copyCtor = false; }   // そのまま渡すので写さない
       return;
     }
     for (const r of named) if (auto(r) && !r.info.isConst) r.s.moveOut = true;
@@ -752,6 +770,7 @@ class Checker {
     this.expr(init);
     this.sequence(init);
     this.convertible(init, type, init, 'init');
+    this.markCopy(init, type);
   }
 
   block(b, functionBody = false) {
@@ -772,6 +791,7 @@ class Checker {
           const t = this.rvalue(s.argument);
           this.sequence(s.argument);
           s.throwType = s.argument.isString ? ptr(T.char) : decay(t);
+          if (s.argument.lvalue) this.copyUnsupported(s.throwType, s.argument, ' throw で投げること');
           if (isStruct(s.throwType) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;
         }
         return;
@@ -781,6 +801,7 @@ class Checker {
           this.scopes.push(new Map());
           if (h.param?.name) {
             h.binding = { kind: 'var', type: h.param.ctype, name: h.param.name, loc: h.param.loc, local: true, param: true };
+            this.copyUnsupported(h.param.ctype, h.param, '値として catch すること');
             this.declare(h.param.name, h.binding, h.param);
           }
           this.block(h.body);
@@ -852,6 +873,7 @@ class Checker {
           if (isVoid(ret) && !isVoid(t)) throw this.error(`void の関数 ${this.fn.id.name} は値を返せません`, s, "'return' with a value, in function returning void");
           if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return');
           if (isStruct(ret) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;
+          if (!isVoid(ret)) this.markCopy(s.argument, ret);
         } else if (!isVoid(ret) && this.fn.id.name !== 'main') {
           throw this.error(`関数 ${this.fn.id.name} は値を返す関数です（return のあとに値を書きます）`, s, "'return' with no value, in function returning non-void");
         }
@@ -879,6 +901,7 @@ class Checker {
     s.elemType = elem;
     this.scopes.push(new Map());
     s.binding = { kind: 'var', type: vt, name: s.left.name, loc: s.left.loc, local: true, loopVar: true };
+    this.copyUnsupported(vt, s.left, '範囲 for で値として受け取ること');
     this.declare(s.left.name, s.binding, s.left);
     this.stmt(s.body);
     this.scopes.pop();
@@ -1889,6 +1912,7 @@ class Checker {
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: calleeText });
       if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
+      if (i < np) this.markCopy(a, ft.params[i]);
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
     const ff = FORMAT_FUNCS[e.callee.builtin];

@@ -244,6 +244,13 @@ const MUTATIONS = [
     from: 'if (auto(r) && !r.info.isConst) r.s.moveOut', to: 'if (auto(r)) r.s.moveOut', test: 'tests/adr-examples.test.js' },
   { name: '移す：別々のローカル変数を返す関数も NRVO にする', file: 'src/engine/check.js',
     from: 'named.every(r => r.info === first) && auto(named[0])', to: 'auto(named[0])', test: 'tests/adr-examples.test.js' },
+  // 写すコンストラクタ（ADR-020）
+  { name: '写す：写すコンストラクタを呼ぶ印を付けない', file: 'src/engine/check.js',
+    from: '    if (isStruct(t) && e.lvalue && needsCopyCall(t)) e.copyCtor = true;', to: '', test: 'tests/adr-examples.test.js' },
+  { name: '写す：フィールドのクラスの写すコンストラクタを呼ばない', file: 'src/engine/interpreter.js',
+    from: "    if ((f.owner ?? st) !== st || !needsCopyCall(f.type)) continue;", to: '    continue;', test: 'tests/adr-examples.test.js' },
+  { name: '写す：vector の要素の写すコンストラクタを止めない', file: 'src/engine/check.js',
+    from: "    if (info.kind === 'var') this.copyUnsupported(", to: "    if (false) this.copyUnsupported(", test: 'tests/cpp.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

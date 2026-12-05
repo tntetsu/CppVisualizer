@@ -323,3 +323,16 @@ export function gccTypeName(t, name = '') {
   if (GCC_INT_NAMES[t.kind]) return `${GCC_INT_NAMES[t.kind]}${name ? ` ${name}` : ''}`;
   return typeName(t, name);
 }
+
+/** 書いた写すコンストラクタ（C(const C &o)・C(C &o)）。なければ null（ADR-020） */
+export function userCopyCtor(st) {
+  return (st?.cls?.ovs?.get(st.tag) ?? []).find(o => o.type.params.length >= 1 && isRef(o.type.params[0]) && o.type.params[0].to === st
+    && (o.params ?? []).slice(1).every(p => p.defaultArg)) ?? null;
+}
+
+/** 写すときに、書いた写すコンストラクタを呼ぶ所がある（クラス・基底クラス・フィールド・フィールドの配列の要素。ADR-020） */
+export function needsCopyCall(t) {
+  if (isArray(t)) return needsCopyCall(t.of);
+  if (!isStruct(t)) return false;
+  return !!userCopyCtor(t) || needsCopyCall(t.base) || t.fields.some(f => (f.owner ?? t) === t && needsCopyCall(f.type));
+}
