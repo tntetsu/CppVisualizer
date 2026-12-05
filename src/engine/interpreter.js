@@ -587,6 +587,13 @@ function* _eval(node, env, rt, depth, callDepth) {
           if (decl.needsDtor) env.dtors.push(box);
           continue;
         }
+        if (decl.arrayElem && decl.init) {
+          // クラスの配列を { } で初期化（ADR-021）：要素はその場で作る（gdb でも、作っている途中の配列が見える）
+          declareVar(env, name, type, rt, node.global || node.static || !decl.arrayCtor ? 'zero' : 'uninit');
+          yield initAggregate(env.bindings.get(name), type, decl.init, env, rt, d, callDepth);
+          yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth);
+          continue;
+        }
         const v = decl.mapInit ? (yield buildMap(decl.mapInit, type, env, rt, d, callDepth))
           : decl.vecInit ? (yield buildVector(decl.vecInit, type, env, rt, d, callDepth))
           : !decl.init ? undefined
@@ -597,6 +604,7 @@ function* _eval(node, env, rt, depth, callDepth) {
           if (isArray(type) || isStruct(type) || isVector(type) || isMap(type)) assignAggregate(env.bindings.get(name), v);
           else env.bindings.set(name, v);
         }
+        if (decl.arrayElem) (yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth));
         if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
       }
       yield destroyTemps(rt, d, callDepth);
@@ -1430,7 +1438,28 @@ function thisOf(env) {
 
 /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
 function hasDtor(st) {
-  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type)) || hasDtor(st.base));
+  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type) || hasDtor(arrayClass(f.type))) || hasDtor(st.base));
+}
+
+/** クラスの配列の要素のクラス（C items[2] の C。ADR-021）。クラスの配列でなければ null */
+function arrayClass(t) {
+  if (!isArray(t)) return null;
+  while (isArray(t)) t = t.of;
+  return isStruct(t) && t.cls ? t : null;
+}
+const arrayCount = (t) => (isArray(t) ? t.length * arrayCount(t.of) : 1);
+
+/** p から並ぶクラスの配列の要素を、引数のないコンストラクタで順に作る（フィールドの C items[2]。ADR-021） */
+function* constructElements(p, t, rt, d, cd, site) {
+  const et = arrayClass(t);
+  const def = defaultCtor(et);
+  for (let i = 0; i < arrayCount(t); i++) {
+    const ep = makePtr(p.base, p.offset + i * et.size, et);
+    if (def) {
+      const fn = rt.functions.get(def.key);
+      yield callFunction(fn, (yield argValues([], fn, (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd)), rt, d, cd, null, null, ep, site);
+    } else yield initMembersDefault(locate(ep, et, null).get(), et, rt, d, cd, site === 'implicit');
+  }
 }
 
 /** オブジェクトの実際の型（仮想関数の呼び分け。作っている途中・壊している途中は、動いているコンストラクタ・デストラクタのクラス） */
@@ -1519,6 +1548,7 @@ function* initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
       yield callFunction(fn, (yield argValues(f.defaultInit.args, fn, f.defaultInit.defaultArgs ?? [], rt.global, rt, d, cd)), rt, d, cd, null, null, makePtr(box, baseOff + f.offset, f.type), implicit ? 'implicit' : null);
       continue;
     }
+    if (arrayClass(f.type)) { yield constructElements(makePtr(box, baseOff + f.offset, f.type), f.type, rt, d, cd, 'implicit'); continue; }
     if (!isStruct(f.type) || !f.type.cls) continue;
     const ctors = f.type.cls.ovs.get(f.type.tag);
     const def = ctors?.find(ov => (ov.params ?? []).every(p => p.defaultArg));
@@ -1556,6 +1586,8 @@ function* initMembers(fn, fenv, thisPtr, rt, d, cd) {
     // 初期化子の並びになければ、メンバーの初期値（int v = 1;）で
     const it = fn.initList.find(x => x.field === f) ?? (f.defaultInit ? { ...f.defaultInit, field: f } : null);
     const p = makePtr(thisPtr.base, thisPtr.offset + f.offset, f.type);
+    // フィールドの配列の要素は、コンパイラが作る繰り返しから作る（gdb はその中に入らない。比べるときに外す印 implicit）
+    if (arrayClass(f.type) && !it) { yield constructElements(p, f.type, rt, d, cd, 'implicit'); continue; }
     if (isStruct(f.type) && f.type.cls) {
       if (it?.ctor) {
         const ctor = rt.functions.get(it.ctor);
@@ -1589,6 +1621,8 @@ function* destroyMembers(p, st, rt, d, cd, implicit = false) {
   for (const f of [...st.fields].reverse()) {
     if ((f.owner ?? st) !== st) continue;
     if (hasDtor(f.type)) (yield destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null));
+    const et = arrayClass(f.type);
+    if (hasDtor(et)) for (let i = arrayCount(f.type) - 1; i >= 0; i--) yield destroy(makePtr(p.base, p.offset + f.offset + i * et.size, et), et, rt, d, cd, implicit ? 'implicit' : null);
   }
   // 最後に基底クラスの部分を壊す（作った逆の順。Phase 7）
   if (hasDtor(st.base)) (yield destroy(makePtr(p.base, p.offset, st.base), st.base, rt, d, cd, implicit ? 'implicit' : null));
@@ -1599,10 +1633,30 @@ function* runDtors(scope, rt, d, cd, site = null) {
   const list = scope.dtors;
   scope.dtors = [];
   for (const box of list.reverse()) {
+    if (box.arrayDtor) {   // クラスの配列（ADR-021）：後ろの要素から
+      for (let i = box.n - 1; i >= 0; i--) yield destroy(makePtr(box.arr, i * box.et.size, box.et), box.et, rt, d, cd, site ?? box.site);
+      continue;
+    }
     if (box.__c.elided) continue;
     // site 'unwind'：例外が抜けるときのデストラクタ（ライブラリの中から呼ばれるので gdb は止まらない。比べるときに外す）
     yield destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd, site);
   }
+}
+
+/**
+ * クラスの配列の要素を作る（ADR-021）：{ } に書かなかった要素（from から）を、引数のないコンストラクタで順に作り、
+ * デストラクタを呼ぶ印をスコープに置く。site：同じ所から続けて呼ぶコンストラクタ・デストラクタ（gdb との比較が 1 回にまとめる。new[] と同じ）
+ */
+function* constructArray(env, arr, decl, rt, d, cd) {
+  const et = decl.arrayElem;
+  const site = `array:${decl.loc.line}:${decl.loc.column}`;
+  const fn = decl.arrayCtor ? rt.functions.get(decl.arrayCtor) : null;
+  for (let i = decl.arrayFrom; i < decl.arrayCount; i++) {
+    const p = makePtr(arr, i * et.size, et);
+    if (fn) yield callFunction(fn, (yield argValues([], fn, decl.arrayDefaults ?? [], env, rt, d, cd)), rt, d, cd, decl.loc, null, p, site);
+    else yield initMembersDefault(locate(p, et, decl.loc).get(), et, rt, d, cd);
+  }
+  if (decl.arrayDtor) { env.dtors.push({ arrayDtor: true, arr, et, n: decl.arrayCount, site: null }); noteHeapWrite(); }   // デストラクタは gdb も要素ごとに止まる
 }
 
 /** 文の終わり：一時的なオブジェクト（Counter(3).get() の Counter(3) など）を、作った逆の順に壊す */
@@ -1876,7 +1930,13 @@ function* initAggregate(box, type, init, env, rt, d, cd) {
     let i = 0;
     for (const e of init.elements) {
       if (e.designator) i = e.designator.index;
-      yield setElement(box, i, type.of, e, env, rt, d, cd);
+      // クラスの配列の要素 C(8)：コンストラクタを要素そのものに対して呼ぶ（一時的なオブジェクトを作って写さない。ADR-021）
+      if (e.type === 'ConstructExpression' && e.ctor && e.ctype === type.of) {
+        const ctor = rt.functions.get(e.ctor);
+        const args = yield argValues(e.args, ctor, e.defaultArgs ?? [], env, rt, d, cd);
+        unconstructStrings(box[i], type.of);
+        yield callFunction(ctor, args, rt, d, cd, e.loc, null, makePtr(box, i * type.of.size, type.of));
+      } else yield setElement(box, i, type.of, e, env, rt, d, cd);
       i++;
     }
     return;

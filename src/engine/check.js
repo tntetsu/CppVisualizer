@@ -396,6 +396,15 @@ class Checker {
     for (const st of this.ast.structs.values()) {
       if (!st.cls) continue;
       for (const f of st.fields) if ((f.owner ?? st) === st && f.loc) this.copyUnsupported(f.type, f);   // vector<C> のフィールド（ADR-020）
+      for (const f of st.fields) {   // C items[2] のフィールド：引数のないコンストラクタで作る（ADR-021）
+        if ((f.owner ?? st) !== st || !isArray(f.type)) continue;
+        let et = f.type;
+        while (isArray(et)) et = et.of;
+        const ctors = isStruct(et) ? this.ctorsOf(et) : null;
+        if (ctors && !ctors.some(o => (o.params ?? []).every(q => q.defaultArg))) {
+          throw this.error(`${et.tag} には引数のないコンストラクタがないので、フィールド ${f.name} の配列の要素を作れません`, f.loc ? f : st, `no matching function for call to '${et.tag}::${et.tag}()'`);
+        }
+      }
       for (const f of st.fields) {
         const di = f.defaultInit;
         if (!di || (f.owner ?? st) !== st) continue;
@@ -431,7 +440,8 @@ class Checker {
   /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
   needsDtor(st) {
     if (!isStruct(st) || !st.cls) return false;
-    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => isStruct(f.type) && this.needsDtor(f.type)) || this.needsDtor(st.base);
+    const elem = (t) => (isArray(t) ? elem(t.of) : t);   // C items[2] のフィールド（ADR-021）
+    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => isStruct(elem(f.type)) && this.needsDtor(elem(f.type))) || this.needsDtor(st.base);
   }
 
   /**
@@ -722,8 +732,46 @@ class Checker {
         d.init.refBind = this.bindRef(d.init, d.ctype, d.init);
         continue;
       }
+      if (isArray(d.ctype)) this.classArray(d);
       if (d.init) this.initializer(d.init, d.ctype, d);
+      if (d.arrayElem) for (const e of d.init?.elements ?? []) if (['ConstructExpression', 'CallExpression'].includes(e.type)) e.prvalueConsumed = true;
     }
+  }
+
+  /**
+   * クラスの配列（ADR-021）：C a[3];・C b[3] = {C(1), 2};。要素ごとにコンストラクタを呼び（{ } に書かなかった要素は引数のない
+   * コンストラクタ）、スコープの終わりに後ろの要素からデストラクタを呼ぶ
+   */
+  classArray(d) {
+    let et = d.ctype, n = 1;
+    while (isArray(et)) { n *= et.length; et = et.of; }
+    if (!isStruct(et) || !et.cls) return;
+    if (et.abstract) throw this.error(`${et.tag} は純粋仮想関数（= 0）のある抽象クラスなので、配列にできません`, d, `cannot declare array '${d.id.name}' to be of abstract type '${et.tag}'`);
+    let given = 0;
+    if (d.init?.initList) {
+      if (et !== d.ctype.of) throw this.unsupportedError('クラスの 2 次元の配列を { } で初期化すること', d.init, 'initializing a multidimensional array of class objects');
+      given = d.init.elements.length;
+      // {5, 6}：要素の型と違う値は、その値を引数にしたコンストラクタで作る（C c[2] = {C(5), C(6)}; と同じ）
+      d.init.elements = d.init.elements.map(e => {
+        if (e.designator || !this.ctorsOf(et)) return e;
+        if (e.initList) return { type: 'ConstructExpression', ctype: et, args: e.elements, brace: true, loc: e.loc, range: e.range };
+        return sameType(decay(this.expr(e)), et) ? e : { type: 'ConstructExpression', ctype: et, args: [e], brace: false, loc: e.loc, range: e.range };
+      });
+    }
+    const ctors = this.ctorsOf(et);
+    if (given < n && ctors) {
+      const def = ctors.find(o => (o.params ?? []).every(p => p.defaultArg));
+      if (!def) {
+        throw this.error(`${et.tag} には引数のないコンストラクタがないので、配列 ${d.id.name} の要素を作れません（{ } にすべての要素を書きます）`, given ? d.init : d,
+          given ? `could not convert '<brace-enclosed initializer list>()' from '<brace-enclosed initializer list>' to '${et.tag}'` : `no matching function for call to '${et.tag}::${et.tag}()'`);
+      }
+      d.arrayCtor = def.key;
+      d.arrayDefaults = (def.params ?? []).map(p => p.defaultArg);
+    }
+    d.arrayElem = et;
+    d.arrayCount = n;
+    d.arrayFrom = given;
+    d.arrayDtor = this.needsDtor(et);
   }
 
   initializer(init, type, d) {

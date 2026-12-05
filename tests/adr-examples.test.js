@@ -938,3 +938,24 @@ test('ADR-020 例 4：写すコンストラクタのあるクラスの vector �
   const e = cppError(cppProg('    vector<C> v;\n    cout << v.size() << endl;', `#include <vector>\n${copyPre}`));
   assert.match(e.message, /写すコンストラクタのあるクラス（C）を vector・map の要素にすること はまだ対応していません/);
 });
+
+// ── ADR-021：クラスの配列の要素ごとに、コンストラクタ・デストラクタを呼ぶ ──
+const arrPre = 'class C {\npublic:\n    C() : id(0) {\n        cout << "make " << id << endl;\n    }\n    C(int v) : id(v) {\n        cout << "make " << id << endl;\n    }\n    ~C() {\n        cout << "bye " << id << endl;\n    }\n    int id;\n};';
+
+test('ADR-021 例 1：C a[2]; は要素ごとに引数のないコンストラクタを呼び、スコープの終わりに後ろの要素からデストラクタを呼ぶ', () => {
+  assert.equal(cppOut(cppProg('    {\n        C a[2];\n        cout << "mid" << endl;\n    }', arrPre)), 'make 0\nmake 0\nmid\nbye 0\nbye 0\n');
+});
+
+test('ADR-021 例 2：C b[3] = {C(1), 2}; は書いた要素をその値で作り、残りを引数のないコンストラクタで作る', () => {
+  assert.equal(cppOut(cppProg('    {\n        C b[3] = {C(1), 2};\n    }', arrPre)), 'make 1\nmake 2\nmake 0\nbye 0\nbye 2\nbye 1\n');
+});
+
+test('ADR-021 例 3：フィールドの配列 C items[2] も、オブジェクトを作るときに要素ごとに作る', () => {
+  assert.equal(cppOut(cppProg('    {\n        Box bx;\n    }', `${arrPre}\nstruct Box {\n    C items[2];\n};`)), 'make 0\nmake 0\nbye 0\nbye 0\n');
+});
+
+test('ADR-021 例 4：引数のないコンストラクタがないクラスの配列 C a[2]; はコンパイルエラー（g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    D a[2];\n    cout << a[0].id << endl;', 'class D {\npublic:\n    D(int v) : id(v) {\n    }\n    int id;\n};'));
+  assert.match(e.message, /D には引数のないコンストラクタがないので、配列 a の要素を作れません/);
+  assert.equal(e.gcc, "no matching function for call to 'D::D()'");
+});

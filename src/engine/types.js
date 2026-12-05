@@ -189,10 +189,11 @@ export function struct(tag) {
 export function defineStruct(st, fields, start = 0) {
   let off = start;   // start：仮想関数の表へのポインタ（8 バイト）の後ろから（Phase 7）
   let align = start ? 8 : 1;
-  st.fields = fields.map(({ name, type, defaultInit }) => {
+  st.fields = fields.map(({ name, type, defaultInit, loc }) => {
     off = alignUp(off, type.align);
     const f = { name, type, offset: off };
     if (defaultInit) f.defaultInit = defaultInit;   // メンバーの初期値（C++。Phase 7 のあと）
+    if (loc) f.loc = loc;   // 宣言の位置（フィールドについてのエラー。ADR-021）
     off += type.size;
     align = Math.max(align, type.align);
     return f;

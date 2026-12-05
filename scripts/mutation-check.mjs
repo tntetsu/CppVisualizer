@@ -251,6 +251,13 @@ const MUTATIONS = [
     from: "    if ((f.owner ?? st) !== st || !needsCopyCall(f.type)) continue;", to: '    continue;', test: 'tests/adr-examples.test.js' },
   { name: '写す：vector の要素の写すコンストラクタを止めない', file: 'src/engine/check.js',
     from: "    if (info.kind === 'var') this.copyUnsupported(", to: "    if (false) this.copyUnsupported(", test: 'tests/cpp.test.js' },
+  // クラスの配列（ADR-021）
+  { name: '配列：クラスの配列の要素を作らない', file: 'src/engine/interpreter.js',
+    from: '        if (decl.arrayElem) (yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth));', to: '', test: 'tests/adr-examples.test.js' },
+  { name: '配列：クラスの配列のデストラクタを前の要素から呼ぶ', file: 'src/engine/interpreter.js',
+    from: '      for (let i = box.n - 1; i >= 0; i--) yield destroy(', to: '      for (let i = 0; i < box.n; i++) yield destroy(', test: 'tests/adr-examples.test.js' },
+  { name: '配列：フィールドの配列の要素を作らない', file: 'src/engine/interpreter.js',
+    from: "    if (arrayClass(f.type)) { yield constructElements(", to: "    if (false) { yield constructElements(", test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },
