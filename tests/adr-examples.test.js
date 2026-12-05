@@ -1010,3 +1010,26 @@ test('ADR-023 例 4：static のメンバー関数の中では、オブジェク
   const e = cppError(cppProg('    cout << C::f() << endl;', 'class C {\npublic:\n    static int f() {\n        return k;\n    }\n    int k;\n};'));
   assert.equal(e.gcc, "invalid use of member 'C::k' in static member function");
 });
+
+// ── ADR-024：const の変数・引数・参照・オブジェクトへの代入を止める ──
+test('ADR-024 例 1：const int LIMIT = 10; の LIMIT = 20; はコンパイルエラー（gcc と同じ文面）', () => {
+  const e = runError(prog('    LIMIT = 20;\n    printf("%d\\n", LIMIT);', 'const int LIMIT = 10;'));
+  assert.equal(e.message, 'コンパイルエラー（5行目）: LIMIT は const の変数なので、代入することはできません');
+  assert.equal(e.gcc, "assignment of read-only variable 'LIMIT'");
+});
+
+test('ADR-024 例 2：const のメンバー関数の中で、自分のフィールドを書き換えるとコンパイルエラー（g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    Counter c;\n    cout << c.get() << endl;', 'class Counter {\npublic:\n    int get() const {\n        count++;\n        return count;\n    }\n    int count = 0;\n};'));
+  assert.match(e.message, /count は const のメンバー関数の中のフィールド（オブジェクトを書き換えない関数）なので、\+\+ で書き換えることはできません/);
+  assert.equal(e.gcc, "increment of member 'Counter::count' in read-only object");
+});
+
+test('ADR-024 例 3：const int *p・const char *names[2] の const は指す先なので、p・names[0] を書き換えるのは止めない', () => {
+  assert.equal(stdout(prog('    int y = 1;\n    const int *p = &y;\n    p = &y;\n    const char *names[2] = {"a", "b"};\n    names[0] = "c";\n    printf("%d%s\\n", *p, names[0]);')), '1c\n');
+});
+
+test('ADR-024 例 4：const の参照の引数 const int &r に代入するとコンパイルエラー（g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    int n = 3;\n    reset(n);', 'void reset(const int &r) {\n    r = 0;\n}'));
+  assert.match(e.message, /r は const の参照なので、代入することはできません/);
+  assert.equal(e.gcc, "assignment of read-only reference 'r'");
+});

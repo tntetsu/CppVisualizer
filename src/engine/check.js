@@ -381,7 +381,7 @@ class Checker {
         list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override, isStatic: !!flags.isStatic });
       };
       // static のデータメンバー（ADR-023）：大域の変数 Counter::count の束縛（メンバー関数の本体は、クラスの外の定義より先に検査する）
-      for (const sm of cls.statics ?? []) sm.binding = { kind: 'var', type: sm.type, name: sm.qualified, loc: sm.loc, local: false, isStatic: false, staticMember: sm };
+      for (const sm of cls.statics ?? []) sm.binding = { kind: 'var', type: sm.type, name: sm.qualified, loc: sm.loc, local: false, isStatic: false, isConst: sm.isConst, staticMember: sm };
       for (const p of cls.protos) add(p.name, p.ctype, p.params, null, false, p);
       for (const m of cls.methods) add(m.methodName, m.ctype, m.params, m, true, m);
       for (const [name, list] of cls.ovs) {
@@ -801,7 +801,7 @@ class Checker {
         d.ctorArgs = null;
       }
       if (isAuto(d.ctype)) this.deduceAuto(d);
-      d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
+      d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst };
       if (d.staticOwner || d.staticMember) d.binding = this.staticDefinition(d);
       this.declare(d.id.name, d.binding, d);
       if (isStruct(d.ctype) && d.ctype.cls) { this.classVar(d); continue; }
@@ -1229,12 +1229,71 @@ class Checker {
       throw this.error(`${e.name} は値でキャプチャした変数なので、書き換えられません（書き換えるには [&${e.name}] でキャプチャします）`, e,
         `${op === '++' || op === '--' ? `${op === '++' ? 'increment' : 'decrement'} of` : 'assignment of'} read-only variable '${e.name}'`);
     }
+    // const の変数・引数・参照・オブジェクトのフィールド・配列の要素には、代入も ++・-- もできない（gcc・g++ と同じ文面。ADR-024）
+    const ro = e.lvalue && this.readOnly(e);
+    if (ro) {
+      const verb = op === '++' ? 'increment' : op === '--' ? 'decrement' : 'assignment';
+      const ja = op === '++' || op === '--' ? `${op} で書き換えること` : '代入すること';
+      throw this.error(`${ro.ja}なので、${ja}はできません`, e,
+        ro.member ? `${verb} of member '${ro.name}' in read-only object` : `${verb} of read-only ${ro.what} '${ro.name}'`);
+    }
     if (!e.lvalue || isArray(e.ctype) || isFunc(e.ctype)) {
       const what = isArray(e.ctype) ? '配列そのものには代入できません（要素に 1 つずつ代入するか、strcpy などを使います）' : '左辺には変数・配列の要素など、値を入れられる場所を書きます';
       const gcc = isArray(e.ctype) ? `assignment to expression with array type` : op === '=' ? 'lvalue required as left operand of assignment' : op === '++' || op === '--' ? `lvalue required as ${op === '++' ? 'increment' : 'decrement'} operand` : 'lvalue required as left operand of assignment';
       throw this.error(what, e, gcc);
     }
     return e.ctype;
+  }
+
+  /**
+   * 書き換えられない場所か（ADR-024）：const の変数・引数（ポインタの変数は除く。const int *p の const は指す先）、
+   * const の参照、const のオブジェクトのフィールド（const のメンバー関数の中の自分のフィールドも）、その配列の要素。
+   * { what, name, ja, member } か null。name は gcc（C）・g++（C++）の文面の書き方
+   */
+  readOnly(e) {
+    const cpp = this.ast.lang === 'cpp';
+    if (e.type === 'Identifier') {
+      if (e.thisField) {
+        if (!this.fn?.constMethod) return null;
+        const owner = e.thisField.owner ?? this.fn.owner;
+        return { member: true, name: `${owner.tag}::${e.name}`, ja: `${e.name} は const のメンバー関数の中のフィールド（オブジェクトを書き換えない関数）` };
+      }
+      const b = e.binding;
+      if (!b || b.kind !== 'var') return null;
+      if (isRef(b.type)) return b.type.isConst ? { what: 'reference', name: e.name, ja: `${e.name} は const の参照` } : null;
+      let t = b.type;
+      while (isArray(t)) t = t.of;   // const char *names[3]：要素はポインタで、const はその指す先
+      if (!b.isConst || isPointer(t)) return null;
+      return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };
+    }
+    if (e.type !== 'MemberExpression') return null;
+    if (e.computed) {   // a[1]・p.a[1]：const の配列の要素（ポインタの指す先は、まだ見ない）
+      if (e.vecIndex || e.mapIndex || e.stringIndex || e.swapped || !isArray(e.object.ctype)) return null;
+      const r = this.readOnly(e.object);
+      return r ? { what: 'location', name: this.gccText(e), ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const の配列の要素` } : null;
+    }
+    if (!e.field) return null;
+    const owner = e.field.owner ?? (e.arrow ? decay(e.object.ctype).to : e.object.ctype);
+    const name = cpp ? `${owner.tag}::${e.field.name}` : e.field.name;
+    const ro = e.arrow ? e.object.type === 'ThisExpression' && this.fn?.constMethod : !!this.readOnly(e.object);
+    return ro ? { member: true, name, ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const のオブジェクトのフィールド` } : null;
+  }
+
+  /** gcc・g++ の文面での式の書き方（a[i + 1] は g++ では a[(i + 1)]、p.a は g++ では p.P::a） */
+  gccText(e) {
+    const cpp = this.ast.lang === 'cpp';
+    if (e.type === 'Identifier') return e.name;
+    if (e.type === 'Literal' && e.raw != null) return e.raw;
+    if (e.type === 'BinaryExpression') return `${this.gccText(e.left)} ${e.operator} ${this.gccText(e.right)}`;
+    if (e.type === 'MemberExpression' && e.computed) {
+      const i = this.gccText(e.property);
+      return `${this.gccText(e.object)}[${cpp && e.property.type === 'BinaryExpression' ? `(${i})` : i}]`;
+    }
+    if (e.type === 'MemberExpression' && e.field) {
+      const owner = e.field.owner ?? (e.arrow ? decay(e.object.ctype).to : e.object.ctype);
+      return `${this.gccText(e.object)}${e.arrow ? '->' : '.'}${cpp ? `${owner.tag}::` : ''}${e.field.name}`;
+    }
+    return this.ast.source.slice(e.range[0], e.range[1]);
   }
 
   /** 式の型を求めて e.ctype に入れる */

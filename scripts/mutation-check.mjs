@@ -272,6 +272,13 @@ const MUTATIONS = [
     from: '  if (fn.owner && !fn.isStatic) {', to: '  if (fn.owner) {', test: 'tests/adr-examples.test.js' },
   { name: 'static：定義のない static のメンバーを使っても止めない', file: 'src/engine/check.js',
     from: '      const sm = st.cls?.statics?.find(x => x.used && !x.defined);', to: '      const sm = null;', test: 'tests/adr-examples.test.js' },
+  // const への代入（ADR-024）
+  { name: 'const：const の変数への代入を止めない', file: 'src/engine/check.js',
+    from: '    const ro = e.lvalue && this.readOnly(e);', to: '    const ro = null;', test: 'tests/adr-examples.test.js' },
+  { name: 'const：const char *names[2] の要素（ポインタ）への代入も止める', file: 'src/engine/check.js',
+    from: '      while (isArray(t)) t = t.of;   // const char *names[3]', to: '      // const char *names[3]', test: 'tests/adr-examples.test.js' },
+  { name: 'const：const のメンバー関数の中のフィールドを見ない', file: 'src/engine/check.js',
+    from: '        if (!this.fn?.constMethod) return null;', to: '        return null;', test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },
