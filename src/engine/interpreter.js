@@ -1547,6 +1547,16 @@ function* construct(node, env, rt, d, cd) {
     const msg = a ? textBytes((yield rv(a, env, rt, d, cd)), decay(a.ctype), a.loc) : [...new TextEncoder().encode('std::exception')];
     return { __type__: 'CppException', __c: { ctype: st }, msg: [...msg] };
   }
+  if (isStringType(st)) {   // string("ab")（一時的な string）
+    if (node.fill) {   // string(3, 'x')
+      const n = Number(convert((yield rv(node.args[0], env, rt, d, cd)), decay(node.args[0].ctype), T.long, node.args[0].loc));
+      const c = convert((yield rv(node.args[1], env, rt, d, cd)), decay(node.args[1].ctype), T.char, node.args[1].loc);
+      if (n < 0 || n > 1 << 20) throw new CRuntimeError('other', `string の文字の数（${n}）が正しくありません`, node.args[0].loc, "terminate called after throwing an instance of 'std::length_error'");
+      return new CppString(Array(n).fill((c instanceof CChar ? c.code : Number(c)) & 0xff));
+    }
+    const a = node.args[0];
+    return a ? convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), st, a.loc) : new CppString();
+  }
   if (node.mapInit) {   // map<string, int>()（一時的な map）
     const m = makeStorage(st, 'zero', rt.alloc.meta(st, 'stack', null));
     assignAggregate(m, (yield buildMap(node.mapInit, st, env, rt, d, cd)));

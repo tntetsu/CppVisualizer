@@ -555,8 +555,9 @@ class Checker {
   classVar(d) {
     const st = d.ctype;
     if (st.abstract) throw this.error(`${st.tag} は純粋仮想関数（= 0）のある抽象クラスなので、変数にできません（派生クラスの変数にするか、ポインタ・参照で使います）`, d, `cannot declare variable '${d.id.name}' to be of abstract type '${st.tag}'`);
-    if (d.init?.type === 'ConstructExpression' && d.init.ctype === st) { d.ctorArgs = d.init.args; d.ctorAt = d.init; d.init = null; }
-    if (d.ctorArgs && d.brace && !this.ctorsOf(st)) {
+    let brace = d.brace;
+    if (d.init?.type === 'ConstructExpression' && d.init.ctype === st) { brace = d.init.brace; d.ctorArgs = d.init.args; d.ctorAt = d.init; d.init = null; }
+    if (d.ctorArgs && brace && !this.ctorsOf(st)) {   // P p{1, 2}・P p = P{1, 2}：コンストラクタのない構造体はフィールドを順に
       d.init = { type: 'ArrayExpression', initList: true, elements: d.ctorArgs, loc: d.loc, range: d.range };
       d.ctorArgs = null;
     }
@@ -586,6 +587,9 @@ class Checker {
       if (!f) throw this.error(`${st.tag} にフィールド ${it.name} はありません${st.fields.some(x => x.name === it.name) ? '（基底クラスのフィールドは、基底クラスのコンストラクタで初期化します）' : ''}`, it, `class '${st.tag}' does not have any field named '${it.name}'`);
       it.field = f;
       if (isStruct(f.type) && f.type.cls) { it.ctor = this.resolveCtor(f.type, it.args, it); continue; }
+      if (it.args.length > 1 && isStringType(f.type)) {   // : line(3, '-')
+        it.args = [{ type: 'ConstructExpression', ctype: T.string, args: it.args, brace: false, loc: it.loc, range: it.range }];
+      }
       if (it.args.length > 1) throw this.error(`フィールド ${it.name} の初期化の値は 1 つです`, it, `expression list treated as compound expression in mem-initializer`);
       if (it.args.length === 1) { this.rvalue(it.args[0]); this.convertible(it.args[0], f.type, it.args[0], 'init'); }
     }
@@ -656,6 +660,10 @@ class Checker {
         this.declare(d.id.name, d.binding, d);
         d.mapInit = this.mapInit(d.ctype, d.ctorArgs, d.brace, d.init, d);
         continue;
+      }
+      if (d.ctorArgs?.length > 1 && isStringType(d.ctype)) {   // string s(3, 'x')
+        d.init = { type: 'ConstructExpression', ctype: T.string, args: d.ctorArgs, brace: d.brace, loc: d.loc, range: d.range };
+        d.ctorArgs = null;
       }
       if (d.ctorArgs && !(isStruct(d.ctype) && d.ctype.cls)) {
         // int x(3)・int y{4}（数の直接の初期化）
@@ -1191,6 +1199,16 @@ class Checker {
           if (e.args.length !== want) throw this.error(`${e.ctype.name} の ( ) には${want ? 'メッセージ（文字列）を 1 つ' : '何も'}書きます`, e, `no matching function for call to 'std::${e.ctype.name}::${e.ctype.name}(${e.args.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
           if (want) { const t = this.rvalue(e.args[0]); if (!(isStringType(t) || strLike(t))) throw this.error(`${e.ctype.name} のメッセージは文字列にします`, e.args[0], `no matching function for call to 'std::${e.ctype.name}::${e.ctype.name}(${gppTypeName(t)})'`); }
           return e.ctype;
+        }
+        if (isStringType(e.ctype)) {   // string()・string("ab")・string(s)：文字列（か char *）から作る
+          if (e.args.length === 2 && !e.brace && isArith(this.rvalue(e.args[0]))) {   // string(3, 'x')：同じ文字を n 個
+            this.rvalue(e.args[1]); this.convertible(e.args[1], T.char, e.args[1], 'init');
+            e.fill = true;
+            return T.string;
+          }
+          if (e.args.length > 1) throw this.unsupportedError('string の作り方のうち、文字の数と文字（string(3, \'x\')）・文字列（string(s)）の 1 つ以外のもの', e, 'this std::string constructor');
+          if (e.args.length) { this.rvalue(e.args[0]); this.convertible(e.args[0], T.string, e.args[0], 'init'); }
+          return T.string;
         }
         if (isVector(e.ctype)) { e.vecInit = this.vectorInit(e.ctype, e.args, e.brace, null, e); return e.ctype; }
         if (isMap(e.ctype)) { e.mapInit = this.mapInit(e.ctype, e.args, e.brace, null, e); return e.ctype; }

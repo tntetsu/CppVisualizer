@@ -417,8 +417,9 @@ class ExprParser {
           const args = [];
           if (!this.at(close)) do args.push(this.parseExpr(2)); while (this.at(',') && this.next());
           const end = this.expect(close);
-          return this.node('ConstructExpression', tk.from, end.to, { ctype: this.ctx.typedefs.get(tk.v), args });
+          return this.node('ConstructExpression', tk.from, end.to, { ctype: this.ctx.typedefs.get(tk.v), args, brace: open.v === '{' });
         }
+        if (this.ctx.lang === 'cpp' && tk.v === 'string' && this.ctx.usingStd && !this.ctx.typedefs.has('string') && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
         if (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v)) {
           // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
           if (this.at('(') && this.peek(1)?.v === '*') {
@@ -453,6 +454,7 @@ class ExprParser {
             if (name?.t !== 'id') throw this.ctx.syntaxError('std:: のあとに名前が必要です', tk.to, "expected unqualified-id before ';' token");
             if (TEMPLATES.has(name.v) && this.at('<')) return this.templateConstruct(tk, name.v);
             if (EXCEPTIONS[name.v] && this.at('(')) return this.excConstruct(tk, name.v);
+            if (name.v === 'string' && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
             return this.node('Identifier', tk.from, name.to, { name: name.v, std: true });
           }
           // static_cast<int>(x)（数の型へのキャストだけ。ADR-015）
@@ -508,6 +510,16 @@ class ExprParser {
         throw this.ctx.syntaxError(`「${tk.v}」の前に式が必要です`, tk.from, `expected expression before ${quoteTok(tk)}`);
     }
     throw this.ctx.syntaxError('式が正しくありません', tk.from, 'expected expression');
+  }
+
+  /** string()・string("ab")・string{s}：一時的な string を作る式 */
+  stringConstruct(start) {
+    const open = this.next();
+    const close = open.v === '(' ? ')' : '}';
+    const args = [];
+    if (!this.at(close)) do args.push(this.parseExpr(2)); while (this.at(',') && this.next());
+    const end = this.expect(close);
+    return this.node('ConstructExpression', start.from, end.to, { ctype: T.string, args, brace: open.v === '{' });
   }
 
   /** vector<int>(…)・vector<int>{…}：テンプレートの型を読み、作る式にする */

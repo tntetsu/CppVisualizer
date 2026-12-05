@@ -233,6 +233,10 @@ const MUTATIONS = [
     from: '    if (fixed.has(P.name)) return null;', to: '', test: 'tests/adr-examples.test.js' },
   { name: 'テンプレート：呼び出しの名前に型引数を付けない', file: 'src/engine/parse.js',
     from: '        fn.id = { ...fn.id, name: key };', to: '', test: 'tests/adr-examples.test.js' },
+  { name: '作り方：string(3, \'x\') を同じ文字の並びにしない', file: 'src/engine/check.js',
+    from: '            e.fill = true;', to: '', test: 'tests/adr-examples.test.js' },
+  { name: '作り方：P p = P{…}; で { } で書いたことを落とす', file: 'src/engine/check.js',
+    from: '{ brace = d.init.brace; d.ctorArgs', to: '{ d.ctorArgs', test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

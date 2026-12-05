@@ -874,3 +874,19 @@ test('ADR-018 例 4：maxOf(3, 2.5) は T が 1 つに決まらないコンパ�
   assert.match(e.message, /関数テンプレート maxOf の T が 1 つに決まりません（int と double）/);
   assert.equal(e.gcc, "no matching function for call to 'maxOf(int, double)'");
 });
+
+// ── ADR-018 の追記：テンプレートの作業で見つけた作り方（string(…)・構造体の P{…}） ──
+test('ADR-018 例 5：string("ab")・string()・string(3, \'x\') で、一時的な string を作れる（g++ と同じ出力）', () => {
+  const src = cppProg('    string s = string("ab");\n    string e = string();\n    string a(3, \'x\');\n    cout << s << "|" << e << "|" << a << "|" << string(2, \'*\') << endl;', '#include <string>');
+  assert.equal(cppOut(src), 'ab||xxx|**\n');
+});
+
+test('ADR-018 例 6：コンストラクタのない構造体を Point p = Point{2, 1.5}; と作れる（フィールドを順に）', () => {
+  const src = cppProg('    Point p = Point{2, 1.5};\n    cout << p.x << " " << p.y << endl;', 'struct Point {\n    int x;\n    double y;\n};');
+  assert.equal(cppOut(src), '2 1.5\n');
+});
+
+test('ADR-018 例 7：string("abc", 2)（文字列と文字の数）は「まだ対応していません」', () => {
+  const e = cppError(cppProg('    string s("abc", 2);\n    cout << s << endl;', '#include <string>'));
+  assert.match(e.message, /string の作り方のうち、.* はまだ対応していません/);
+});
