@@ -400,6 +400,7 @@ class Checker {
         if ((f.owner ?? st) !== st || !isArray(f.type)) continue;
         let et = f.type;
         while (isArray(et)) et = et.of;
+        if (f.defaultInit && isStruct(et) && et.cls) throw this.unsupportedError(`クラスの配列のフィールドの初期値（${f.name} = { … }。コンストラクタの本体で値を入れます）`, f.loc ? f : st, 'default member initializers for arrays of class objects');
         const ctors = isStruct(et) ? this.ctorsOf(et) : null;
         if (ctors && !ctors.some(o => (o.params ?? []).every(q => q.defaultArg))) {
           throw this.error(`${et.tag} には引数のないコンストラクタがないので、フィールド ${f.name} の配列の要素を作れません`, f.loc ? f : st, `no matching function for call to '${et.tag}::${et.tag}()'`);
@@ -413,7 +414,25 @@ class Checker {
           err.unsupported = true;
           throw err;
         }
-        if (isStruct(f.type) && f.type.cls) { di.ctor = this.resolveCtor(f.type, di.args, di); continue; }
+        if (isStruct(f.type) && f.type.cls) {
+          // Tag tag = Tag("t");：作る式で初期化するときは、その引数でフィールドを直接作る（一時的なオブジェクトを写さない。C++17）
+          if (di.args.some(a => a.initList)) throw this.unsupportedError(`コンストラクタの引数に { … } を書くこと（${f.name}。引数の型の名前を付けて書きます）`, di, 'braced initializer lists as constructor arguments');
+          const a = di.args[0];
+          if (di.args.length === 1 && a.type === 'ConstructExpression' && a.ctype === f.type) di.args = a.args;
+          di.ctor = this.resolveCtor(f.type, di.args, di);
+          continue;
+        }
+        if (isArray(f.type)) {
+          // int nums[3] = {1, 2, 3};：数の 1 次元の配列を { } で初期化する（書かなかった要素は 0）
+          const et = f.type.of;
+          if (!di.brace || isArray(et) || isStruct(et) || isStringType(et)) {
+            throw this.unsupportedError(`配列のフィールドの初期値（${f.name}。数の 1 次元の配列を { } で初期化するものだけに対応しています）`, di, 'this default member initializer for an array');
+          }
+          if (di.args.length > f.type.length) throw this.error(`フィールド ${f.name} の配列の要素は ${f.type.length} 個なのに、初期値が ${di.args.length} 個あります`, di, `too many initializers for '${gppTypeName(f.type)}'`);
+          for (const a of di.args) { this.rvalue(a); this.convertible(a, et, a, 'init'); }
+          di.arrayInit = true;
+          continue;
+        }
         if (di.args.length > 1) throw this.error(`フィールド ${f.name} の初期値は 1 つです`, di, `too many initializers for '${gppTypeName(f.type)}'`);
         if (di.args.length === 1) { this.rvalue(di.args[0]); this.convertible(di.args[0], f.type, di.args[0], 'init'); }
       }
@@ -584,6 +603,7 @@ class Checker {
     if (st.abstract) throw this.error(`${st.tag} は純粋仮想関数（= 0）のある抽象クラスなので、変数にできません（派生クラスの変数にするか、ポインタ・参照で使います）`, d, `cannot declare variable '${d.id.name}' to be of abstract type '${st.tag}'`);
     let brace = d.brace;
     if (d.init?.type === 'ConstructExpression' && d.init.ctype === st) { brace = d.init.brace; d.ctorArgs = d.init.args; d.ctorAt = d.init; d.init = null; }
+    if (d.ctorArgs?.some(a => a.initList) && this.ctorsOf(st)) throw this.unsupportedError(`コンストラクタの引数に { … } を書くこと（${d.id.name}。引数の型の名前を付けて書きます）`, d, 'braced initializer lists as constructor arguments');
     // C b(a)・C b{a}（同じクラスの値から作る）：写すコンストラクタを書いていなければ、コンパイラが作るもので写す（C b = a; と同じ。ADR-020）
     if (d.ctorArgs?.length === 1 && !userCopyCtor(st) && sameType(this.expr(d.ctorArgs[0]), st)) { d.init = d.ctorArgs[0]; d.ctorArgs = null; brace = false; }
     if (d.ctorArgs && brace && !this.ctorsOf(st)) {   // P p{1, 2}・P p = P{1, 2}：コンストラクタのない構造体はフィールドを順に

@@ -912,6 +912,20 @@ function diagnoseStatement(ctx, src, errNode) {
 }
 
 /**
+ * int a[3]{4, 5, 6};：@lezer/cpp は配列の名前の関数の定義と読み、{ } の中の 4, 5, 6 を誤りとする。
+ * 誤りがその { } の中なら数えない（文として読み直す。Parser の FunctionDefinition）
+ */
+function inArrayBraceInit(node) {
+  for (let n = node.parent; n; n = n.parent) if (n.name === 'FunctionDefinition') return isArrayBraceDef(n);
+  return false;
+}
+
+/** @lezer/cpp が関数の定義と読んだ int a[3]{4, 5, 6} か（名前が配列で、かっこの引数がない） */
+function isArrayBraceDef(n) {
+  return !!n.getChild('ArrayDeclarator') && !!n.getChild('CompoundStatement') && !n.getChild('FunctionDeclarator');
+}
+
+/**
  * C のソースを読み、AST を返す。
  * @param {string} source
  * @param {{lang?: 'c'|'cpp'}} [opts]
@@ -934,7 +948,7 @@ export function parse(source, { lang = 'c' } = {}) {
   let tree = cppTree;
   for (let iter = 0; iter < 50; iter++) {
     let firstErr = null;
-    tree.iterate({ enter: (n) => { if (!firstErr && n.type.isError) firstErr = n.node; } });
+    tree.iterate({ enter: (n) => { if (!firstErr && n.type.isError && !(lang === 'cpp' && inArrayBraceInit(n.node))) firstErr = n.node; } });
     if (!firstErr) break;
     // まず、文の形を先頭から gcc と同じ順で読む（for (…; i++ { など。structure.js）。形が正しければ、誤りの文を読み直す
     if (iter === 0 && lang === 'c') {
@@ -1072,12 +1086,33 @@ class Converter {
     return m;
   }
 
+  /**
+   * int a[3]{4, 5, 6};（配列を { } で初期化する宣言）：@lezer/cpp は配列の名前の関数の定義と読む。宣言として読み直す
+   * （そうでなければ null）
+   */
+  arrayBraceDecl(n, global) {
+    const ctx = this.ctx;
+    if (ctx.lang !== 'cpp' || !isArrayBraceDef(n)) return null;
+    const fk = kids(n);
+    const ad = fk.find(k => k.name === 'ArrayDeclarator');
+    const body = fk.find(k => k.name === 'CompoundStatement');
+    const r = this.declarator(ad, this.baseType(fk.slice(0, fk.indexOf(ad))));
+    const p = new ExprParser(ctx, ctx.tokens(body.from, body.to), body.to);
+    const init = p.parseInitializer();
+    let ctype = r.type;
+    if (ctype.length == null) ctype = array(ctype.of, initListLength(init));
+    const decl = ctx.node('VariableDeclarator', ad.from, body.to, {
+      id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }), ctype, init, isConst: false,
+    });
+    return ctx.node('VariableDeclaration', n.from, body.to, { kind: 'let', declarations: [decl], static: false, global });
+  }
+
   /** プログラムの直下 */
   top(n) {
     const ctx = this.ctx;
     switch (n.name) {
       case 'PreprocDirective': this.preproc(n); return [];
-      case 'FunctionDefinition': return [this.functionDef(n)];
+      case 'FunctionDefinition': return [this.arrayBraceDecl(n, true) ?? this.functionDef(n)];
       case 'Declaration': { const d = this.declaration(n, true); return [...this.takeMethods(), d].filter(Boolean); }
       case 'TypeDefinition': this.typedef(n); return this.takeMethods();
       case 'StructSpecifier': case 'EnumSpecifier': case 'ClassSpecifier': this.baseType([n]); return this.takeMethods();
@@ -1087,6 +1122,8 @@ class Converter {
       case 'TemplateDeclaration': return this.templateDecl(n);
     }
     if (n.name.startsWith('Preproc')) { this.preproc(n); return []; }
+    // int g[3]{1, 2, 3}; の終わりの ;（@lezer/cpp は関数の定義のあとの空の文と読む）
+    if (text(ctx, n).trim() === ';' && ctx.lang === 'cpp' && n.prevSibling?.name === 'FunctionDefinition' && isArrayBraceDef(n.prevSibling)) return [];
     // x = 3;（関数の外の代入）：gcc は型のない宣言（int x = 3）と読んで警告する（gcc 14 からはエラー）
     const src = text(ctx, n);
     throw ctx.syntaxError(`ここに「${src.split('\n')[0].slice(0, 20)}」は書けません（関数の外に書けるのは、宣言と関数の定義です）`, n.from,
@@ -1371,8 +1408,9 @@ class Converter {
               throw ctx.syntaxError('C の構造体のフィールドには初期値を書けません（変数を作るときに { … } で初期化します）', d.from,
                 "expected ':', ',', ';', '}' or '__attribute__' before '=' token");
             }
+            // { } の中は初期化子として読む（int m[2][2] = {{1, 2}, {3, 4}}; の中の { } も）
             const args = d.name === 'InitializerList'
-              ? kids(d).filter(k => !['{', '}', ','].includes(k.name)).map(k => this.exprIn(k.from, k.to))
+              ? new ExprParser(ctx, ctx.tokens(d.from, d.to), d.to).parseInitializer().elements
               : [this.exprIn(d.from, d.to)];
             fields.at(-1).defaultInit = { args, brace: d.name === 'InitializerList', loc: ctx.pm.loc(d.from), range: [d.from, d.to] };
             continue;
@@ -1775,7 +1813,9 @@ class Converter {
       if (d.name === 'InitDeclarator') {
         const dk = kids(d);
         const toks = ctx.tokens(dk[0].to, d.to);
-        if (ctx.lang === 'cpp' && (toks[0]?.v === '(' || toks[0]?.v === '{')) {
+        // int b[2]{3, 4}・S u{{5, 6}, 7}：配列と、中に { } のある { } は、= { … } と同じく初期化子として読む
+        const braceInit = ctx.lang === 'cpp' && toks[0]?.v === '{' && (isArray(r.type) || toks.slice(1).some(t => t.v === '{'));
+        if (ctx.lang === 'cpp' && !braceInit && (toks[0]?.v === '(' || toks[0]?.v === '{')) {
           // Counter c("a")・Counter f{1, 2}・int x(3)（コンストラクタの引数・直接の初期化。ADR-009 の追記 5b）
           const argsNode = dk.find(k => k.name === 'ArgumentList' || k.name === 'InitializerList');
           const r0 = r;
@@ -1785,10 +1825,17 @@ class Converter {
           }));
           continue;
         }
-        if (toks[0]?.v !== '=') throw ctx.syntaxError('初期化の「=」がありません', dk[0].to, "expected '=' before");
-        const p = new ExprParser(ctx, toks.slice(1), d.to);
+        if (!braceInit && toks[0]?.v !== '=') throw ctx.syntaxError('初期化の「=」がありません', dk[0].to, "expected '=' before");
+        const p = new ExprParser(ctx, braceInit ? toks : toks.slice(1), d.to);
         init = p.parseInitializer();
         if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「;」が必要です`, p.peek().from, `expected ',' or ';' before ${quoteTok(p.peek())}`);
+        if (braceInit && !isArray(r.type)) {   // 構造体・クラス：コンストラクタの引数（なければフィールドを順に。check.js の classVar）
+          decls.push(ctx.node('VariableDeclarator', d.from, d.to, {
+            id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }),
+            ctype: r.type, init: null, isConst, ctorArgs: init.elements, brace: true,
+          }));
+          continue;
+        }
       }
       let type = r.type;
       // 長さを書かない配列は、初期化子から長さを決める（int a[] = {1, 2, 3}・char s[] = "abc"）
@@ -1914,6 +1961,8 @@ class Converter {
           });
           return ctx.node('VariableDeclaration', n.from, body.to, { kind: 'let', declarations: [decl], static: false, global: false });
         }
+        const ad = this.arrayBraceDecl(n, false);
+        if (ad) return ad;
         throw ctx.syntaxError('関数の中で関数を定義することはできません', n.from, 'invalid nested function definition');
       }
       case ';': return null;

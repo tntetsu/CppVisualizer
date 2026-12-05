@@ -258,6 +258,13 @@ const MUTATIONS = [
     from: '      for (let i = box.n - 1; i >= 0; i--) yield destroy(', to: '      for (let i = 0; i < box.n; i++) yield destroy(', test: 'tests/adr-examples.test.js' },
   { name: '配列：フィールドの配列の要素を作らない', file: 'src/engine/interpreter.js',
     from: "    if (arrayClass(f.type)) { yield constructElements(", to: "    if (false) { yield constructElements(", test: 'tests/adr-examples.test.js' },
+  // メンバーの初期値と { } の初期化（ADR-022）
+  { name: '初期化：配列のフィールドの書かなかった要素を 0 にしない', file: 'src/engine/interpreter.js',
+    from: '      v = a ? convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), et, a.loc) : zeroOf(et);', to: '      if (!a) continue;\n      v = convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), et, a.loc);', test: 'tests/adr-examples.test.js' },
+  { name: '初期化：Tag tag = Tag("t"); で作る式をそのまま引数にする', file: 'src/engine/check.js',
+    from: "if (di.args.length === 1 && a.type === 'ConstructExpression' && a.ctype === f.type) di.args = a.args;", to: '', test: 'tests/adr-examples.test.js' },
+  { name: '初期化：= のない { } の配列を宣言として読み直さない', file: 'src/engine/parse.js',
+    from: "      case 'FunctionDefinition': return [this.arrayBraceDecl(n, true) ?? this.functionDef(n)];", to: "      case 'FunctionDefinition': return [this.functionDef(n)];", test: 'tests/oracle.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

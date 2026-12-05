@@ -959,3 +959,23 @@ test('ADR-021 例 4：引数のないコンストラクタがないクラスの�
   assert.match(e.message, /D には引数のないコンストラクタがないので、配列 a の要素を作れません/);
   assert.equal(e.gcc, "no matching function for call to 'D::D()'");
 });
+
+// ── ADR-022：メンバーの初期値と { } の初期化の書き方を、本物どおりに受け付ける ──
+const tagPre = 'class Tag {\npublic:\n    Tag(string s) : text(s) {\n        cout << "tag " << text << endl;\n    }\n    string text;\n};';
+
+test('ADR-022 例 1：配列のフィールドの初期値 int nums[3] = {1, 2, 3}; を使える（書かなかった要素は 0）', () => {
+  assert.equal(cppOut(cppProg('    Grid g;\n    cout << g.nums[2] << g.zeros[3] << endl;', 'class Grid {\npublic:\n    int nums[3] = {1, 2, 3};\n    int zeros[4] = {9};\n};')), '30\n');
+});
+
+test('ADR-022 例 2：フィールドの初期値 Tag tag = Tag("t"); は、コンストラクタを 1 回だけ呼ぶ', () => {
+  assert.equal(cppOut(cppProg('    Note n;\n    cout << n.tag.text << endl;', `#include <string>\n${tagPre}\nclass Note {\npublic:\n    Tag tag = Tag("t");\n};`)), 'tag t\nt\n');
+});
+
+test('ADR-022 例 3：int a[3]{4, 5, 6};・S u{{5, 6}, 7}; のように = のない { } で配列・構造体を初期化できる', () => {
+  assert.equal(cppOut(cppProg('    int a[3]{4, 5, 6};\n    S u{{5, 6}, 7};\n    cout << a[2] << u.xy[1] << u.k << endl;', 'struct S {\n    int xy[2];\n    int k;\n};')), '667\n');
+});
+
+test('ADR-022 例 4：コンストラクタの引数に { } を書く C c{{2, 3}}; は「まだ対応していません」（誤りとしない）', () => {
+  const e = cppError(cppProg('    C c{{2, 3}};\n    cout << c.s << endl;', 'struct V {\n    int x;\n    int y;\n};\nclass C {\npublic:\n    C(V v) : s(v.x + v.y) {\n    }\n    int s;\n};'));
+  assert.match(e.message, /コンストラクタの引数に \{ … \} を書くこと（c。引数の型の名前を付けて書きます） はまだ対応していません/);
+});

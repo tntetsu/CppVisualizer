@@ -215,6 +215,25 @@ test('ADR-020：写すコンストラクタのあるクラスを、まだ写せ�
   }
 });
 
+// メンバーの初期値・{ } の初期化（ADR-022）：まだ対応していない書き方は、誤りとせず止める（g++ は通す）
+test('ADR-022：まだ対応していないメンバーの初期値・{ } の初期化', () => {
+  const pre = 'class C {\npublic:\n    C() {\n    }\n};\nstruct V {\n    int x;\n};\nclass K {\npublic:\n    K(V v) : n(v.x) {\n    }\n    int n;\n};';
+  const cases = [
+    ['struct B {\n    C items[2] = {};\n};', '    B b;', /クラスの配列のフィールドの初期値（items = \{ … \}。コンストラクタの本体で値を入れます） はまだ対応していません/, 'C items[2]'],
+    ['struct B {\n    char s[8] = "hi";\n};', '    B b;\n    cout << b.s << endl;', /配列のフィールドの初期値（s。数の 1 次元の配列を \{ \} で初期化するものだけに対応しています） はまだ対応していません/, 'char s[8]'],
+    ['struct B {\n    int m[2][2] = {{1, 2}, {3, 4}};\n};', '    B b;\n    cout << b.m[1][1] << endl;', /配列のフィールドの初期値（m。/, 'int m[2][2]'],
+    ['struct B {\n    K kk{{3}};\n};', '    B b;\n    cout << b.kk.n << endl;', /コンストラクタの引数に \{ … \} を書くこと（kk。/, 'K kk{{3}}'],
+    ['', '    K k{{3}};\n    cout << k.n << endl;', /コンストラクタの引数に \{ … \} を書くこと（k。引数の型の名前を付けて書きます） はまだ対応していません/, 'K k{{3}}'],
+  ];
+  for (const [more, body, re, mark] of cases) {
+    const src = prog(body, `${pre}\n${more}`);
+    const e = unsupported(src);
+    assert.match(e.message, re);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1, e.message);
+    assert.match(e.gcc, /not supported yet/);
+  }
+});
+
 // g++ は警告だけで通すが、エンジンは止める（大域の変数はキャプチャしなくても使える。tests/stricter/ と同じ考え。ADR-004 の追記）
 test('大域の変数をキャプチャすると止める（g++ は警告 capture of variable … with non-automatic storage duration）', () => {
   const src = prog('    auto f = [g]() {\n        return g;\n    };\n    cout << f() << endl;', 'int g = 1;');

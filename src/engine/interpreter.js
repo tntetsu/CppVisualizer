@@ -1449,6 +1449,27 @@ function arrayClass(t) {
 }
 const arrayCount = (t) => (isArray(t) ? t.length * arrayCount(t.of) : 1);
 
+/**
+ * フィールドのメンバーの初期値（int v = 1;・int nums[3] = {1, 2, 3};）の値を入れる。返すのは入れた値（配列は最後の要素の値）。
+ * 配列は書いた要素をその値で、残りの要素を 0 にする
+ */
+function* storeDefaultInit(p, f, args, loc, env, rt, d, cd) {
+  if (isArray(f.type)) {
+    const et = f.type.of;
+    let v = zeroOf(et);
+    for (let i = 0; i < f.type.length; i++) {
+      const a = args[i];
+      v = a ? convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), et, a.loc) : zeroOf(et);
+      store(makePtr(p.base, p.offset + i * et.size, et), et, v, loc);
+    }
+    return v;
+  }
+  const a = args[0];
+  const v = a ? convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), f.type, a.loc) : isStringType(f.type) ? new CppString() : zeroOf(f.type);
+  store(p, f.type, v, loc);
+  return v;
+}
+
 /** p から並ぶクラスの配列の要素を、引数のないコンストラクタで順に作る（フィールドの C items[2]。ADR-021） */
 function* constructElements(p, t, rt, d, cd, site) {
   const et = arrayClass(t);
@@ -1533,19 +1554,18 @@ function* initMembersDefault(box, st, rt, d, cd, implicit = true, baseOff = 0) {
     // メンバーの初期値（コンストラクタを書いていないクラス：コンパイラが作るコンストラクタが初期化する）
     if (f.defaultInit && !(isStruct(f.type) && f.type.cls)) {
       const p = makePtr(box, baseOff + f.offset, f.type);
-      const a = f.defaultInit.args[0];
       // コンパイラが作るコンストラクタの中の評価は、ステップとして記録しない（gdb もその中に入らない）
-      let v;
-      if (a) {
-        rt.recorder.muted++;
-        try { v = convert((yield rv(a, rt.global, rt, d, cd)), decay(a.ctype), f.type, a.loc); } finally { rt.recorder.muted--; }
-      } else v = isStringType(f.type) ? new CppString() : zeroOf(f.type);
-      store(p, f.type, v, f.defaultInit.loc);
+      rt.recorder.muted++;
+      try { yield storeDefaultInit(p, f, f.defaultInit.args, f.defaultInit.loc, rt.global, rt, d, cd); } finally { rt.recorder.muted--; }
       continue;
     }
     if (f.defaultInit?.ctor) {
       const fn = rt.functions.get(f.defaultInit.ctor);
-      yield callFunction(fn, (yield argValues(f.defaultInit.args, fn, f.defaultInit.defaultArgs ?? [], rt.global, rt, d, cd)), rt, d, cd, null, null, makePtr(box, baseOff + f.offset, f.type), implicit ? 'implicit' : null);
+      // コンパイラが作るコンストラクタの中の引数の評価は、ステップとして記録しない（gdb もその中に入らない。上の数のフィールドと同じ）
+      let args;
+      if (implicit) rt.recorder.muted++;
+      try { args = yield argValues(f.defaultInit.args, fn, f.defaultInit.defaultArgs ?? [], rt.global, rt, d, cd); } finally { if (implicit) rt.recorder.muted--; }
+      yield callFunction(fn, args, rt, d, cd, null, null, makePtr(box, baseOff + f.offset, f.type), implicit ? 'implicit' : null);
       continue;
     }
     if (arrayClass(f.type)) { yield constructElements(makePtr(box, baseOff + f.offset, f.type), f.type, rt, d, cd, 'implicit'); continue; }
@@ -1602,9 +1622,7 @@ function* initMembers(fn, fenv, thisPtr, rt, d, cd) {
     }
     const node = { type: 'FieldInit', loc: it.loc, end: null, range: it.range };
     const tok = rt.recorder.enter(node, fenv, d, cd);
-    const v = it.args.length ? convert((yield rv(it.args[0], fenv, rt, d, cd)), decay(it.args[0].ctype), f.type, it.loc)
-      : isStringType(f.type) ? new CppString() : zeroOf(f.type);
-    store(p, f.type, v, it.loc);
+    const v = yield storeDefaultInit(p, f, it.args, it.loc, fenv, rt, d, cd);
     rt.recorder.exit(tok, v);
   }
 }
@@ -1945,9 +1963,11 @@ function* initAggregate(box, type, init, env, rt, d, cd) {
   // { … } に書かなかったフィールドは、メンバーの初期値（int y = 2;）があればその値（C++14 の集成体の初期化）
   const given = new Set(init.elements.map(e => e.field));
   for (const f of type.fields) {
-    const a = f.defaultInit?.args[0];
-    if (given.has(f.name) || !a || (isStruct(f.type) && f.type.cls)) continue;
-    store(makePtr(box, f.offset, f.type), f.type, convert((yield rv(a, rt.global, rt, d, cd)), decay(a.ctype), f.type, a.loc), a.loc);
+    const di = f.defaultInit;
+    if (given.has(f.name) || !di || (!di.args.length && !di.arrayInit) || (isStruct(f.type) && f.type.cls)) continue;
+    // メンバーの初期値の評価は、ステップとして記録しない（宣言の 1 行の中で入る。gdb もその途中で止まらない）
+    rt.recorder.muted++;
+    try { yield storeDefaultInit(makePtr(box, f.offset, f.type), f, di.args, di.loc, rt.global, rt, d, cd); } finally { rt.recorder.muted--; }
   }
 }
 
