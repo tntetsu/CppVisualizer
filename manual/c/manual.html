@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-026 -->
+<!-- 反映済み: ADR-027 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
@@ -257,7 +257,7 @@
         <thead><tr><th>表示</th><th>意味</th></tr></thead>
         <tbody>
           <tr><td><strong>Syntax Error</strong>（構文エラー）</td><td><code>;</code> の付け忘れ、カッコの閉じ忘れなど、書き方の誤りで実行できない。メッセージに、誤りのある行と、よくある原因が表示されます。英語表示のときは、本物の <code>gcc</code> と同じ文面です（<code>expected ';' before '}' token</code> など）</td></tr>
-          <tr><td><strong>Compile Error</strong>（コンパイルエラー）</td><td>書き方は正しいが、宣言していない変数・関数を使った、型が合わない（ポインタに整数を入れた）、<code>printf</code> の書式と引数の型が合わない（<code>printf("%d", 1.5)</code>）、など。<strong>実行されない場所の誤りも、実行する前に見つかります</strong>。本物の <code>gcc</code> が警告だけで通すものでも、実行すると結果が決まらないものは、ここで止めます</td></tr>
+          <tr><td><strong>Compile Error</strong>（コンパイルエラー）</td><td>書き方は正しいが、宣言していない変数・関数を使った、型が合わない（ポインタに整数を入れた）、<code>printf</code> の書式と引数の型が合わない（<code>printf("%d", 1.5)</code>）、<code>const</code> の変数や <code>const</code> を指すポインタの先（<code>const int *p</code> の <code>*p</code>）を書き換えた、<code>const</code> を指すポインタを <code>const</code> の付いていないポインタに入れた（<code>int *q = p;</code>）、など。<strong>実行されない場所の誤りも、実行する前に見つかります</strong>。本物の <code>gcc</code> が警告だけで通すものでも、実行すると結果が決まらないものは、ここで止めます</td></tr>
           <tr><td><strong>Runtime Error</strong>（実行時エラー）</td><td>実行している途中で、続けられない誤りが起きた（整数を 0 で割った、など）。また、<strong>本物の C では結果が決まらない誤り（未定義動作）</strong>もここで止めます：配列の範囲の外を使った、<code>free</code> したあとの領域を使った、同じ領域を 2 回 <code>free</code> した、値を入れていない変数を読んだ、<code>NULL</code> の指す先を使った、終わった関数の変数をポインタで使った、<code>int</code> の計算があふれた、など。エラーが起きる直前までは、ステップ実行で様子をたどれます</td></tr>
         </tbody>
       </table>

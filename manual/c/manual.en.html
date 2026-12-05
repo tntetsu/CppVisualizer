@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-026 -->
+<!-- 反映済み: ADR-027 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -257,7 +257,7 @@
         <thead><tr><th>Label</th><th>Meaning</th></tr></thead>
         <tbody>
           <tr><td><strong>Syntax Error</strong></td><td>The code cannot run because of how it is written (a missing <code>;</code>, a missing bracket, etc.). The message shows the line of the mistake and is the same as real <code>gcc</code> (<code>expected ';' before '}' token</code>, etc.)</td></tr>
-          <tr><td><strong>Compile Error</strong></td><td>The code is written correctly, but a variable or function is not declared, types do not match (an integer assigned to a pointer), the <code>printf</code> format does not match the argument type (<code>printf("%d", 1.5)</code>), etc. <strong>Mistakes are found before running, even in code that would not run.</strong> Some of these are only warnings in real <code>gcc</code>; CVisualizer stops on those whose result would not be defined when run</td></tr>
+          <tr><td><strong>Compile Error</strong></td><td>The code is written correctly, but a variable or function is not declared, types do not match (an integer assigned to a pointer), the <code>printf</code> format does not match the argument type (<code>printf("%d", 1.5)</code>), a <code>const</code> variable or the target of a pointer to <code>const</code> (<code>*p</code> for <code>const int *p</code>) is modified, a pointer to <code>const</code> is stored in a pointer without <code>const</code> (<code>int *q = p;</code>), etc. <strong>Mistakes are found before running, even in code that would not run.</strong> Some of these are only warnings in real <code>gcc</code>; CVisualizer stops on those whose result would not be defined when run</td></tr>
           <tr><td><strong>Runtime Error</strong></td><td>A mistake that prevents the program from continuing happened while it was running (an integer divided by zero, etc.). <strong>Mistakes whose result is not defined in real C (undefined behavior)</strong> also stop here: going outside an array, using memory after <code>free</code>, calling <code>free</code> twice on the same memory, reading a variable that has no value yet, using what <code>NULL</code> points to, using a variable of a finished function through a pointer, <code>int</code> overflow, and so on. You can still step through everything up to just before the error</td></tr>
         </tbody>
       </table>

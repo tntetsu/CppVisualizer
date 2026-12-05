@@ -293,6 +293,13 @@ const MUTATIONS = [
     from: " || this.pointeeConst(e.object) : !!this.readOnly(e.object);", to: " : !!this.readOnly(e.object);", test: 'tests/adr-examples.test.js' },
   { name: 'const：int *const p のポインタそのものを書き換えられるとする', file: 'src/engine/check.js',
     from: "      if (b.selfConst) return", to: "      if (false) return", test: 'tests/adr-examples.test.js' },
+  // const を指すポインタを const を指さないポインタに入れる（ADR-027）
+  { name: 'const：const を指すポインタを int * に入れても止めない', file: 'src/engine/check.js',
+    from: "    if (toConst === false && isPointer(to) && isPointer(from)", to: "    if (false && isPointer(to) && isPointer(from)", test: 'tests/adr-examples.test.js' },
+  { name: 'const：標準ライブラリの const を指す引数を、const を指さないとする', file: 'src/engine/check.js',
+    from: "    if (e.callee.builtin) return (CONST_PARAMS[e.callee.builtin] ?? []).includes(i);", to: "    if (e.callee.builtin) return false;", test: 'tests/adr-examples.test.js' },
+  { name: 'const：代入の左辺の const を見ない', file: 'src/engine/check.js',
+    from: "    return traceable(x) ? this.constBase(x) : undefined;", to: "    return traceable(x) ? false : undefined;", test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

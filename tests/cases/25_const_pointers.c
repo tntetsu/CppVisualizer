@@ -52,5 +52,12 @@ int main(void) {
     int *const q = &a[0];
     *q = 9;
     printf("%d\n", a[0]);
+    char buf[8];
+    strcpy(buf, word);
+    const char *other = buf;
+    const char *same = word;
+    printf("%s %d %d\n", other, strcmp(same, other), (int)strlen(other));
+    int *back = (int *)p;
+    printf("%d\n", *back);
     return 0;
 }

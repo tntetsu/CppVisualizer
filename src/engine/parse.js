@@ -1792,6 +1792,7 @@ class Converter {
     // f(void) { … }（戻り値の型がない）：C89 では int とみなしたが、C99 からは誤り（gcc 14 からはエラー）
     if (di === 0) throw ctx.syntaxError('関数の戻り値の型がありません（int f(void) のように、名前の前に型を書きます）', n.from, "return type defaults to 'int'");
     const ret = this.baseType(ks.slice(0, di));
+    const retConst = this.lastConst;   // const char *name(void)（戻り値の指す先が const。ADR-027）
     const d = this.declarator(ks[di], ret);
     if (!isFunc(d.type)) throw ctx.syntaxError('関数の定義が正しくありません', n.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
     if (d.params.some(p => !p.name)) {
@@ -1806,6 +1807,7 @@ class Converter {
       params: d.params.map(p => ({ type: 'Identifier', name: p.name, ctype: p.type, loc: p.loc, arrayParam: !!p.arrayParam, defaultArg: p.defaultArg, isConst: !!p.isConst, selfConst: !!p.selfConst })),
       ctype: d.type,
       returnType: d.type.ret,
+      retConst,
       variadic: d.variadic,
       static: ks.slice(0, di).some(k => text(ctx, k) === 'static'),
       body,

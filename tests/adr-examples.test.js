@@ -1097,3 +1097,29 @@ test('ADR-026 例 4：ポインタそのものは書き換えられる（const c
   assert.match(e.message, /q は const の変数なので、代入することはできません/);
   assert.equal(e.gcc, "assignment of read-only variable 'q'");
 });
+
+// ── ADR-027：const を指すポインタを、const を指さないポインタに入れることを止める ──
+test('ADR-027 例 1：const int *p を int *q に入れるとコンパイルエラー（gcc は警告 initialization discards \'const\' qualifier …）', () => {
+  const e = runError(prog('    int n = 1;\n    const int *p = &n;\n    int *q = p;\n    *q = 2;'));
+  assert.match(e.message, /p は const を指すポインタなので、const の付いていない int \* に入れることはできません（指す先を書き換えられてしまいます。const int \* にします）/);
+  assert.equal(e.gcc, "initialization discards 'const' qualifier from pointer target type");
+});
+
+test('ADR-027 例 2：const Point *p を、Point * を受け取る関数に渡すとコンパイルエラー（g++ と同じ文面）', () => {
+  const pre = 'struct Point {\n    int x, y;\n};\nvoid moveRight(Point *p) {\n    p->x++;\n}\nvoid show(const Point *p) {\n    moveRight(p);\n}';
+  const e = cppError(cppProg('    Point pt = {1, 2};\n    show(&pt);', pre));
+  assert.match(e.message, /p は const を指すポインタなので、const の付いていない Point \* に渡すことはできません/);
+  assert.equal(e.gcc, "invalid conversion from 'const Point*' to 'Point*' [-fpermissive]");
+});
+
+test('ADR-027 例 3：const char *msg を strcpy の書き込み先に渡すとコンパイルエラー（gcc は警告 passing argument 1 of \'strcpy\' …）', () => {
+  const e = runError(prog('    const char *msg = "hello";\n    char buf[8] = "bye";\n    strcpy(msg, buf);', '#include <string.h>'));
+  assert.match(e.message, /msg は const を指すポインタなので、const の付いていない char \* に渡すことはできません/);
+  assert.equal(e.gcc, "passing argument 1 of 'strcpy' discards 'const' qualifier from pointer target type");
+});
+
+test('ADR-027 例 4：止めない。const を指すポインタを printf・strlen・strcmp・const を指す引数に渡す、const を指すポインタへ入れる・代入する、キャストで外す', () => {
+  const pre = '#include <string.h>\nint sum(const int *a, int n) {\n    int s = 0;\n    for (int i = 0; i < n; i++) {\n        s += a[i];\n    }\n    return s;\n}';
+  const body = '    int a[2] = {3, 4};\n    const int *p = a;\n    const int *r = p;\n    r = p + 1;\n    r = r - 1;\n    int *back = (int *)r;\n    const char *w = "ab";\n    char buf[4];\n    strcpy(buf, w);\n    printf("%d %d %d %d %s\\n", sum(p, 2), *back, (int)strlen(w), strcmp(w, buf), buf);';
+  assert.equal(stdout(prog(body, pre)), '7 3 2 0 ab\n');
+});

@@ -337,7 +337,7 @@ class Checker {
         continue;
       }
       if (item.type === 'FunctionPrototypes') {
-        for (const pr of item.prototypes) if (!this.globals.has(pr.id.name)) this.globals.set(pr.id.name, { kind: 'func', type: pr.ctype, defined: false });
+        for (const pr of item.prototypes) if (!this.globals.has(pr.id.name)) this.globals.set(pr.id.name, { kind: 'func', type: pr.ctype, defined: false, params: pr.params });
       }
       if (item.type === 'FunctionDeclaration') {
         if (this.globals.get(item.id.name)?.defined) throw this.error(`関数 ${item.id.name} の定義が 2 つあります`, item, `redefinition of '${item.id.name}'`);
@@ -543,7 +543,7 @@ class Checker {
       if (i < np && isRef(ft.params[i])) { if (a.ctype === undefined) this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;
-      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: fname });
+      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: fname }, params?.[i] ? !!params[i].isConst : undefined);
       if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
       if (i < np) this.markCopy(a, ft.params[i]);
     });
@@ -876,9 +876,9 @@ class Checker {
     d.arrayDtor = this.needsDtor(et);
   }
 
-  initializer(init, type, d) {
+  initializer(init, type, d, toConst = d?.type === 'VariableDeclarator' ? !!d.isConst : undefined) {   // toConst：ADR-027
     if (init.initList && isVector(type)) {   // {1, 2, 3}・{{1, 2}, {3}}（ADR-009 の追記 5c）
-      for (const e of init.elements) this.initializer(e, type.of, d);
+      for (const e of init.elements) this.initializer(e, type.of, d, undefined);
       return;
     }
     if (init.initList) {
@@ -888,7 +888,7 @@ class Checker {
           if (e.designator?.field) throw this.error('配列の初期化に .名前 = は使えません', e, 'field name not in record or union initializer');
           if (e.designator) i = e.designator.index;
           if (i >= type.length) throw this.error(`配列 ${d.id.name} の初期化子が多すぎます`, e, 'excess elements in array initializer');
-          this.initializer(e, type.of, d);
+          this.initializer(e, type.of, d, toConst);
           i++;
         }
         return;
@@ -902,13 +902,13 @@ class Checker {
           }
           if (i >= type.fields.length) throw this.error(`${typeName(type)} の初期化子が多すぎます`, e, 'excess elements in struct initializer');
           e.field = type.fields[i].name;
-          this.initializer(e, type.fields[i].type, d);
+          this.initializer(e, type.fields[i].type, d, !!type.fields[i].isConst);
           i++;
         }
         return;
       }
       if (init.elements.length !== 1) throw this.error('{ } の中に値が多すぎます', init, 'excess elements in scalar initializer');
-      this.initializer(init.elements[0], type, d);
+      this.initializer(init.elements[0], type, d, toConst);
       return;
     }
     if (isArray(type) && init.isString && (type.of === T.char || type.of === T.uchar || type.of === T.schar)) {
@@ -919,7 +919,7 @@ class Checker {
     if (isArray(type)) throw this.error(`配列 ${d.id.name} は { … } で初期化します`, init, 'invalid initializer');
     this.expr(init);
     this.sequence(init);
-    this.convertible(init, type, init, 'init');
+    this.convertible(init, type, init, 'init', undefined, toConst);
     this.markCopy(init, type);
   }
 
@@ -1021,7 +1021,7 @@ class Checker {
           this.sequence(s.argument);
           this.returns?.push({ s, info: s.argument.type === 'Identifier' ? this.lookup(s.argument.name) : null });
           if (isVoid(ret) && !isVoid(t)) throw this.error(`void の関数 ${this.fn.id.name} は値を返せません`, s, "'return' with a value, in function returning void");
-          if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return');
+          if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return', undefined, this.fn?.retConst);
           if (isStruct(ret) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;
           if (!isVoid(ret)) this.markCopy(s.argument, ret);
         } else if (!isVoid(ret) && this.fn.id.name !== 'main') {
@@ -1158,9 +1158,9 @@ class Checker {
    * -Wint-conversion）。エンジンも止め、gcc の文面にする（ADR-004 の追記、Phase 2）
    * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
    */
-  convertible(e, to, at, what, arg) {
+  convertible(e, to, at, what, arg, toConst) {
     // クラスの値 → 数（型変換の演算子。ADR-015）：operator int() の呼び出しにしてから、ふつうに変換する
-    if (isArith(to) && this.convertClass(e, to, 'implicit', at)) return this.convertible(e, to, at, what, arg);
+    if (isArith(to) && this.convertClass(e, to, 'implicit', at)) return this.convertible(e, to, at, what, arg, toConst);
     // 多重定義した関数の名前（twice・&twice）を関数へのポインタに入れる：型の合うものを選ぶ（g++ と同じ。Phase 6a）
     const fnRef = e.type === 'UnaryExpression' && e.operator === '&' ? e.argument : e;
     if (fnRef.type === 'Identifier' && fnRef.overloadSet && isPointer(to) && isFunc(to.to)) {
@@ -1196,6 +1196,15 @@ class Checker {
           : `cannot convert 'std::string' {aka 'std::__cxx11::basic_string<char>'} to '${gppTypeName(to)}'${what === 'init' ? ' in initialization' : what === 'assign' ? ' in assignment' : ''}`);
     }
     if (isArray(e.ctype) && !e.isString) e.showDecayed = true;   // 先頭の要素へのポインタとして見せる（ADR-006）
+    // const を指すポインタを、const を指さないポインタに入れる（ADR-027）：g++ はエラー、gcc は警告（エンジンは止める）。
+    // 入れる先の const は宣言から分かるときだけ渡される（toConst が false）。分からない所（vector の要素など）は確かめない
+    if (toConst === false && isPointer(to) && isPointer(from) && !isFunc(to.to) && !isPointer(to.to)
+      && (isVoid(to.to) || sameType(to.to, from.to) || (isStruct(to.to) && isBaseOf(to.to, from.to))) && this.pointeeConst(e)) {
+      const how = { init: '入れる', assign: '入れる', arg: '渡す', return: '返す' }[what];
+      throw this.error(`${this.sourceOf(e)} は const を指すポインタなので、const の付いていない ${typeName(to)} に${how}ことはできません（指す先を書き換えられてしまいます。const ${typeName(to)} にします）`, at,
+        this.ast.lang === 'cpp' ? `invalid conversion from 'const ${gppTypeName(isVoid(to.to) ? to : from)}' to '${gppTypeName(to)}' [-fpermissive]`
+          : `${what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}'` : { init: 'initialization', assign: 'assignment', return: 'return' }[what]} discards 'const' qualifier from pointer target type`);
+    }
     if (isPointer(to) && isPointer(from) && isVoid(from.to) && !isVoid(to.to) && this.ast.lang === 'cpp') {
       // C++ では void * から別のポインタへは、暗黙に変換できない（(int *)malloc(…) と書く。ADR-009 の追記 5a）
       throw this.error(`void * の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません（C++ では (${typeName(to)})malloc(…) のように型を書きます。new を使うこともできます）`, at,
@@ -1358,6 +1367,28 @@ class Checker {
       case 'UpdateExpression': return this.constBase(x.argument);
       default: return false;
     }
+  }
+
+  /**
+   * 代入の左辺の、指す先の const が宣言から分かるか（ADR-027）：分かれば true・false、分からなければ（vector・map の要素、
+   * 関数の戻り値など）undefined。分からない所では const の付け外しを確かめない（止めすぎない）
+   */
+  knownConst(x) {
+    const traceable = (y) => (y.type === 'Identifier' && y.binding?.kind === 'var' && !isRef(y.binding.type)) || !!y.thisField
+      || (y.type === 'MemberExpression' && !y.computed && !!y.field)
+      || (y.type === 'MemberExpression' && y.computed && !y.vecIndex && !y.mapIndex && !y.stringIndex && !y.swapped && traceable(y.object))
+      || (y.type === 'UnaryExpression' && y.operator === '*' && traceable(y.argument));
+    return traceable(x) ? this.constBase(x) : undefined;
+  }
+
+  /** 呼び出しの i 番目の引数の宣言が、const を指すか（ADR-027）。宣言の分からない呼び出し（関数へのポインタなど）は undefined */
+  paramConst(e, i) {
+    if (e.indirect || e.closureCall || e.callee.type !== 'Identifier') return undefined;
+    if (e.callee.builtin) return (CONST_PARAMS[e.callee.builtin] ?? []).includes(i);
+    const info = this.lookup(e.callee.name);
+    if (info?.kind !== 'func') return undefined;
+    const ps = info.overloads ? (info.overloads.length > 1 ? info.overloads.find(o => o.key === e.callee.fnKey) : info.overloads[0])?.params : info.node?.params ?? info.params;
+    return ps?.[i] ? !!ps[i].isConst : undefined;
   }
 
   /** ポインタの値の式 x の指す先が const か（*x・x[i]・x->f を書き換えられないか。ADR-026） */
@@ -1717,7 +1748,7 @@ class Checker {
           rt = decay(e.right.ctype);   // 型変換の演算子で数にしたとき（x += m。ADR-015）
         }
         if (e.operator === '=') {
-          this.convertible(e.right, lt, e, 'assign');
+          this.convertible(e.right, lt, e, 'assign', undefined, this.knownConst(e.left));
         } else {
           const op = e.operator.slice(0, -1);
           e.opType = this.binaryType(op, lt, rt, e);
@@ -2317,7 +2348,7 @@ class Checker {
       if (i < np && isRef(ft.params[i])) { this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
-      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: calleeText });
+      if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: calleeText }, this.paramConst(e, i));
       if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
       if (i < np) this.markCopy(a, ft.params[i]);
     });
@@ -2379,6 +2410,13 @@ const STRING_METHODS = {
   append: { params: ['text'], min: 1, ret: T.void, mutates: 'overloaded' },
   clear: { params: [], min: 0, ret: T.void, mutates: 'passing' },
   c_str: { params: [], min: 0, ret: ptr(T.char) },
+};
+
+/** 標準ライブラリの関数の、const を指す引数（0 から数える。printf(const char *format, …)・strcpy(char *, const char *) など。ADR-027） */
+const CONST_PARAMS = {
+  printf: [0], scanf: [0], puts: [0], sprintf: [1], snprintf: [2], bsearch: [0, 1], atoi: [0], atof: [0],
+  strlen: [0], strcpy: [1], strncpy: [1], strcat: [1], strcmp: [0, 1], strncmp: [0, 1], strchr: [0], strrchr: [0], strstr: [0, 1],
+  memcpy: [1], memmove: [1],
 };
 
 /** C++ の標準ライブラリの関数（std:: の名前。ADR-009 の追記 5a） */
