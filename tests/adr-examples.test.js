@@ -1033,3 +1033,34 @@ test('ADR-024 例 4：const の参照の引数 const int &r に代入すると�
   assert.match(e.message, /r は const の参照なので、代入することはできません/);
   assert.equal(e.gcc, "assignment of read-only reference 'r'");
 });
+
+// ── ADR-025：const の string・vector・map・クラスのオブジェクトを書き換えることを止める ──
+test('ADR-025 例 1：const string name の name += "!"・name.push_back(\'!\') はコンパイルエラー（g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    const string name = "Alice";\n    name += "!";\n    cout << name << endl;', '#include <string>'));
+  assert.match(e.message, /name は const の変数なので、\+= で書き換えることはできません/);
+  assert.equal(e.gcc, "no match for 'operator+=' (operand types are 'const std::string' {aka 'const std::__cxx11::basic_string<char>'} and 'const char [2]')");
+  const f = cppError(cppProg('    const string name = "Alice";\n    name.push_back(\'!\');', '#include <string>'));
+  assert.match(f.message, /name は const の文字列なので、中身を書き換える push_back は使えません/);
+  assert.equal(f.gcc, "passing 'const std::string' {aka 'const std::__cxx11::basic_string<char>'} as 'this' argument discards qualifiers [-fpermissive]");
+});
+
+test('ADR-025 例 2：const の参照で受け取ったオブジェクトで、const でないメンバー関数を呼ぶとコンパイルエラー（g++ と同じ文面）', () => {
+  const pre = 'class Counter {\npublic:\n    void add() {\n        count++;\n    }\n    int get() const {\n        return count;\n    }\nprivate:\n    int count = 0;\n};\nvoid show(const Counter &c) {\n    c.add();\n    cout << c.get() << endl;\n}';
+  const e = cppError(cppProg('    Counter c;\n    show(c);', pre));
+  assert.match(e.message, /c は const のオブジェクトなので、中身を書き換える add\(\) は使えません（const のオブジェクトで呼べるのは、const を付けたメンバー関数だけです）/);
+  assert.equal(e.gcc, "passing 'const Counter' as 'this' argument discards qualifiers [-fpermissive]");
+});
+
+test('ADR-025 例 3：const vector<int> v の v[0] = 5;・v.push_back(4); はコンパイルエラー（g++ と同じ文面）', () => {
+  const e = cppError(cppProg('    const vector<int> v = {1, 2, 3};\n    v[0] = 5;', '#include <vector>'));
+  assert.match(e.message, /v\[0\] は const の vector の要素なので、代入することはできません/);
+  assert.equal(e.gcc, "assignment of read-only location 'v.std::vector<int>::operator[](0)'");
+  const f = cppError(cppProg('    const vector<int> v = {1, 2, 3};\n    v.push_back(4);', '#include <vector>'));
+  assert.equal(f.gcc, "passing 'const std::vector<int>' as 'this' argument discards qualifiers [-fpermissive]");
+});
+
+test('ADR-025 例 4：読むだけなら止めない。const のメンバー関数・要素を読む・写してから書き換える・string &r = s;・フィールドの vector の範囲 for', () => {
+  const pre = '#include <string>\n#include <vector>\nclass Shelf {\npublic:\n    vector<string> titles;\n    int total() const {\n        int n = 0;\n        for (const string &t : titles) {\n            n += t.size();\n        }\n        return n;\n    }\n};';
+  const body = '    Shelf s;\n    s.titles.push_back("C");\n    s.titles.push_back("C++");\n    const Shelf &view = s;\n    const vector<int> v = {1, 2};\n    vector<int> w = v;\n    w.push_back(3);\n    string a = "x";\n    string &r = a;\n    r += "y";\n    cout << view.total() << " " << v[1] << " " << w.size() << " " << a << endl;';
+  assert.equal(cppOut(cppProg(body, pre)), '4 2 3 xy\n');
+});

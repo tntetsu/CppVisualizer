@@ -284,6 +284,19 @@ class Checker {
         `'${gppTypeName(pick.type.ret)} ${owner.tag}::${name}(${pick.type.params.map(gppTypeName).join(', ')})${pick.node?.constMethod ? ' const' : ''}' is ${pick.access} within this context`);
     }
     const args = owner ? operands.slice(1) : operands;
+    // const のオブジェクト：const でないメンバーの演算子、const でない参照の引数には渡せない（ADR-025）
+    const roAt = (o) => o.lvalue && !!this.readOnly(o);
+    const constThis = owner && !pick.isConst && roAt(operands[0]);
+    const constRef = args.findIndex((a, i) => isRef(pick.type.params[i]) && !pick.type.params[i].isConst && roAt(a));
+    if (constThis || constRef >= 0) {
+      const bad = constThis ? operands[0] : args[constRef];
+      if (constThis && (/^[^=!<>]=$|^(<<|>>)=$|^=$/.test(op) || op === '++' || op === '--')) throw this.discardsError(operands[0], name, e);
+      const q = (o, i) => (roAt(o) ? this.constQuoted(o) : types[i] === T.ostream ? "'std::ostream' {aka 'std::basic_ostream<char>'}" : types[i] === T.istream ? "'std::istream' {aka 'std::basic_istream<char>'}" : gppQuoted(types[i]));
+      const ja = `${this.sourceOf(bad)} は const のオブジェクトなので、書き換えるかもしれない ${name} には渡せません（const を付けた ${name} なら使えます）`;
+      if (op === '()') throw this.error(ja, e, `no match for call to '(${q(operands[0], 0).slice(1, -1)}) (${operands.slice(1).map(o => gppTypeName(decay(o.ctype))).join(', ')})'`);
+      const real = op === '++' || op === '--' ? operands.slice(0, 1) : operands;
+      throw this.error(ja, e, `no match for '${name}' (operand ${real.length === 1 ? 'type is' : 'types are'} ${real.map(q).join(' and ')})`);
+    }
     this.checkArgs(args, pick.type, pick.params, name);   // 演算子の関数には既定値の引数を書けない（C++ の決まり）
     e.opCall = { key: pick.key ?? name, owner, obj: owner ? operands[0] : null, args };
     if (isStruct(pick.type.ret) && this.needsDtor(pick.type.ret)) e.tempDtor = true;
@@ -371,6 +384,10 @@ class Checker {
         if (!cls.ovs.has(name)) cls.ovs.set(name, []);
         const list = cls.ovs.get(name);
         const same = list.find(ov => ov.type.params.length === type.params.length && ov.type.params.every((p, i) => sameType(p, type.params[i])));
+        if (same && !!same.isConst !== !!flags.constMethod) {
+          // int get() と int get() const の多重定義（const のオブジェクトには const の方を選ぶ）は、まだ（ADR-025）
+          throw this.unsupportedError(`const の有無だけが違うメンバー関数の多重定義（${cls.name}::${name}）`, node ?? flags, 'overloading member functions on const');
+        }
         if (same) {
           if (defined && same.defined) throw this.error(`メンバー関数 ${cls.name}::${name} の定義が 2 つあります`, node, `redefinition of '${gppTypeName(type.ret)} ${cls.name}::${name}(${type.params.map(gppTypeName).join(', ')})'`);
           if (defined) { same.defined = true; same.node = node; same.params = params; }
@@ -378,7 +395,7 @@ class Checker {
           if (node) same.nodes.push(node);
           return;
         }
-        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override, isStatic: !!flags.isStatic });
+        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override, isStatic: !!flags.isStatic, isConst: !!flags.constMethod });
       };
       // static のデータメンバー（ADR-023）：大域の変数 Counter::count の束縛（メンバー関数の本体は、クラスの外の定義より先に検査する）
       for (const sm of cls.statics ?? []) sm.binding = { kind: 'var', type: sm.type, name: sm.qualified, loc: sm.loc, local: false, isStatic: false, isConst: sm.isConst, staticMember: sm };
@@ -623,6 +640,12 @@ class Checker {
       throw this.error(`${name} は static でないメンバー関数なので、static のメンバー関数の中からはオブジェクトなしで呼べません`, e,
         `cannot call member function '${gppTypeName(ov.type.ret)} ${st.tag}::${name}(${ov.type.params.map(gppTypeName).join(', ')})' without object`);
     }
+    // const のオブジェクト（const のメンバー関数の中の自分も）で、const でないメンバー関数は呼べない（ADR-025）
+    if (!ov.isStatic && !ov.isConst) {
+      if (obj ? (arrow ? obj.type === 'ThisExpression' && this.fn?.constMethod : !!this.readOnly(obj)) : this.fn?.constMethod) {
+        throw this.discardsError(obj && !arrow ? obj : null, `${name}()`, e);
+      }
+    }
     e.defaultArgs = this.checkArgs(e.arguments, ov.type, ov.params, `${st.tag}::${name}`);
     e.method = { key: ov.key, obj: ov.isStatic ? null : obj, arrow, owner: st, isStatic: ov.isStatic };
     // 仮想関数：呼ぶ関数は、実行するときにオブジェクトの実際の型の表から選ぶ（Animal::speak() と書いたら選ばない。Phase 7）
@@ -777,13 +800,13 @@ class Checker {
       // 構文木から循環しないよう、宣言のノードでなく名前と位置を持つ（画面は値を JSON にして比べる。変数を指すポインタは
       // スコープ → 関数 → 構文木をたどる）
       if (isVector(d.ctype)) {
-        d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
+        d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst };
         this.declare(d.id.name, d.binding, d);
         d.vecInit = this.vectorInit(d.ctype, d.ctorArgs, d.brace, d.init, d);
         continue;
       }
       if (isMap(d.ctype)) {
-        d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static };
+        d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst };
         this.declare(d.id.name, d.binding, d);
         d.mapInit = this.mapInit(d.ctype, d.ctorArgs, d.brace, d.init, d);
         continue;
@@ -1016,8 +1039,13 @@ class Checker {
     const elem = isArray(rt) || isVector(rt) ? rt.of : isStringType(rt) ? T.char : isMap(rt) ? rt.pair : null;
     if (!elem) throw this.error(`範囲 for で繰り返せるのは配列と文字列です（${typeName(rt)} は繰り返せません）`, s.right, `'begin' was not declared in this scope`);
     let vt = s.varType;
+    const ro = this.ast.lang === 'cpp' && !!this.readOnly(s.right);   // const の vector・文字列・配列（ADR-025）
     if (vt === T.auto) vt = elem;
-    else if (isRef(vt) && vt.to === T.auto) vt = ref(elem, vt.isConst);
+    else if (isRef(vt) && vt.to === T.auto) vt = ref(elem, vt.isConst || ro);   // for (auto &x : v) の x は const の参照
+    if (isRef(vt) && ro && !vt.isConst && sameType(vt.to, elem)) {
+      throw this.error(`${this.sourceOf(s.right)} は const なので、要素を書き換えられる参照（${typeName(vt)}）では受け取れません（const ${typeName(vt.to)} & にします）`, s.left,
+        `binding reference of type ${refQuoted(vt.to)} to ${constTypeQuoted(elem)} discards qualifiers`);
+    }
     if (isRef(vt)) {
       if (!sameType(vt.to, elem) && !vt.isConst) throw this.error(`${typeName(vt)} の参照は、${typeName(elem)} の要素に結び付けられません`, s.left, `cannot bind non-const lvalue reference of type '${gppTypeName(vt.to)}&' to a value of type '${gppTypeName(elem)}'`);
     } else {
@@ -1223,7 +1251,7 @@ class Checker {
       what === 'arg' ? `incompatible type for argument ${arg.index} of '${arg.fn}'` : `incompatible types when ${what === 'return' ? 'returning' : what === 'init' ? 'initializing' : 'assigning to'} type ${g(to)} from type ${g(from)}`);
   }
 
-  lvalue(e, op) {
+  lvalue(e, op, rhs = null) {
     this.expr(e);
     if (e.type === 'Identifier' && e.binding?.capture && !e.binding.capture.byRef) {
       throw this.error(`${e.name} は値でキャプチャした変数なので、書き換えられません（書き換えるには [&${e.name}] でキャプチャします）`, e,
@@ -1231,7 +1259,20 @@ class Checker {
     }
     // const の変数・引数・参照・オブジェクトのフィールド・配列の要素には、代入も ++・-- もできない（gcc・g++ と同じ文面。ADR-024）
     const ro = e.lvalue && this.readOnly(e);
-    if (ro) {
+    const t = e.ctype;
+    if (ro && this.ast.lang === 'cpp' && (op !== '++' && op !== '--') && (isStringType(t) || isVector(t) || isMap(t) || (isStruct(t) && t.cls))) {
+      // const の string・vector・map・クラスのオブジェクトへの代入（ADR-025）：g++ は代入の演算子の呼び出しとして書く
+      const user = isStruct(t) && this.methodOwner(t, `operator${op}`);
+      if (!user) {   // 書いた operator= などは operatorCall が見る
+        if (isStringType(t) || (isStruct(t) && op !== '=')) {
+          throw this.error(`${ro.ja}なので、${op} で書き換えることはできません`, e,
+            `no match for 'operator${op}' (operand types are ${this.constQuoted(e)} and ${this.operandQuoted(rhs)})`);
+        }
+        throw this.discardsError(e, op, e);
+      }
+    } else if (ro && this.ast.lang === 'cpp' && isStruct(t) && t.cls && this.methodOwner(t, `operator${op}`)) {
+      // ++c（operator++）：operatorCall が見る
+    } else if (ro) {
       const verb = op === '++' ? 'increment' : op === '--' ? 'decrement' : 'assignment';
       const ja = op === '++' || op === '--' ? `${op} で書き換えること` : '代入すること';
       throw this.error(`${ro.ja}なので、${ja}はできません`, e,
@@ -1266,9 +1307,17 @@ class Checker {
       if (!b.isConst || isPointer(t)) return null;
       return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };
     }
+    if (e.type === 'CallExpression') {   // v.at(0)・v.front()・s.back()・m.at(k)：const の vector・文字列・map の要素（ADR-025）
+      const m = e.vectorMethod ?? e.stringMethod ?? e.mapMethod;
+      if (!['at', 'front', 'back'].includes(m) || !this.readOnly(e.callee.object)) return null;
+      return { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の${e.mapMethod ? ' map の値' : e.stringMethod ? '文字列の文字' : ' vector の要素'}` };
+    }
     if (e.type !== 'MemberExpression') return null;
+    if (e.computed && (e.vecIndex || e.stringIndex)) {   // v[i]・s[i]：const の vector・文字列の要素（ADR-025）
+      return this.readOnly(e.object) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の${e.stringIndex ? '文字列の文字' : ' vector の要素'}` } : null;
+    }
     if (e.computed) {   // a[1]・p.a[1]：const の配列の要素（ポインタの指す先は、まだ見ない）
-      if (e.vecIndex || e.mapIndex || e.stringIndex || e.swapped || !isArray(e.object.ctype)) return null;
+      if (e.mapIndex || e.swapped || !isArray(e.object.ctype)) return null;
       const r = this.readOnly(e.object);
       return r ? { what: 'location', name: this.gccText(e), ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const の配列の要素` } : null;
     }
@@ -1282,7 +1331,28 @@ class Checker {
   /** gcc・g++ の文面での式の書き方（a[i + 1] は g++ では a[(i + 1)]、p.a は g++ では p.P::a） */
   gccText(e) {
     const cpp = this.ast.lang === 'cpp';
+    const self = () => `((const ${this.fn.owner.tag}*)this)`;   // const のメンバー関数の中の this（g++ の書き方）
+    if (e.type === 'Identifier' && e.thisField && cpp && this.fn?.constMethod) return `${self()}->${(e.thisField.owner ?? this.fn.owner).tag}::${e.name}`;
     if (e.type === 'Identifier') return e.name;
+    if (e.type === 'ThisExpression' && this.fn?.constMethod) return self();
+    // v[i]・v.at(i)・s.front()・m.at(k)（ADR-025）：g++ はメンバー関数の呼び出しとして書く（v.std::vector<int>::operator[](0)）
+    const lib = e.type === 'MemberExpression' && (e.vecIndex || e.stringIndex) ? { obj: e.object, fn: 'operator[]', arg: e.property }
+      : e.type === 'CallExpression' && (e.vectorMethod || e.stringMethod || e.mapMethod) ? { obj: e.callee.object, fn: e.vectorMethod ?? e.stringMethod ?? e.mapMethod, arg: e.arguments[0] } : null;
+    if (lib) {
+      const ot = lib.obj.ctype, full = gppFull(ot);
+      const isRefExpr = (o) => (o.type === 'Identifier' && isRef(o.binding?.type)) || (o.type === 'MemberExpression' && (o.vecIndex || o.stringIndex || o.mapIndex))
+        || (o.type === 'CallExpression' && !!(o.vectorMethod || o.stringMethod || o.mapMethod));
+      const obj = isRefExpr(lib.obj) ? `(& ${this.gccText(lib.obj)})->` : `${this.gccText(lib.obj)}.`;
+      let arg = '';
+      if (lib.arg && isMap(ot)) {   // キー：文字列リテラルは std::string を作る式
+        arg = isStringType(ot.key) && lib.arg.isString ? `std::__cxx11::basic_string<char>(((const char*)${lib.arg.raw}), std::allocator<char>())` : this.gccText(lib.arg);
+      } else if (lib.arg) {   // 添字：整数のリテラルと size_t の式はそのまま、ほかは size_type へのキャスト
+        const x = this.gccText(lib.arg);
+        arg = (lib.arg.type === 'Literal' && isInteger(lib.arg.ctype)) || lib.arg.ctype === T.ulong ? x
+          : `((${full}::size_type)${lib.arg.type === 'BinaryExpression' ? `(${x})` : x})`;
+      }
+      return `${obj}${full}::${lib.fn}(${arg})`;
+    }
     if (e.type === 'Literal' && e.raw != null) return e.raw;
     if (e.type === 'BinaryExpression') return `${this.gccText(e.left)} ${e.operator} ${this.gccText(e.right)}`;
     if (e.type === 'MemberExpression' && e.computed) {
@@ -1294,6 +1364,39 @@ class Checker {
       return `${this.gccText(e.object)}${e.arrow ? '->' : '.'}${cpp ? `${owner.tag}::` : ''}${e.field.name}`;
     }
     return this.ast.source.slice(e.range[0], e.range[1]);
+  }
+
+  /** const のオブジェクトの、g++ の文面の型（'const P'・'const std::string' {aka …}・vector の要素は __alloc_traits の名前。ADR-025） */
+  constQuoted(e) {
+    const t = e.ctype;
+    const vecElem = (e.type === 'MemberExpression' && e.vecIndex) || (e.type === 'CallExpression' && ['at', 'front', 'back'].includes(e.vectorMethod));
+    if (vecElem) {
+      const f = gppFull(t);
+      return `'const __gnu_cxx::__alloc_traits<${close(`std::allocator<${f}`)}, ${close(f)}::value_type' {aka 'const ${f}'}`;
+    }
+    if (isStringType(t)) return "'const std::string' {aka 'const std::__cxx11::basic_string<char>'}";
+    return `'const ${gppFull(t)}'`;
+  }
+
+  /** g++ の文面の、オペランドの型（文字列リテラルは 'const char [2]'、const の変数には const を付ける。ADR-025） */
+  operandQuoted(e) {
+    if (e.ctype === undefined) this.expr(e);
+    if (e.isString) return `'const char [${e.ctype.length}]'`;
+    if (e.lvalue && this.readOnly(e)) return this.constQuoted(e);
+    return gppQuoted(e.ctype);
+  }
+
+  /**
+   * const のオブジェクトで、オブジェクトを書き換えるメンバー関数を呼ぶ（ADR-025）：
+   * g++ は「passing 'const P' as 'this' argument discards qualifiers」と書く。obj はオブジェクトの式（なければ this）
+   */
+  discardsError(obj, name, at) {
+    const what = obj ? this.constQuoted(obj) : `'const ${this.fn.owner.tag}'`;
+    const t = obj?.ctype;
+    const kind = !obj ? 'const のメンバー関数の中のオブジェクト（自分）' : isStringType(t) ? 'const の文字列' : isVector(t) ? 'const の vector' : isMap(t) ? 'const の map' : 'const のオブジェクト';
+    const tail = !obj || (isStruct(t) && t.cls) ? `（const のオブジェクトで呼べるのは、const を付けたメンバー関数だけです）` : '';
+    return this.error(`${obj ? `${this.sourceOf(obj)} は ` : ''}${kind}なので、中身を書き換える ${name} は使えません${tail}`, at,
+      `passing ${what} as 'this' argument discards qualifiers [-fpermissive]`);
   }
 
   /** 式の型を求めて e.ctype に入れる */
@@ -1368,6 +1471,7 @@ class Checker {
             return this.operatorCall(e, '[]', [e.object, e.property]);
           }
           if (isMap(a)) {   // m[k]（キーがなければ足す。ADR-009 の追記 5c）
+            if (this.readOnly(e.object)) throw this.discardsError(e.object, '[ ]', e);   // const の map は [ ] で読めない（足すかもしれない。ADR-025）
             this.initializer(e.property, a.key, e);
             e.mapIndex = true;
             e.lvalue = true;
@@ -1538,7 +1642,7 @@ class Checker {
         return t;
       }
       case 'AssignmentExpression': {
-        const lt = this.lvalue(e.left, e.operator);
+        const lt = this.lvalue(e.left, e.operator, e.right);
         let rt = this.rvalue(e.right);
         if (this.ast.lang === 'cpp' && (e.operator !== '=' || (isStruct(lt) && lt.cls && this.methodOwner(lt, 'operator=')))) {   // a += b（operator+=。Phase 7c）・a = b（operator=。Phase 8）
           const oc = this.operatorCall(e, e.operator, [e.left, e.right]);
@@ -1653,6 +1757,11 @@ class Checker {
     this.sequence(e);
     const to = rt.to, from = e.ctype;
     if (isStream(to) && from === to) return 'stream';   // ストリームの参照：ストリームそのものを渡す（Phase 7c）
+    // const の変数・オブジェクトを、const でない参照に結び付けることはできない（ADR-025）
+    if (!rt.isConst && e.lvalue && !isArray(from) && this.ast.lang === 'cpp' && (sameType(from, to) || (isStruct(to) && isBaseOf(to, from))) && this.readOnly(e)) {
+      throw this.error(`${this.sourceOf(e)} は const なので、書き換えられる参照（${typeName(rt)}）には結び付けられません（const ${typeName(to)} & にします）`, at,
+        `binding reference of type ${refQuoted(to)} to ${this.constQuoted(e)} discards qualifiers`);
+    }
     if (e.lvalue && !isArray(from) && (sameType(from, to) || (isStruct(to) && isBaseOf(to, from)))) return 'lvalue';   // 派生クラスの変数も基底クラスの参照に（Phase 7）
     const g = (t) => gppTypeName(t);
     if (!rt.isConst) {
@@ -1687,6 +1796,13 @@ class Checker {
       e.rangeKind = 'pointer';
     } else {
       throw this.error(`${name} の範囲が正しくありません`, e, `no matching function for call to '${name}(${gppTypeName(tx)}, ${gppTypeName(ty)})'`);
+    }
+    // const の vector・配列は並べ替えられない（ADR-025）。g++ はライブラリの中の書き換えで止める（文面はライブラリの中の式）
+    if (this.readOnly(e.rangeKind === 'vector' ? x.callee.object : x)) {
+      const g = gppTypeName(elem);
+      throw this.error(`${this.sourceOf(e.rangeKind === 'vector' ? x.callee.object : x)} は const なので、${name} で要素を並べ替えることはできません`, e,
+        name === 'reverse' ? `no matching function for call to 'swap(const ${g}&, const ${g}&)'`
+          : `assignment of read-only location '${e.rangeKind === 'vector' ? `__first.${close(`__gnu_cxx::__normal_iterator<const ${gppFull(elem)}*, ${gppFull(x.callee.object.ctype)}`)}::operator*()` : '* __first'}'`);
     }
     if (e.arguments.length === 3) this.comparator(e, e.arguments[2], elem);
     else if (name === 'sort' && isStruct(elem) && elem.cls && this.lessOperator(e, elem)) { /* operator< で比べる（Phase 7c） */ }
@@ -1870,6 +1986,7 @@ class Checker {
       throw err;
     }
     const [params, ret, lvalue] = sig;
+    if ((name === 'clear' || name === 'erase') && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
     if (e.arguments.length !== params.length) throw this.error(`m.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(mt)}::${name}'`);
     e.arguments.forEach((a, i) => this.initializer(a, params[i], e));
     e.mapMethod = name;
@@ -1893,6 +2010,7 @@ class Checker {
       throw err;
     }
     const [params, ret, lvalue, min = params.length] = sig;
+    if (['push_back', 'pop_back', 'clear', 'resize'].includes(name) && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
     if (e.arguments.length < min || e.arguments.length > params.length) {
       throw this.error(`v.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(vt)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
     }
@@ -1934,6 +2052,13 @@ class Checker {
         this.convertible(a, p, a, 'arg', { index: i + 1, fn: name });
       }
     });
+    if (m.mutates && this.readOnly(e.callee.object)) {   // const の文字列を書き換えるメソッド（ADR-025）
+      if (m.mutates === 'passing') throw this.discardsError(e.callee.object, name, e);
+      // 多重定義のあるもの（append）：g++ は、合うものがない、と書く
+      const at = (a) => (a.isString ? `const char [${a.ctype.length}]` : a.lvalue ? `${this.readOnly(a) ? 'const ' : ''}${gppTypeName(a.ctype)}&` : gppTypeName(decay(a.ctype)));
+      throw this.error(`${this.sourceOf(e.callee.object)} は const の文字列なので、中身を書き換える ${name} は使えません`, e,
+        `no matching function for call to 'std::__cxx11::basic_string<char>::${name}(${e.arguments.map(at).join(', ')}) const'`);
+    }
     e.stringMethod = name;
     if (m.lvalue) e.lvalue = true;
     return m.ret;
@@ -1950,6 +2075,10 @@ class Checker {
       const [a, b] = e.arguments.map(x => (f.params[0] === 'same' ? this.rvalue(x) : this.expr(x)));
       if (!sameType(a, b)) throw this.error(`${name} の 2 つの値の型が違います（${typeName(a)} と ${typeName(b)}）`, e, `no matching function for call to '${name}(${gppTypeName(a)}&, ${gppTypeName(b)}&)'`);
       if (f.params[0] === 'lvalue-same' && !(e.arguments[0].lvalue && e.arguments[1].lvalue)) throw this.error('swap には変数を 2 つ渡します', e, `cannot bind non-const lvalue reference`);
+      if (f.params[0] === 'lvalue-same' && e.arguments.some(x => this.readOnly(x))) {   // const の変数は入れ替えられない（ADR-025）
+        const at = (x) => `${this.readOnly(x) ? 'const ' : ''}${gppTypeName(x.ctype)}&`;
+        throw this.error(`${this.sourceOf(e.arguments.find(x => this.readOnly(x)))} は const なので、swap で書き換えることはできません`, e, `no matching function for call to 'swap(${e.arguments.map(at).join(', ')})'`);
+      }
       if (f.params[0] === 'same' && !(isArith(a) || isStringType(a))) throw this.error(`${name} で比べられるのは数と文字列です`, e, `no match for 'operator<'`);
       e.callee.cppFunc = name;
       e.callee.ctype = func(f.ret ?? a, []);
@@ -1961,6 +2090,9 @@ class Checker {
       const t = p === 'lvalue-string' ? this.expr(a) : this.rvalue(a);
       const fits = p === 'istream' ? t === T.istream : p === 'lvalue-string' ? isStringType(t) && a.lvalue
         : p === 'arith' ? isArith(t) : p === 'text' ? isStringType(t) || strLike(t) : false;
+      if (fits && p === 'lvalue-string' && this.readOnly(a)) {   // getline(cin, s) の s が const（ADR-025）
+        throw this.error(`${this.sourceOf(a)} は const の文字列なので、${name} で読み込むことはできません`, e, `no matching function for call to '${name}(std::istream&, const std::string&)'`);
+      }
       if (!fits) throw this.error(`${name} の ${i + 1} 番目の引数の型が合いません`, a, `no matching function for call to '${name}(${e.arguments.map(x => gppTypeName(decay(x.ctype ?? this.expr(x)))).join(', ')})'`);
     });
     e.callee.cppFunc = name;
@@ -2003,6 +2135,10 @@ class Checker {
     if (s.dir === 'in' && e.operator === '>>') {
       const b = this.expr(e.right);
       const charArray = isArray(b) && isCharType(b.of);
+      if (e.right.lvalue && this.ast.lang === 'cpp' && this.readOnly(e.right)) {   // cin >> の先が const（ADR-025）
+        throw this.error(`${this.readOnly(e.right).ja}なので、cin >> で読み込むことはできません`, e,
+          `no match for 'operator>>' (operand types are 'std::istream' {aka 'std::basic_istream<char>'} and ${this.constQuoted(e.right)})`);
+      }
       if (!e.right.lvalue || !(isArith(b) || charArray || isStringType(b)) || b === T.bool) {
         throw this.error('cin >> のあとには、値を入れる変数を書きます', e, `no match for 'operator>>' (operand types are 'std::istream' {aka 'std::basic_istream<char>'} and '${gppTypeName(b)}')`);
       }
@@ -2171,10 +2307,10 @@ const STRING_METHODS = {
   at: { params: [T.ulong], min: 1, ret: T.char, lvalue: true },
   front: { params: [], min: 0, ret: T.char, lvalue: true },
   back: { params: [], min: 0, ret: T.char, lvalue: true },
-  push_back: { params: [T.char], min: 1, ret: T.void },
-  pop_back: { params: [], min: 0, ret: T.void },
-  append: { params: ['text'], min: 1, ret: T.void },
-  clear: { params: [], min: 0, ret: T.void },
+  push_back: { params: [T.char], min: 1, ret: T.void, mutates: 'passing' },
+  pop_back: { params: [], min: 0, ret: T.void, mutates: 'passing' },
+  append: { params: ['text'], min: 1, ret: T.void, mutates: 'overloaded' },
+  clear: { params: [], min: 0, ret: T.void, mutates: 'passing' },
   c_str: { params: [], min: 0, ret: ptr(T.char) },
 };
 
@@ -2248,6 +2384,29 @@ export function gppTypeName(t) {
   if (isMap(t)) return `std::map<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
   return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool');
+}
+
+/** g++ の診断の、型の書き下し（std::string は std::__cxx11::basic_string<char>、入れ子の > の間に空白。ADR-025） */
+export function gppFull(t) {
+  if (isStringType(t)) return 'std::__cxx11::basic_string<char>';
+  if (isVector(t)) return close(`std::vector<${gppFull(t.of)}`);
+  if (isMap(t)) return close(`std::map<${gppFull(t.key)}, ${gppFull(t.val)}`);
+  return gppTypeName(t);
+}
+
+/** g++ の診断の、参照の型（'int&'・'std::string&' {aka 'std::__cxx11::basic_string<char>&'}。ADR-025） */
+function refQuoted(t) {
+  return isStringType(t) ? "'std::string&' {aka 'std::__cxx11::basic_string<char>&'}" : `'${gppFull(t)}&'`;
+}
+
+/** g++ の診断の、const を付けた型（'const int'・'const std::string' {aka …}。ADR-025） */
+function constTypeQuoted(t) {
+  return isStringType(t) ? "'const std::string' {aka 'const std::__cxx11::basic_string<char>'}" : `'const ${gppFull(t)}'`;
+}
+
+/** テンプレートの引数の並びを閉じる（vector<vector<int> > のように、> が続くときは空白を挟む） */
+function close(s) {
+  return s.endsWith('>') ? `${s} >` : `${s}>`;
 }
 
 /** g++ の診断の、引用符で囲んだ型（std::string は 'std::string' {aka 'std::__cxx11::basic_string<char>'}） */

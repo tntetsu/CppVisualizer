@@ -279,6 +279,13 @@ const MUTATIONS = [
     from: '      while (isArray(t)) t = t.of;   // const char *names[3]', to: '      // const char *names[3]', test: 'tests/adr-examples.test.js' },
   { name: 'const：const のメンバー関数の中のフィールドを見ない', file: 'src/engine/check.js',
     from: '        if (!this.fn?.constMethod) return null;', to: '        return null;', test: 'tests/adr-examples.test.js' },
+  // const の string・vector・map・クラスのオブジェクト（ADR-025）
+  { name: 'const：const のオブジェクトで const でないメンバー関数を呼んでも止めない', file: 'src/engine/check.js',
+    from: '    if (!ov.isStatic && !ov.isConst) {', to: '    if (false) {', test: 'tests/adr-examples.test.js' },
+  { name: 'const：const の vector・文字列の要素を書き換えられない場所としない', file: 'src/engine/check.js',
+    from: '    if (e.computed && (e.vecIndex || e.stringIndex)) {', to: '    if (false) {', test: 'tests/adr-examples.test.js' },
+  { name: '範囲 for：フィールドの vector の要素を、オブジェクトの中から数える', file: 'src/engine/interpreter.js',
+    from: '      : isVector(t) ? (i) => makePtr(obj, i * Math.max(t.of.size, 1), t.of)', to: '', test: 'tests/adr-examples.test.js' },
   // 評価器のジェネレーター＋トランポリン（ADR-016）
   { name: '評価器：文の終わりの一時的なオブジェクトを壊す呼び出しの yield を付け忘れる', file: 'src/engine/interpreter.js',
     from: '      yield destroyTemps(rt, d, callDepth);   // 文の終わり', to: '      destroyTemps(rt, d, callDepth);   // 文の終わり', test: 'tests/trampoline.test.js' },

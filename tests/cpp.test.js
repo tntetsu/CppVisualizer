@@ -258,3 +258,30 @@ test('大域の変数をキャプチャすると止める（g++ は警告 captur
   assert.equal(e.gcc, "capture of variable 'g' with non-automatic storage duration");
   assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes('[g]')) + 1);
 });
+
+// const の vector・配列の並べ替え（ADR-025）：g++ はライブラリ（<algorithm>）の中の書き換えで止める。その行はプログラムの中にないので、
+// tests/cpp-compile-errors/ では比べられない。エンジンは sort・reverse を呼んだ行で、g++ の最初のエラーと同じ文面で止める
+test('ADR-025：const の vector・配列を sort・reverse すると止める（g++ はライブラリの中で止める）', () => {
+  const cases = [
+    ['    const vector<int> v = {3, 1, 2};\n    sort(v.begin(), v.end());', "assignment of read-only location '__first.__gnu_cxx::__normal_iterator<const int*, std::vector<int> >::operator*()'", 'sort('],
+    ['    const int a[3] = {3, 1, 2};\n    sort(a, a + 3);', "assignment of read-only location '* __first'", 'sort('],
+    ['    const vector<int> v = {3, 1, 2};\n    reverse(v.begin(), v.end());', "no matching function for call to 'swap(const int&, const int&)'", 'reverse('],
+  ];
+  for (const [body, gcc, mark] of cases) {
+    const src = prog(body, '#include <vector>\n#include <algorithm>');
+    let e = null;
+    try { runC(src, { lang: 'cpp' }); } catch (x) { e = x; }
+    assert.equal(e?.name, 'CompileError', e?.message);
+    assert.match(e.message, /は const なので、(sort|reverse) で要素を並べ替えることはできません/);
+    assert.equal(e.gcc, gcc);
+    assert.equal(e.loc.line, src.split('\n').findIndex(l => l.includes(mark)) + 1);
+  }
+});
+
+// int get() と int get() const の多重定義（ADR-025）：g++ は通すが、const のオブジェクトに const の方を選ぶことはまだしない
+test('ADR-025：const の有無だけが違うメンバー関数の多重定義は「まだ対応していません」', () => {
+  const src = prog('    const Box b;\n    cout << b.get() << endl;', 'class Box {\npublic:\n    int get() {\n        return 1;\n    }\n    int get() const {\n        return 2;\n    }\n};');
+  const e = unsupported(src);
+  assert.match(e.message, /const の有無だけが違うメンバー関数の多重定義（Box::get） はまだ対応していません/);
+  assert.match(e.gcc, /not supported yet/);
+});

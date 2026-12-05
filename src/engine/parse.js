@@ -1101,10 +1101,11 @@ class Converter {
     const init = p.parseInitializer();
     let ctype = r.type;
     if (ctype.length == null) ctype = array(ctype.of, initListLength(init));
+    const isConst = fk.slice(0, fk.indexOf(ad)).some(k => text(ctx, k) === 'const');   // const int a[3]{1, 2, 3};（ADR-025）
     const decl = ctx.node('VariableDeclarator', ad.from, body.to, {
-      id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }), ctype, init, isConst: false,
+      id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }), ctype, init, isConst,
     });
-    return ctx.node('VariableDeclaration', n.from, body.to, { kind: 'let', declarations: [decl], static: false, global });
+    return ctx.node('VariableDeclaration', n.from, body.to, { kind: isConst ? 'const' : 'let', declarations: [decl], static: false, global });
   }
 
   /** プログラムの直下 */
@@ -1391,7 +1392,7 @@ class Converter {
           cls.protos.push({
             name: d.name, ctype: d.type, params: d.params, access, loc: ctx.pm.loc(fd.from),
             virtual: fk.some(k => k.name === 'virtual') || pure, pure, override: /\b(override|final)\b/.test(text(ctx, fk[di])),
-            isStatic: fk.slice(0, di).some(k => text(ctx, k) === 'static'),
+            isStatic: fk.slice(0, di).some(k => text(ctx, k) === 'static'), constMethod: /\)\s*const\b/.test(text(ctx, fk[di])),
           });
           cls.access.set(d.name, access);
           continue;
@@ -1827,7 +1828,8 @@ class Converter {
     const tid = specs.find(k => k.name === 'TypeIdentifier');
     const exprLike = ks.slice(di).every(k => ['PointerDeclarator', 'ReferenceDeclarator', 'InitDeclarator', ',', ';'].includes(k.name))
       && !ks.slice(di).some(k => k.name === 'InitDeclarator' && kids(k)[0].name === 'Identifier');
-    if (!global && tid && !ctx.typedefs.has(text(ctx, tid)) && specs.length === 1 && exprLike) return this.exprStatementFrom(n.from, n.to);
+    // string &r = s;（C++）は宣言（string は型の名前。ADR-025 で見つけた）
+    if (!global && tid && !ctx.typedefs.has(text(ctx, tid)) && !(ctx.lang === 'cpp' && text(ctx, tid) === 'string') && specs.length === 1 && exprLike) return this.exprStatementFrom(n.from, n.to);
     const base = this.baseType(specs);
     const isStatic = specs.some(k => text(ctx, k) === 'static');
     const isConst = specs.some(k => text(ctx, k) === 'const');
@@ -2007,10 +2009,11 @@ class Converter {
         const body = fk.find(k => k.name === 'CompoundStatement');
         if (ctx.lang === 'cpp' && ni > 0 && !fk.some(k => k.name === 'FunctionDeclarator') && body && !kids(body).some(k => k.name !== '{' && k.name !== '}')) {
           const ctype = this.baseType(fk.slice(0, ni));
+          const isConst = fk.slice(0, ni).some(k => text(ctx, k) === 'const');   // const P r{};（ADR-025）
           const decl = ctx.node('VariableDeclarator', fk[ni].from, body.to, {
-            id: ctx.node('Identifier', fk[ni].from, fk[ni].to, { name: text(ctx, fk[ni]) }), ctype, init: null, isConst: false, ctorArgs: [], brace: true,
+            id: ctx.node('Identifier', fk[ni].from, fk[ni].to, { name: text(ctx, fk[ni]) }), ctype, init: null, isConst, ctorArgs: [], brace: true,
           });
-          return ctx.node('VariableDeclaration', n.from, body.to, { kind: 'let', declarations: [decl], static: false, global: false });
+          return ctx.node('VariableDeclaration', n.from, body.to, { kind: isConst ? 'const' : 'let', declarations: [decl], static: false, global: false });
         }
         const ad = this.arrayBraceDecl(n, false);
         if (ad) return ad;

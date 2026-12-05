@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-024 -->
+<!-- 反映済み: ADR-025 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 

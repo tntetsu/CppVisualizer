@@ -1316,7 +1316,10 @@ function* forOf(node, env, rt, d, cd) {
     }
     rt.recorder.exit(tok, obj);
     count = () => (isVector(t) ? obj.length : isMap(t) ? obj.items.length : t.length);
-    elemAt = isMap(t) ? (i) => makePtr(obj, i * t.pair.size, t.pair) : (i) => makePtr(p.base, p.offset + i * Math.max(t.of.size, 1), t.of);
+    // vector の要素は vector の中身（obj）の中。フィールドの vector（for (… : titles)）の p はオブジェクトの中を指すので、p から数えない（ADR-025 で見つけた）
+    elemAt = isMap(t) ? (i) => makePtr(obj, i * t.pair.size, t.pair)
+      : isVector(t) ? (i) => makePtr(obj, i * Math.max(t.of.size, 1), t.of)
+        : (i) => makePtr(p.base, p.offset + i * Math.max(t.of.size, 1), t.of);
   }
   const vt = node.varType, elem = node.elemType, name = node.left.name;
   const binding = { type: 'LoopBinding', loc: node.left.loc, end: node.left.end, range: node.left.range };
