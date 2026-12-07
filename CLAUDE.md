@@ -85,6 +85,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
   - `src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：通ると印が書かれ、`commit-gate.py` が照らし合わせる）。テストが通っていない行のうち、理由（`tests/coverage-allowlist.json`）のないものが出たら、(1) 届く行ならテストを足す（本物と比べられるものは比較のケースに、比べられないものは決めた形のテストに）、(2) 届かない守りの行なら理由を書いて登録する。CI もこれで流す
   - エンジン（トレースの形）か言語プロファイル（画面への見せ方）を変えたら、コミットの前に `npm run test:dom`（**hook が強制する**。表示が変わったら、コミットのメッセージに「test:dom」と意図した違いを書く）（HEAD と作業中のソースで、全サンプル × 全タブの表示を比べる）を流し、出た違いが意図どおりかを読む
   - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）が要るときは、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 417 秒 → 同時に 267 秒。空きメモリの最小 1.4 GB。わざと壊す確認は作業ツリー 4 つで並べる）。落ちたものだけを流し直す。終わりを `while pgrep -f …` で待たない（自分に当たって抜けない。hook が止める。HAR-034）
+  - わざと壊す確認（mutation）は、ふだん（コミットの前・ループ）は変わった通りだけを流す（`npm run mutation:check`。コミットするファイルに関わる通りの印を **hook が照らし合わせる**）。全部の通り（`-- --all`）は高々 1 日 1 回、人の手で流す。CI には載せない（HAR-036、台帳 XR-034）
 
 ## JavaVisualizer の手本
 
@@ -103,7 +104,7 @@ node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのス
 node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o 出力.png   # 1 つの場面の撮影（ポート 8162）
 node scripts/capture-manual-screenshots.mjs [c|cpp]   # マニュアル（manual/c/・manual/cpp/）の画像を撮り直す（画面を変えたら。ポート 8163）
 npm run doctor                  # 開発環境の点検（gcc・gdb・兄弟の worktree・Chromium）
-npm run mutation:check          # わざと壊す確認（mutation）：わざと壊して、テストが見つけるか（テスト・hook を変えたら。約 5 分。手で選んだ壊し方で、網羅的なミューテーションテストではない。docs/harness/README.md）
+npm run mutation:check          # わざと壊す確認（mutation）：わざと壊して、テストが見つけるか（前に通ってから壊すファイル・テストのファイル・壊し方が変わった通りだけ。-- --all で全部（約 5 分）。手で選んだ壊し方で、網羅的なミューテーションテストではない。docs/harness/README.md）
 node scripts/check-siblings.mjs # 画面を変えたとき、JS 版（と関係する言語）の画面が変わらないか。--all で 3 つすべて（タグの前）
 gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解。tests/tools/gcc-oracle.js と同じオプション）
 ```

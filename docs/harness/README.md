@@ -19,7 +19,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | エンジン・言語プロファイル・サンプルを変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
 | 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs)（ふだんは JS 版と、変更が使う機能を持つ言語だけ。HAR-015）が `--all` ですべて同じなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。比べている途中でソースが変わったら失敗にする（HAR-004） | `tests/harness.test.js` |
 | 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`check-siblings.mjs` は、始まりと終わりのハッシュが違えば印を書かない（HAR-004） | — |
-| テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（わざと壊す確認・mutation。テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表に書いた壊し方（2026-11-30 時点で 44 通り）のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる（HAR-001・HAR-010） | `tests/harness.test.js` |
+| テスト・hook・ソースを変えたら、わざと壊したコードをテストが見つけることを確かめる（わざと壊す確認・mutation。テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表に書いた壊し方（2026-12-07 時点で 131 通り）のうち、前に通ってから壊し方・壊すファイル・テストのファイルが変わった通りだけを流し、見つけた通りの鍵を印（`.harness/mutation.json`）に書く。`commit-gate.py` がコミットするファイルに関わる通りの印を照らし合わせる。全部の通り（`--all`）は高々 1 日 1 回、人の手で流し、1 日以上たったら SessionStart の hook が知らせる（HAR-001・HAR-010・HAR-036） | `tests/harness.test.js` |
 | 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト。文書を変えたコミットの前に、`commit-gate.py` がその場で流す（HAR-022） | [`tests/docs.test.js`](../../tests/docs.test.js) |
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
@@ -74,6 +74,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [033](HAR-033-ui-deep-recursion.md) | 呼び出しの深さの上限を 3,000 段にして公開したら、画面の呼び出しツリーが深い再帰で JS のスタックを使い切った（エンジンのテスト・`test:dom` では見つからなかった。台帳 XR-021） | `tests/ui-deep-recursion.test.js`（上限の深さで画面を最後まで進め、全タブでエラーがない）・`mutation-check.mjs` に 1 通り | 済み |
 | [034](HAR-034-pgrep-wait-and-parallel-mutation.md) | 確認の終わりを `while pgrep -f …` で待つ見張りが自分のシェルに当たって抜けない・`pgrep -f` の結果をそのまま kill に渡す・わざと壊す確認が長い（GoVisualizer の HAR-009・HAR-003。台帳 XR-022） | `command-guard.py`（待ちの条件の `pgrep -f`・kill に渡す形を止める。Monitor にも）・`mutation-check.mjs`（4 つ並べる・止めたら片付ける）・`tests/harness.test.js`・`mutation-check.mjs` に 3 通り | 済み |
 | [035](HAR-035-quoted-redirect-misread.md) | 運用中のリポジトリを守る hook が、引用符の中の `>`（`=>`）・`;`・`|` をリダイレクト・区切りと読んで止める（GoVisualizer の HAR-010。台帳 XR-023） | `protect-production.py`（引用符の中を伏せてから区切り・リダイレクトを探す）・`tests/harness.test.js`・`mutation-check.mjs` に 2 通り | 済み |
+| [036](HAR-036-mutation-changed-only.md) | わざと壊す確認（mutation）を、テスト・hook を変えるたびに全部の通り（約 5 分。JSInterpreter では 20 分超）流していたが、テストの穴はほぼすべて壊し方を足したときに見つかっていた（台帳 XR-034） | `mutation-check.mjs`（通りごとの印・変わった通りだけ・`--all`・`--status`）・`commit-gate.py`（関わる通りの印だけ）・`handoff-show.py`（全部を流してから 1 日たったら知らせる）・`tests/harness.test.js`・`mutation-check.mjs` に 6 通り | 済み |
 
 ## エージェントが使う道具
 
@@ -85,8 +86,8 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 全サンプル × 全タブの撮影 | `node scripts/capture-spike.mjs <出力先>` |
 | エンジンだけで実行 | `node scripts/run.mjs main.c [入力]` |
 | 兄弟の画面の比較（画面を変えたとき） | `node scripts/check-siblings.mjs`（JS 版と、変更が使う機能を持つ言語だけ）・`--all`（すべて。通ると印を書く。タグの前） |
-| 印の確認 | `node scripts/harness-stamp.mjs check coverage｜test-dom｜mutation｜siblings` |
+| 印の確認 | `node scripts/harness-stamp.mjs check coverage｜test-dom｜siblings`・`node scripts/mutation-check.mjs --status [ファイル…]`（わざと壊す確認は通りごと） |
 | 環境の点検 | `npm run doctor`（gcc・gdb・兄弟の worktree のタグ・CI と同じ作ったファイル・Chromium） |
-| わざと壊す確認（mutation） | `npm run mutation:check [名前の一部]`（約 5 分。全部を流して見逃しがなければ印を書く） |
+| わざと壊す確認（mutation） | `npm run mutation:check`（前に通ってから変わった通りだけ）・`-- --all`（全部。約 5 分。高々 1 日 1 回、人の手で）・`-- 名前の一部`（見つけた通りを印に足す） |
 | 1 つの場面の撮影 | `node scripts/shot.mjs <サンプル｜ファイル.c> --human 6 --tab memory -o 出力.png` |
 
