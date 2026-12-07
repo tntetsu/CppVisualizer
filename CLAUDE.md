@@ -47,7 +47,7 @@ Visualizer のファミリーと、その記事・論文・ノートのリポジ
 JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30〜2027 年 1 月）で本番稼働中。BhvVisualizer は JSVisualizer の公開版を `<iframe>` で埋め込んでいるため、JSVisualizer の main への push はその日のうちに学生の画面を変える。
 
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**（**hook が強制する**：`.claude/hooks/protect-production.py` が `../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer` の書き換えを止める。HAR-007）。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
-- 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、次の 3 つが変わらないことを確かめる（`node scripts/check-siblings.mjs` が変更前後のビルドの画面の HTML を比べる。ふだんは JS 版と、変更したファイルがその言語だけの機能を使う言語だけ。タグを付ける前は `--all` で 3 つすべてと比べ、hook が印を照らし合わせる。HAR-015）：JS 版の画面、Python 版の画面、Java 版の画面
+- 画面（JSVisualizer）・共通コア（JSInterpreter）に C/C++ のために足すもの（ポインタの矢印・アドレス・未初期化の値・構造体の表示など）は、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。足したら、ほかの言語の画面が変わらない（変わったら、意図した違いだけである）ことを確かめる（`node scripts/check-siblings.mjs` が変更前後のビルドの画面の HTML を比べる。ふだんは JS 版と、変更したファイルがその言語だけの機能を使う言語だけ。タグを付ける前は `--all` で JS・Python・Java・C・C++・Go の 6 つすべてと比べ、hook が印を照らし合わせる。意図した違いは、読んで確かめてから `--accept <言語>=<理由>` で認めた違いの一覧に入れる。HAR-015・HAR-039）
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
 - **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。2026-12-05 時点の最新は、JSInterpreter の `multilang-core-2026.12.04`・`multilang-master-2026.11.25.2`、JSVisualizer の `multilang-2026.12.05`（共通コアは台帳 XR-016 の写しの共有（JSInterpreter の ADR-018）と XR-030 の駆動役・書き込みの追跡（ADR-019）。画面の深い呼び出しツリーは台帳 XR-021。画面は CppVisualizer の Phase 1 の C のメモリの見せ方、Phase 3 の解放し忘れた箱、ADR-008 の配列のビューのポインタ、台帳 XR-006・007 の HEAP の箱の番号と配列のマスの幅、式評価の表が縮まないこと、台帳 XR-008 の派生クラスの箱の枠、XR-003 の文字列リテラルの Static。ADR-056 とその追記、ADR-057 とその追記、ADR-058）。CppVisualizer の CI はこのタグを参照する。作業ブランチに C/C++ のための変更を足したら、新しいタグを付けて、このリポジトリの CI の参照を上げる（同じ日に 2 つ目を付けるときは `.2`）。JavaVisualizer・PyVisualizer の参照は、それぞれの都合で上げる
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（`package.json`）
@@ -105,7 +105,7 @@ node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o �
 node scripts/capture-manual-screenshots.mjs [c|cpp]   # マニュアル（manual/c/・manual/cpp/）の画像を撮り直す（画面を変えたら。ポート 8163）
 npm run doctor                  # 開発環境の点検（gcc・gdb・兄弟の worktree・Chromium）
 npm run mutation:check          # わざと壊す確認（mutation）：わざと壊して、テストが見つけるか（前に通ってから壊すファイル・テストのファイル・壊し方が変わった通りだけ。-- --all で全部（約 5 分）。手で選んだ壊し方で、網羅的なミューテーションテストではない。docs/harness/README.md）
-node scripts/check-siblings.mjs # 画面を変えたとき、JS 版（と関係する言語）の画面が変わらないか。--all で 3 つすべて（タグの前）
+node scripts/check-siblings.mjs # 画面を変えたとき、JS 版（と関係する言語）の画面の違い。--all で 6 つすべて（タグの前）。--accept <言語>=<理由> で意図した違いを認める
 gcc -std=c17 -O0 -g main.c -lm && ./a.out   # 本物で実行（比較の正解。tests/tools/gcc-oracle.js と同じオプション）
 ```
 

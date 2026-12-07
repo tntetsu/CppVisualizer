@@ -16,7 +16,7 @@ CLAUDE.md の「src/ を変えたら、コミットの前に coverage:check」�
     変更に CLAUDE.md・docs/・README・manual/ がある
         → 文書のテスト（tests/docs.test.js・tests/manual.test.js。数秒）をその場で流し、失敗したら止める（HAR-022）
 - ../JSVisualizer-multilang での git tag（タグを作るとき）
-        → 印 siblings が合わなければ止める（node scripts/check-siblings.mjs を流す）
+        → 印 siblings が合わなければ止める（node scripts/check-siblings.mjs --all を流す。HAR-039）
 
 テスト用の環境変数：HARNESS_CHANGED_FILES（変更のあるファイルの一覧。改行区切り）、HARNESS_STAMP_DIR（印の置き場所）、
 HARNESS_DOCS_TESTS（文書のテストのファイル。空白区切り）
@@ -224,9 +224,10 @@ def main():
             if not listing:
                 r = check("siblings")
                 if not r.get("ok"):
-                    why = "まだ流していない" if r.get("reason") == "missing" else "流したあとで画面のソースが変わった"
-                    deny("画面（JSVisualizer の作業ブランチ）にタグを付ける前に、node scripts/check-siblings.mjs で、"
-                         f"JS 版・Python 版・Java 版の画面が変わらないことを確かめてください（{why}。約 1 時間）")
+                    why = "まだ流していない" if r.get("reason") == "missing" else "流したあとで画面・JS のエンジンのソースか、認めた違いの一覧が変わった"
+                    deny("画面（JSVisualizer の作業ブランチ）にタグを付ける前に、node scripts/check-siblings.mjs --all で、"
+                         "JS 版・Python 版・Java 版・C 版・C++ 版・Go 版の画面の違いが、認めた違い（scripts/siblings-accepted.json）だけであることを"
+                         f"確かめてください（{why}。約 10 分。HAR-039）")
                     return
 
 

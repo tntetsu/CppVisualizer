@@ -1,7 +1,7 @@
 /**
  * harness-stamp.mjs — 重い確認の「印」（docs/harness-plan.md 3-3〜3-5、docs/harness/README.md）
  *
- * 確認（coverage:check・test:dom・兄弟の画面の比較）が通ったら、確かめた対象のファイルの中身のハッシュを
+ * 確認（coverage:check・test:dom・兄弟の画面の比較）が通ったら、確かめた対象のファイル（also で別のリポジトリのものも）の中身のハッシュを
  * .harness/<名前>.json に書く。コミット・タグの前に hook（.claude/hooks/commit-gate.py）が、印のハッシュと
  * 今の中身のハッシュを照らし合わせ、合わなければ止める（確かめていないソースを入れない）。
  *
@@ -19,6 +19,8 @@ import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const JSV = resolve(ROOT, '../JSVisualizer-multilang');
+// JS のエンジン（画面の作業ブランチの package.json の build:interp が読む所。JSInterpreter の Phase 5 から新しいエンジン）
+export const JS_ENGINE = resolve(ROOT, '../JSInterpreter-lezer');
 
 /** 印の名前 → 確かめる対象（リポジトリと、その中のパス） */
 export const TARGETS = {
@@ -26,22 +28,28 @@ export const TARGETS = {
   coverage: { repo: ROOT, paths: ['src', 'tests', 'samples', 'scripts/coverage-check.mjs', 'package.json'] },
   // npm run test:dom：画面の回帰（エンジン・言語プロファイル・サンプルの表示）
   'test-dom': { repo: ROOT, paths: ['src', 'samples', 'scripts/build.mjs'] },
-  // scripts/check-siblings.mjs：画面（JSVisualizer の作業ブランチ）を変えても、JS・Python・Java の画面が変わらない
-  siblings: { repo: JSV, paths: ['src', 'web/index.html', 'web/style.css'] },
+  // scripts/check-siblings.mjs：画面（JSVisualizer の作業ブランチ）にタグを付ける前に、6 つの言語の画面の違いがすべて認めた違い（HAR-039）。
+  // JS の画面はエンジンでも変わるので、JS のエンジン（src/engine・src/core）と、認めた違いの一覧・比べる道具も対象（also）
+  siblings: { repo: JSV, paths: ['src', 'web/index.html', 'web/style.css'],
+    also: [{ repo: JS_ENGINE, paths: ['src/engine', 'src/core'] },
+      { repo: ROOT, paths: ['scripts/siblings-accepted.json', 'scripts/check-siblings.mjs', 'scripts/lib/siblings.mjs'] }] },
 };
 
 export const stampDir = () => process.env.HARNESS_STAMP_DIR ?? join(ROOT, '.harness');
 
 /** 対象のファイルの中身のハッシュ */
 export function hashOf(name) {
-  const { repo, paths } = TARGETS[name];
-  const files = execFileSync('git', ['-C', repo, 'ls-files', '-co', '--exclude-standard', '--', ...paths], { encoding: 'utf8' })
-    .split('\n').filter(Boolean).sort();
+  const { repo, paths, also = [] } = TARGETS[name];
   const h = createHash('sha256');
-  for (const f of [...new Set(files)]) {
-    const p = join(repo, f);
-    if (!existsSync(p)) continue;   // 消したが git にまだ記録していないファイル
-    h.update(f).update('\0').update(readFileSync(p)).update('\0');
+  for (const [i, part] of [{ repo, paths }, ...also].entries()) {
+    const files = execFileSync('git', ['-C', part.repo, 'ls-files', '-co', '--exclude-standard', '--', ...part.paths], { encoding: 'utf8' })
+      .split('\n').filter(Boolean).sort();
+    if (i > 0) h.update(`\0part${i}\0`);
+    for (const f of [...new Set(files)]) {
+      const p = join(part.repo, f);
+      if (!existsSync(p)) continue;   // 消したが git にまだ記録していないファイル
+      h.update(f).update('\0').update(readFileSync(p)).update('\0');
+    }
   }
   return h.digest('hex');
 }

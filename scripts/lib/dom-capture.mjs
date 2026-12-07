@@ -1,7 +1,7 @@
 /**
  * dom-capture.mjs — 画面の回帰テストの共通部品：1 本のサンプルの全場面（5 つの時点 × 全タブ）を取り込み、比べる（HAR-015）
  *
- * capture-dom.mjs（C 版）・site-dom-compare.mjs（Python 版・Java 版）・js-dom-compare.mjs（JS 版）が使う。
+ * capture-dom.mjs（C 版・C++ 版）・check-siblings.mjs（ほかの言語の画面）が使う。
  * 以前は 3 つの道具に同じ処理が写してあり、タブを切り替えてから決まった時間（600 ms）待っていた。
  * いまは、描画のフレームを進めながら、表示が 2 フレーム続けて変わらなくなったら取り込む（settledSnapshot）。
  * 画面のビューが描画を遅らせるのは requestAnimationFrame（2 段まで）と、実行トレースの図の IntersectionObserver

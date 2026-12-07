@@ -17,9 +17,9 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | テストが通り、通っていない行に理由がある状態で main に入れる | CI（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)。push・プルリクエストで `npm run coverage:check`、gcc・gdb との比較を含む） | `tests/harness.test.js`（CI の参照するタグと CLAUDE.md の一致） |
 | `src/`・`tests/`・`samples/` を変えたら、コミットの前に `npm run coverage:check` を通す | `coverage:check` が通ると印（`.harness/coverage.json`、確かめたファイルの中身のハッシュ）を書き、hook [`.claude/hooks/commit-gate.py`](../../.claude/hooks/commit-gate.py) が `git commit` の前に照らし合わせる | `tests/harness.test.js` |
 | エンジン・言語プロファイル・サンプルを変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
-| 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java の画面が変わらないことを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs)（ふだんは JS 版と、変更が使う機能を持つ言語だけ。HAR-015）が `--all` ですべて同じなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。比べている途中でソースが変わったら失敗にする（HAR-004） | `tests/harness.test.js` |
+| 画面（JSVisualizer の作業ブランチ）を変えたら、JS・Python・Java・C・C++・Go の画面の違いが、意図して認めた違いだけであることを確かめてからタグを付ける | [`scripts/check-siblings.mjs`](../../scripts/check-siblings.mjs)（ふだんは JS 版と、変更が使う機能を持つ言語だけ。HAR-015）が `--all` で、違いがない・または認めた違いの一覧（`scripts/siblings-accepted.json`。前と後の表示のハッシュ）に載った違いだけなら印（`.harness/siblings.json`）を書き、`commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に照らし合わせる。JS 版の比べる相手は相手のタグの `build:interp` のエンジンで作る。印の対象は画面のソース・JS のエンジン・一覧。比べている途中でそれらが変わったら失敗にする（HAR-004・HAR-039） | [`tests/siblings.test.js`](../../tests/siblings.test.js)・`tests/harness.test.js` |
 | 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`check-siblings.mjs` は、始まりと終わりのハッシュが違えば印を書かない（HAR-004） | — |
-| テスト・hook・ソースを変えたら、わざと壊したコードをテストが見つけることを確かめる（わざと壊す確認・mutation。テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表に書いた壊し方（2026-12-07 時点で 133 通り）のうち、前に通ってから壊し方・壊すファイル・テストのファイルが変わった通りだけを流し、見つけた通りの鍵を印（`.harness/mutation.json`）に書く。`commit-gate.py` がコミットするファイルに関わる通りの印を照らし合わせる。全部の通り（`--all`）は高々 1 日 1 回、人の手で流し、1 日以上たったら SessionStart の hook が知らせる（HAR-001・HAR-010・HAR-036） | `tests/harness.test.js` |
+| テスト・hook・ソースを変えたら、わざと壊したコードをテストが見つけることを確かめる（わざと壊す確認・mutation。テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表に書いた壊し方（2026-12-08 時点で 142 通り）のうち、前に通ってから壊し方・壊すファイル・テストのファイルが変わった通りだけを流し、見つけた通りの鍵を印（`.harness/mutation.json`）に書く。`commit-gate.py` がコミットするファイルに関わる通りの印を照らし合わせる。全部の通り（`--all`）は高々 1 日 1 回、人の手で流し、1 日以上たったら SessionStart の hook が知らせる（HAR-001・HAR-010・HAR-036） | `tests/harness.test.js` |
 | 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト。文書を変えたコミットの前に、`commit-gate.py` がその場で流す（HAR-022） | [`tests/docs.test.js`](../../tests/docs.test.js) |
 | C の画面（矢印の元と先・箱の置き場所）が ADR-005 のとおり | ブラウザで開いて DOM を確かめるテスト（人がスクリーンショットを見る代わり） | [`tests/ui-memory.test.js`](../../tests/ui-memory.test.js) |
 | エラーの日本語と英語（gcc の文面）を対にする | テスト | `tests/messages-en.test.js` |
@@ -77,6 +77,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [036](HAR-036-mutation-changed-only.md) | わざと壊す確認（mutation）を、テスト・hook を変えるたびに全部の通り（約 5 分。JSInterpreter では 20 分超）流していたが、テストの穴はほぼすべて壊し方を足したときに見つかっていた（台帳 XR-034） | `mutation-check.mjs`（通りごとの印・変わった通りだけ・`--all`・`--status`）・`commit-gate.py`（関わる通りの印だけ）・`handoff-show.py`（全部を流してから 1 日たったら知らせる）・`tests/harness.test.js`・`mutation-check.mjs` に 6 通り | 済み |
 | [037](HAR-037-mutation-leftover-dirs.md) | わざと壊す確認（mutation）を止めると、`node --test` の子のプロセスが動き続け、消した後の作業ツリーを作り直して `/tmp` に 4 つ残っていた（JSInterpreter の HAR-004 の呼びかけ。台帳 XR-035） | `mutation-check.mjs`（グループごと止める・起動のときに前の回の残りを片付ける）・`tests/harness.test.js`・`mutation-check.mjs` に 2 通り | 済み |
 | [038](HAR-038-sibling-change-breaks-base-build.md) | 画面の作業ブランチで JS の言語プロファイルが新しいエンジンの名前を読むようになり、こちらのビルドの JS のエンジンの代わり（stub）に名前が足りず、ビルドと `test:dom` の比べる相手のビルドが落ちた | `build.mjs`（stub に名前を足す）・`capture-dom.mjs`（比べる相手をビルドできないときだけ、今のビルドの道具で） | 済み |
+| [039](HAR-039-siblings-accepted-diffs.md) | 画面のタグの前の兄弟の画面の比べが、まったく同じときだけ印を書き、意図した違いを認める道がなかった。JS 版の比べる相手にも今のエンジンを入れていたので、エンジンを置き換えた違いが見えなかった（JSInterpreter の HAR-005 を写し戻した。台帳 XR-038） | `check-siblings.mjs`（6 つの言語・認めた違いの一覧・`--accept`・JS の相手のエンジン・前のタグにないサンプル）・`scripts/lib/siblings.mjs`・`harness-stamp.mjs`（印の対象の `also`）・`commit-gate.py` の文言・`tests/siblings.test.js`・`mutation-check.mjs` に 7 通り | 済み |
 
 ## エージェントが使う道具
 
@@ -87,7 +88,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 画面の回帰 | `npm run test:dom`（HEAD と作業中のソース） |
 | 全サンプル × 全タブの撮影 | `node scripts/capture-spike.mjs <出力先>` |
 | エンジンだけで実行 | `node scripts/run.mjs main.c [入力]` |
-| 兄弟の画面の比較（画面を変えたとき） | `node scripts/check-siblings.mjs`（JS 版と、変更が使う機能を持つ言語だけ）・`--all`（すべて。通ると印を書く。タグの前） |
+| 兄弟の画面の比較（画面を変えたとき） | `node scripts/check-siblings.mjs`（JS 版と、変更が使う機能を持つ言語だけ）・`--all`（6 つすべて。認めていない違いがなければ印を書く。タグの前）・`--accept <言語>=<理由>`（違いを読んで意図したものと確かめた後に、一覧に入れる。その回は印を書かない） |
 | 印の確認 | `node scripts/harness-stamp.mjs check coverage｜test-dom｜siblings`・`node scripts/mutation-check.mjs --status [ファイル…]`（わざと壊す確認は通りごと） |
 | 環境の点検 | `npm run doctor`（gcc・gdb・兄弟の worktree のタグ・CI と同じ作ったファイル・Chromium） |
 | わざと壊す確認（mutation） | `npm run mutation:check`（前に通ってから変わった通りだけ）・`-- --all`（全部。約 5 分。高々 1 日 1 回、人の手で）・`-- 名前の一部`（見つけた通りを印に足す） |

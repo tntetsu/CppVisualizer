@@ -1,0 +1,1553 @@
+{
+ "base": "multilang-2026.12.05",
+ "entries": {
+  "c|01_fibonacci": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "0a71efaf2878babcf79fef7d8c9df47e1849dc6d9dac91214de651cb31745269",
+     "after": "ecdf60b3b5c1f6c7975144661406e3be97e44449547a35b20deeb1b7f1c2e0f7"
+    },
+    "expr3|heatmap": {
+     "before": "f41484647c25de1156ce11b7cf2ba92d58dbc9119a00a56c1d0a4d0e47bef7c7",
+     "after": "547a4bcf22a53bc9713ea245bf69d88eb920279716b3f1ed56dcaf8fca7507a6"
+    },
+    "human20|heatmap": {
+     "before": "b084ea8f7996f8614396c2fc0998b8303763153c3e76bc6dc07a8cd809f1a594",
+     "after": "1a1d5b02f74729eca351d0a967f1cfd121a1c4583a3c4f14f3479749ed8be50f"
+    },
+    "human5|heatmap": {
+     "before": "f41484647c25de1156ce11b7cf2ba92d58dbc9119a00a56c1d0a4d0e47bef7c7",
+     "after": "547a4bcf22a53bc9713ea245bf69d88eb920279716b3f1ed56dcaf8fca7507a6"
+    },
+    "start|heatmap": {
+     "before": "1b332a87de470ff374b36923c19f3ea9b4c1eca0e2013944002bffdd0ebaaaf2",
+     "after": "d6806ccd75fda8457de5f09dfdddffed8ebe3f9e190a4ddf1cc9aa200beb63a8"
+    }
+   }
+  },
+  "c|02_factorial": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "0170c24dc8a6297705acf658dc4e2b15b930959b6e6ff65a971449582250b008",
+     "after": "50c4938444814bf852b00ae0bb502e7d6bf648d48ece645e65aeae948a8d47e7"
+    },
+    "expr3|heatmap": {
+     "before": "d70a0693057158593abd35b906592036cd2b0e52972a1bd4bccf226519d348aa",
+     "after": "b08ed3cde73b11d6910b70e4ca422f6ede925e913a4a4501c688b9d1d3588596"
+    },
+    "human20|heatmap": {
+     "before": "fc9c4b5a472aa9a03c1bb235897a520e30142d9d06febfbe5c8da3966ef46ce9",
+     "after": "fdc82bb77cf7805bfb9833424ddc06497e6272d531e689e654d32a4c848dc1eb"
+    },
+    "human5|heatmap": {
+     "before": "d70a0693057158593abd35b906592036cd2b0e52972a1bd4bccf226519d348aa",
+     "after": "b08ed3cde73b11d6910b70e4ca422f6ede925e913a4a4501c688b9d1d3588596"
+    },
+    "start|heatmap": {
+     "before": "e7f8547c2e19bd8886e42f16e2c33ab95bf2bf6129a55c46fbcd00fcd11b5644",
+     "after": "0496ba6a51e85851dcc0d813c3fa1730b44c4f05b9530d0418e4c752961740e0"
+    }
+   }
+  },
+  "c|03_euclid_loop": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "c0f02c9c8d635391f6e6fcadbf0ce37be93be4adb64b84f3e6b3302a577f50f2",
+     "after": "761e13306b92032ee745849592959a0039053a99e9be0107b812ebaa217ad73f"
+    },
+    "expr3|heatmap": {
+     "before": "dcec3b28790c093e834199185313c31f0545ed211c84091f9d48eced2d2b162d",
+     "after": "500f6d5a8cd95b151544764e52f4aea70f5df866d854a71e9774305a048aa31d"
+    },
+    "human20|heatmap": {
+     "before": "c0f02c9c8d635391f6e6fcadbf0ce37be93be4adb64b84f3e6b3302a577f50f2",
+     "after": "761e13306b92032ee745849592959a0039053a99e9be0107b812ebaa217ad73f"
+    },
+    "human5|heatmap": {
+     "before": "f1d37dcd1c39194d9e772d85b33c2a37eee62d69bd8680634543d0fa750572f7",
+     "after": "d4906c1d2b62bd658f302ade7301bbe2c48f72c733355049b5c5c74ae2045cf3"
+    },
+    "start|heatmap": {
+     "before": "0d1cdd8f87b9802fd5556b913b70126fd0c34ff6541d15a56cc5b068ccaa4576",
+     "after": "eac00dc9cf676fc22069f47c2b81e673127d4117b8235287cd4e2722ea13cbc0"
+    }
+   }
+  },
+  "c|04_euclid_recursive": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "dcf7ad0095fde5f97b4f96307eef7bf88c9ea9f3040d8c3e907d7440945e5fd1",
+     "after": "74a7b5c18efab43c60cab42bc8d7a6060efe0ffa0641ca8c686e2d60c9064418"
+    },
+    "expr3|heatmap": {
+     "before": "5dd9f4bdf8ed22e15d1486d34d3e82019eb62a6e865a931431ec58ba4908f2d6",
+     "after": "5702c0ecf616781b951ddb183e6dbc21c48fa72c2a2675b9f406c74cc4f9c6da"
+    },
+    "human20|heatmap": {
+     "before": "3f1d9047bd7ff2db74f8eb9397012a70e3be2fd066c1e2134ca2f2d15ea3448a",
+     "after": "c71c424758035bbcdeb66d4ff166c09dc89089df8614db34b58e6f57d18771f3"
+    },
+    "human5|heatmap": {
+     "before": "5dd9f4bdf8ed22e15d1486d34d3e82019eb62a6e865a931431ec58ba4908f2d6",
+     "after": "5702c0ecf616781b951ddb183e6dbc21c48fa72c2a2675b9f406c74cc4f9c6da"
+    },
+    "start|heatmap": {
+     "before": "7fbba12963d21d44f4acc30583222adcb5bc819f36db7f0a6477e3148afacce1",
+     "after": "6d5506d3308fd0f1693f20d89187544f4daf69fdd2dccba58f37d1dcf2e68a89"
+    }
+   }
+  },
+  "c|05_bubble_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "90b0c30a118ca041af35a6d0982c1d8e6ab0a3c3cbc79d079c4210565db56bd5",
+     "after": "c281b555994cf740ef53bd1ebd45691231ba2a5cefc80f174023e71eea8cfeeb"
+    },
+    "expr3|heatmap": {
+     "before": "b996a0ad0cafbe418774f0cb5bcf5268abc314575eb140b5cd962a14b3312749",
+     "after": "6d9dc3b729eb7a7cdacac2bf37f250fce93bcda3c931e9af605ee0f17db6b034"
+    },
+    "human20|heatmap": {
+     "before": "9870612951d146ac59b801fdba02980dc2a648ee87761e6235739840b8ddd3a1",
+     "after": "090caf20b60fd7a56b7fb15cd02295032c870d6967cd72d787ad3faa2521d721"
+    },
+    "human5|heatmap": {
+     "before": "b996a0ad0cafbe418774f0cb5bcf5268abc314575eb140b5cd962a14b3312749",
+     "after": "6d9dc3b729eb7a7cdacac2bf37f250fce93bcda3c931e9af605ee0f17db6b034"
+    },
+    "start|heatmap": {
+     "before": "2b71807694cd1a0297c82a9317ac10d66b44472b1c0f6e8ed6eb6d122d242711",
+     "after": "9ea9785042b19bcb36e24303b94f81ca4b2aca8906ca7157e8d8a6fdf89d0ae7"
+    }
+   }
+  },
+  "c|06_selection_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "82e7754dcf009b3949c699d0899c7cc498a9bdc9b1e155107475f1ef0971caef",
+     "after": "43dda3e184f9b8d23048bfa3ecd64ec376d39283bad24fb317437789f6229cd2"
+    },
+    "expr3|heatmap": {
+     "before": "c1d7546591bc2fc56a9915931fc0a610a8957e88c6d3d36c2e28b3e04464a634",
+     "after": "3a8289e14f6585264433da0dec65ea33314312ba672290c9b7af65d3913da368"
+    },
+    "human20|heatmap": {
+     "before": "09578fc1936ef06c69fc61885d3dca731faaecc7e049f65e866eb3d6fca65935",
+     "after": "72aef3f986953e496803f7282ab6da1e53e8f950fbdbca7610f682a9e96e837d"
+    },
+    "human5|heatmap": {
+     "before": "c1d7546591bc2fc56a9915931fc0a610a8957e88c6d3d36c2e28b3e04464a634",
+     "after": "3a8289e14f6585264433da0dec65ea33314312ba672290c9b7af65d3913da368"
+    },
+    "start|heatmap": {
+     "before": "7b8b9525e505ea478bde315fd4b2f0bb3cecfc90e2f3c799fdf40655720f4593",
+     "after": "267b2913ba8de5344106cae7b2d39a2e637abde8c4dc507f3b2145ad2d734019"
+    }
+   }
+  },
+  "c|07_linear_search": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "568b675e70001532afe0c734c99c8343b2f1124e85e801420f08e04da6bda873",
+     "after": "991e49e62683e1fe23a84e6255d3b762af01839d09749e65e542ca7abf42b61b"
+    },
+    "expr3|heatmap": {
+     "before": "39dac2734753a68afb684b6c8d07fe229d871a3f3183a395270ac32af2cb09be",
+     "after": "98a601d7ab3912fa531bf87d154e68aae6e4191152dd531f8d2e62e23c0c7935"
+    },
+    "human20|heatmap": {
+     "before": "256c5a168a17c33e8d21d988934e390a3fa8793b3be07475e4ec8e22b11efb13",
+     "after": "08d32c16e481859b5f37b8e5cd0f3bb4cb6c32f7f55e4d2e729efd8ae16b20e7"
+    },
+    "human5|heatmap": {
+     "before": "7ddd32c5d0f5a597b2785199e0dca834dee58a046b379dc85327eb3777d37aef",
+     "after": "d65aa768e355ce233920cf94a9958ad7344c46b65891d534d28a4398ea936a9f"
+    },
+    "start|heatmap": {
+     "before": "552dfeb46ba80d78a49d82fc57b3a2e4d77f3f431098703bf21dbb624411f604",
+     "after": "c3aa05fcab874495cc9a671ec2f0b08f36ddd30ffbf609c5d7775c029f11c434"
+    }
+   }
+  },
+  "c|08_binary_search": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "20ccd938c3d03e26118a7edb59169cf6d310e8ce57f5fae1d9cd869dd095c906",
+     "after": "10809aafe53d1aafe6730ced624bf70d2594207a63061d8993dad4f2b69a8ee9"
+    },
+    "expr3|heatmap": {
+     "before": "1b1f2e00f7300ec86994111338f216c4018ea8c6072fd6f9d10af551bc74f28a",
+     "after": "8e29e59efd3873368b3bf2c0c25208108627d604c0355bc3c1b7bac59ab012a7"
+    },
+    "human20|heatmap": {
+     "before": "dbad4a9815819a75640063e931c6c72c1f58fb66cdbb569e9e4958bd06a56fc9",
+     "after": "b9f4acb24628c0c99f5baaae1ada7e8c884e99e526743056e988ffaae7e0ab82"
+    },
+    "human5|heatmap": {
+     "before": "b11384f163f44039a66687bbaf643568f3dd109eb59c6e296ecc199b3fdb69a2",
+     "after": "316208b0c4fcf59b56bcd902b8ecad5f008cf03d7cec637651c44b2226c08eb6"
+    },
+    "start|heatmap": {
+     "before": "c32bfe863a5a4222acdb015325aa05c96621143e09c282b0fa22a309e3e932e6",
+     "after": "6d399bdcc8fff31f91a37f508feab3bcea50c92169da26a083f37a407e7b2c56"
+    }
+   }
+  },
+  "c|09_quick_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "26b3e890812ce1fc84af0e155f315fed93bf493ebd7dec86d45d3fc2345125fa",
+     "after": "6908f166e743677358e8347ce9ab625ec789db75033c0f8d0dbbc328d0c2ac8c"
+    },
+    "expr3|heatmap": {
+     "before": "bd12bad68ef6ad4c3fb5a04e27d11d806c2edefdeec877678f692e071a189f3c",
+     "after": "319c08629c38ebbc3ea7f7e1d4d5210a7ef9f8642431670552581d4070fd9194"
+    },
+    "human20|heatmap": {
+     "before": "efe4ace6c15776b8a081e6fa5757238738427eb076a3e5e596a8f1f434a2dd07",
+     "after": "8519691e09d6c6941a0ff348c872216ac96593d0217d4a7a91faee2557f24911"
+    },
+    "human5|heatmap": {
+     "before": "90b9c9f27e3120ef549a7737f2c4ddb4b14d80b56050c1795f77570617e9f78c",
+     "after": "58b32473fccc14dbabfb4a20650fe8d0769965f64c7fe433463fa2e34c52fe58"
+    },
+    "start|heatmap": {
+     "before": "73144b4ad8db0cc9a970555d7277b590efb9abf4fac03901f5215a991e2aa249",
+     "after": "dc1055a40a1b895c74a355fc2c0b61c7aab1570bb5bcc073181ba88598f530ee"
+    }
+   }
+  },
+  "c|10_merge_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "ff92811f377ba7226c763cad7faff745014bf4722b9b22d259c7bcfc340f82e0",
+     "after": "404f7ac9001c0c9e4ecb5f1b4d72276ad82d177b68026428749e52a731c73049"
+    },
+    "expr3|heatmap": {
+     "before": "c34d28e555f7e738016e4548706af613fbaa5d52219c300e40f7d814846cdeec",
+     "after": "ec58b90fec822a9124599371e4baa10b7837c3c70249ec7d96554abcb1b0cc2b"
+    },
+    "human20|heatmap": {
+     "before": "030176f12dfaf8dca5bcd5f664738832fe20286cc06157b0c7bddad2be346b3d",
+     "after": "37edb388e22967fd0f428c3fa8e7306f3f48f62a6a8398f02cc19040396db5d5"
+    },
+    "human5|heatmap": {
+     "before": "5c367e1a4566b71cc2be6845aa7a30047ba7f98a701b69fc2ea413d129a4c9d8",
+     "after": "4c51c4aa0a9f764a5a7a0b4b9225049534dcf2889fb3e2b41b6060df21b41477"
+    },
+    "start|heatmap": {
+     "before": "32dffa8c177c853c93337193aca2bd5e120f9e4c4b7e40a247a6e586d1dbe7bb",
+     "after": "c21f881c03baf240ccf10c3678a52d5e6a7ce2e50ede907d1bda2de6251f7a71"
+    }
+   }
+  },
+  "c|11_sort_structs": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "829bae41115f31f7778c49428ea4a08cc66cb7ec7ee5fe987d6f4f34a10d7211",
+     "after": "9ba4514a795cd93cebd026d31906a82747d8a87349d68d05946e96294fd52d12"
+    },
+    "expr3|heatmap": {
+     "before": "afdd1bf312f4206971e9434c9ff5f43aca1412e79b82dfb326d7faf086f01808",
+     "after": "26dc4602589795544361ac3d8a80ab1352f769efd563b5900225f9ec7bcaa5b6"
+    },
+    "human20|heatmap": {
+     "before": "aea428198ee778a4df4f4fbc54ebbc3beea9fa150be30dd14bff1f1a603df938",
+     "after": "2902a071b184bab4f96f4f025844fea9b538570610423d4f234f94c5ecb7ab07"
+    },
+    "human5|heatmap": {
+     "before": "afdd1bf312f4206971e9434c9ff5f43aca1412e79b82dfb326d7faf086f01808",
+     "after": "26dc4602589795544361ac3d8a80ab1352f769efd563b5900225f9ec7bcaa5b6"
+    },
+    "start|heatmap": {
+     "before": "7fd6c7aef600346f6f685acf5401e0dfad7e2bd5b084aa92bdc25f13756981ad",
+     "after": "1db3120e3d498cb4aa93473be74c7476ce163cf217b72c7e278b7f5dcf8b74bf"
+    }
+   }
+  },
+  "c|12_static_local": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "8fd6f4e1d641cdeb8c24eec389ea6a73582e039a0ff7b144077d572d11eef3f8",
+     "after": "193ad922a88761c67309e993834c8d9a848e7ec20efc72768a017d7a69232d36"
+    },
+    "expr3|heatmap": {
+     "before": "4a275593ad6e1a62dffccaa14e90cc2f6b475787ddeccca191f6945fa2df4cc4",
+     "after": "1868d15f92ce4759d8f3a12bbc602c4ced7aac602a7c1839ec2574bd50cbfbf8"
+    },
+    "human20|heatmap": {
+     "before": "11b4594587e325d1a81562b2b25a9c51835c11d50491c1b2d26cb5bd50a7cb89",
+     "after": "f7c0e08d8741f5dd9503ca10a3ea050fcd4bdbc761e382004841f25a7b007e50"
+    },
+    "human5|heatmap": {
+     "before": "6ce71bce0afc3fa4794868387205439ea0b21586a491d641be40c2af772eda2b",
+     "after": "5a90559a0c204ae6e229e46c7079517f6b2e399d726aa7cb3984821fdb62005d"
+    },
+    "start|heatmap": {
+     "before": "eae5201391c819c3971d126368f10eb3a8d94c8a89666ee475782949b982f653",
+     "after": "2d77a29916ec3a0ea4712025791acb9a5a7b4ab6068ea699ce95e7631a936146"
+    }
+   }
+  },
+  "c|13_fibonacci_dp": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "ab2fe0b629cd89f5b9f255362e8bf7c92d1d9586ff2015e0c6469fa375f3eaaa",
+     "after": "70419456ac644e4d868cdf5126aa56a3cd1a7624ebcf67cab42ba4540fc0ce27"
+    },
+    "expr3|heatmap": {
+     "before": "e0e178a116a80b5da5262a8703941154c4f8615c9467e954dd5f2857f562956a",
+     "after": "39c8c6b83d94e082c1ca3bd1283d9d689e03c5dc5d7b71edb1afbf251be65eb6"
+    },
+    "human20|heatmap": {
+     "before": "a2e8d80e7c03d2040c5484da9899b9b9dc7216da5967846e9207f86e5e0c8e0c",
+     "after": "7cd5e1d33c9ea9aa6e344947dcc51cbf90eb50cc9b74e63ecaf878d3e257c649"
+    },
+    "human5|heatmap": {
+     "before": "e0e178a116a80b5da5262a8703941154c4f8615c9467e954dd5f2857f562956a",
+     "after": "39c8c6b83d94e082c1ca3bd1283d9d689e03c5dc5d7b71edb1afbf251be65eb6"
+    },
+    "start|heatmap": {
+     "before": "0e8c5a20d65c12de5068102eb1b919c73b17706fa62bde99aeabb04bf9dff496",
+     "after": "ab53f337f801a90cb39b5f69ee5c122416c9706224ea3889ddf2264e7e9abe06"
+    }
+   }
+  },
+  "c|14_binary_tree": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "b55a98ba62dc2f64cc1f86371b6ef90b40b7ce209c07399c5c2a4882d54ed377",
+     "after": "bef7d1144fefaab12f419abfc4a13ce207c11d42149110ddeab388b90ff121c7"
+    },
+    "expr3|heatmap": {
+     "before": "4fb76ba006dc0ddc8e2393ec1744fb0894ea5a8a8d6520e3071fa5bb83fed166",
+     "after": "16af77cb5b18301c5f03e96d97ca3ce0994f804a1b01b7992dba903e49f30603"
+    },
+    "human20|heatmap": {
+     "before": "cdc452a221214eae893349590cf7c47fd3e7c3b38e8e83faaa0084bc06ad09c7",
+     "after": "2a9b48308a3d416e3a65ea5332d7fa2a2b4353807f5525f67ff5e6e247299ae2"
+    },
+    "human5|heatmap": {
+     "before": "4fb76ba006dc0ddc8e2393ec1744fb0894ea5a8a8d6520e3071fa5bb83fed166",
+     "after": "16af77cb5b18301c5f03e96d97ca3ce0994f804a1b01b7992dba903e49f30603"
+    },
+    "start|heatmap": {
+     "before": "6ccb87a7ad834c2959c70c543a406ca6c2d215224b7d3fef56bcefc20925d49f",
+     "after": "3784c425a312bbcfc560656a42dbe9fe0df644e9974005dcde3944f4de167a5c"
+    }
+   }
+  },
+  "c|18_sort_by_string_key": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "feb85f6a6e89c36a08cf74c0eb78c9ae25a10125adb7d6df62d43abfb64bd4a7",
+     "after": "3d8d9a193e82f2cf3f46a51123e93cc18be0508a0ca6773af714487ec471c5c5"
+    },
+    "expr3|heatmap": {
+     "before": "3a92a292bd2683e8041bfb08d02bf18ea24656d137dbd0fd3490b73f8cd19bce",
+     "after": "0ff21ec81c4d7d12a955b59cca316c39aec8895c5475cc13040d8271d117860d"
+    },
+    "human20|heatmap": {
+     "before": "118a1f0c412960894e8b61bdb8e6fac1dd88f22f014dbda745543a7f597cf993",
+     "after": "6a31781bb25852d9ba2213babd21015c49dfb0fe3a763488866df785695a1827"
+    },
+    "human5|heatmap": {
+     "before": "c3216df36c476c11869b16695cd9043a1958f2bb6c2eb734ec7e0f5895014809",
+     "after": "e6070b760c2542d2661a07820dc60974ea50dbb4615f30f58364e25ce13859e9"
+    },
+    "start|heatmap": {
+     "before": "b1ae0b2ef2769668a98e31cecc0e5ad633c4bbec850ece0c591a86582be79a41",
+     "after": "a202d769264bdbd6d89a4959c2ebfe596ffcad79ce07485a979efac33c4edc31"
+    }
+   }
+  },
+  "c|19_linked_list": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "89e299825c864bbd0c7a03f08d06c44242b178c96f30d9445e6cf6b3e989e651",
+     "after": "eb6dcd2f8414a9b3f750fef240dc6a53308809fafc112a9c5542dda2964e818a"
+    },
+    "expr3|heatmap": {
+     "before": "e581112cc1df0efd46cd2daf5104d3aeaef0b1182f7f43246bbac021b8511666",
+     "after": "c6085a3babe022a8195cde967ca7c747b97ec98869560e379f7b6d4e832c5000"
+    },
+    "human20|heatmap": {
+     "before": "e95edf872f81216dda9e0afba5c4abce61f5d05c166525f717da723745b58c7e",
+     "after": "f4305bf926135668d8d2a28f48b1338ade796ea0a617c363ab0fda9f57937ae9"
+    },
+    "human5|heatmap": {
+     "before": "351a1c6059aa3f6d171bf9dd449bc3c49e1563e4be3c8c41af835b66662d4516",
+     "after": "fe1968b8c0ce46f198344090535e915892d039a40b142056c421b1861670f9e1"
+    },
+    "start|heatmap": {
+     "before": "e8e16bf862e961e7f5ea3345aab6065b5ba7f07db36f4865f8a2f6e549b80599",
+     "after": "9394fe564a6e02d4760806c670477d834bdc25b84fd3aa9621ee1ca0146f897a"
+    }
+   }
+  },
+  "c|20_study_warmup": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "4b2148b71e844687f8fd3223f05f8247cfa03c76537461f07c696d2cbad197f9",
+     "after": "0993842689bdb165e722d30a3f75dfd661784af69c3d630e361df4ae49e56192"
+    },
+    "expr3|heatmap": {
+     "before": "f4da2c4106613bf94a83dd48f59e16ab4838ed4323d224354b6de783f34728e3",
+     "after": "948af3ba520e75b9a5e3beb0b181df272f7bec84bbaa2c895b7c1d978d950d88"
+    },
+    "human20|heatmap": {
+     "before": "e2040562c5b1bf4fc0327f74f96353d5a13e44c41d63bbf1320836399f35aeab",
+     "after": "f28c7cd88c4eb2a9ee16b3aa4cb6a09d3fa0eaa17076c6064524b32504cc7fb1"
+    },
+    "human5|heatmap": {
+     "before": "883761e86fa1e8a2f1c7a8c348c7f26d83f8c32e205011b7b63c9dbe36c86a2e",
+     "after": "ba9352657546e4fb2249e085c425fcd2c5e6d872804a3d57115525afe23c748d"
+    },
+    "start|heatmap": {
+     "before": "432a696c676ac258b3a94c2343bc7b9ea13945725c263d0783dbd48626a5a810",
+     "after": "1251d072ce6f70d32a89836b4834c3e8339fe09378a51ef995e09401496db05a"
+    }
+   }
+  },
+  "c|21_study_task1": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "c5ef3c53e27a2d5c2dac080774599c808683fa5117e22ccbd7814c55b4295ef9",
+     "after": "96b6af8798fb156a1f33e727251cf2e04fb23155a6983dcbd46d17f87cb42e27"
+    },
+    "expr3|heatmap": {
+     "before": "69f6988c1f3d0494bcf41be7d7c92efafe1dd05450c7ea8fa26d55f4c47c68cf",
+     "after": "a3bee6e5680be6eede7614b1ca6b885df1a90cc18433ee7e044c8700bf02947f"
+    },
+    "human20|heatmap": {
+     "before": "f17c037da87c62e4be8454695c4ceaef20d1a25f7baed2a762e3544e98f537d8",
+     "after": "44d7a13641a495e988356c0fd59f7e244947c9e55ac95f4894363938f0187e9d"
+    },
+    "human5|heatmap": {
+     "before": "69f6988c1f3d0494bcf41be7d7c92efafe1dd05450c7ea8fa26d55f4c47c68cf",
+     "after": "a3bee6e5680be6eede7614b1ca6b885df1a90cc18433ee7e044c8700bf02947f"
+    },
+    "start|heatmap": {
+     "before": "c9e8f6e85ec2dca7fb63b3764f802457377e5a12fb9680e48d590cb62fb68125",
+     "after": "baa8433df7c0bae3ce16e26b0272cb9579127e712e9fe80eeb5339f80e4b8018"
+    }
+   }
+  },
+  "c|22_study_task2": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "0af0c783cc8815fb9253838fd7f7452713c5ef862335fd10c034fd61ca0c2920",
+     "after": "4fe8eec75423acce3e1d21f35f0eea90d11ba3bb42dcc7b8e5ff3b45ff44dbbc"
+    },
+    "expr3|heatmap": {
+     "before": "72ba600e8c0bb21c0aea231752da1a712b23b200335a4c1929bf4bc6242e98e2",
+     "after": "c8f4d471cb3f0212fd326f97d979254dc6cee56e4af6f36619a58b5bdc93727e"
+    },
+    "human20|heatmap": {
+     "before": "121046fe41cb77d3de2cf257bc69672bd6300c9e9058618466673b829577d40f",
+     "after": "dec34b8e0b6ad02c333b4fe1b56596e9cd448acfff8fa793a791238d5495944f"
+    },
+    "human5|heatmap": {
+     "before": "72ba600e8c0bb21c0aea231752da1a712b23b200335a4c1929bf4bc6242e98e2",
+     "after": "c8f4d471cb3f0212fd326f97d979254dc6cee56e4af6f36619a58b5bdc93727e"
+    },
+    "start|heatmap": {
+     "before": "f8607f547fe4848b88f082b6b8711f32b70c2910d32282833beb8602dbb435ac",
+     "after": "54f8ba3fa741e1f4bdc6861ee454df7f2eb7be4a543844e9ce5096ae34650f20"
+    }
+   }
+  },
+  "c|23_study_task3": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "13b5d892dd0fe4beaae48f9a7390f4a6edf494c291c3476a6aec54d54047672f",
+     "after": "075e42fad391a293f86cd99637a78bac832595e3ada6696d9a28658cbbcb10af"
+    },
+    "expr3|heatmap": {
+     "before": "75cb648bc5142f59b2c3bcbf3d701cf2a53c97b0c1e7eeeecae4c2023988c27d",
+     "after": "af7ef0ff677eb8950cc728be4bcd40bd007d0ff71a2b6dfe7eb0522597bce838"
+    },
+    "human20|heatmap": {
+     "before": "273bfb27e52912bf791c7ad3ac883c40296357bdb0df608b1b1f14e4029258e9",
+     "after": "6fba60eeaded793dc108e898f147db48fee37f53fa05df283ab97d74c0904464"
+    },
+    "human5|heatmap": {
+     "before": "5f5b78ff4cdeb1734163878d301169f8680198981700cb477c4bed3a5f06410d",
+     "after": "f1904d1c795d1d9aeef42bab8ba6dc75c786c4c3d8f7d1527ebeacb0f71e8fb2"
+    },
+    "start|heatmap": {
+     "before": "ec480c213e8cca5484023dbb25f3fb09e8356a164ce328322a80e21da7dd61c2",
+     "after": "c3d2ccd87dd678e75352c8f24692d548d52d8c7239cc1875a2c72403f7cf3a53"
+    }
+   }
+  },
+  "c|30_pointers_swap": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "f0d12ece37cc7e0c09ce87f667945b39db6d16dde2019ea3c51a7c09075d56e4",
+     "after": "3de023469626939cea0783ddb11a699422c158fb2c6d67d139e6171f90dead99"
+    },
+    "expr3|heatmap": {
+     "before": "f30f4f9ca3c7524c7ce996db750fe9694ee89833f1a52f2030ecd8f061f3d401",
+     "after": "2148d6b75668c42dd58ff2e4f7f323126cf9e653c3698691c8241cb1685235f6"
+    },
+    "human20|heatmap": {
+     "before": "f0d12ece37cc7e0c09ce87f667945b39db6d16dde2019ea3c51a7c09075d56e4",
+     "after": "3de023469626939cea0783ddb11a699422c158fb2c6d67d139e6171f90dead99"
+    },
+    "human5|heatmap": {
+     "before": "f30f4f9ca3c7524c7ce996db750fe9694ee89833f1a52f2030ecd8f061f3d401",
+     "after": "2148d6b75668c42dd58ff2e4f7f323126cf9e653c3698691c8241cb1685235f6"
+    },
+    "start|heatmap": {
+     "before": "d48da9569b3453bc60efbbd0e7278978198834829f20f6eea2964f07628d47ca",
+     "after": "b8b086e8715d9332ff5c78c82abf643a17de4623a5ab3fa5640548b8eaaed78c"
+    }
+   }
+  },
+  "c|31_strings": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "f047241014397693c33cdcc7a6e049d94ae24b995bfce6640df7a17a3ae1eb08",
+     "after": "c698373f946e3d5433912c6379b31ae10175c8f1a7939dcf434886ca9c083e95"
+    },
+    "expr3|heatmap": {
+     "before": "5aec657e72940ad7622ee8835a8a4bd6464111e5598eb172dbc75cb4203fb859",
+     "after": "8f1b13211230fb262437252ca6f67fe29f4982bce41f23e5556cee6c89363919"
+    },
+    "human20|heatmap": {
+     "before": "f8cb80435fb9e9a9c46f8071de9ff799833a19766dc5e750327570058bcbd190",
+     "after": "45a8ecb3f125196442fe69e89df1e8736b54dcb3b5ba7701f594bc184008a2ba"
+    },
+    "human5|heatmap": {
+     "before": "51735fa587bee688aba76b5374923998694f80de23c00a2a93c127886c3c2b6c",
+     "after": "ca7f9c280ed1fbc7f0baa53a05193554867b29ab5301b82132cc1b4f6809f1cb"
+    },
+    "start|heatmap": {
+     "before": "61e28fd9cc8e7d6be7e900f620354332ba364d57b5fd906d82ae382b6006d251",
+     "after": "ee4d007ee67957f2c83cd819eb1636ebbe8377cf0c7854317f23c0305cc114e1"
+    }
+   }
+  },
+  "c|32_malloc_array": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "382aaa4ab19be1cb8a8d6f48e3af75d4426ba497b2915ec7e86d1a69d30d1f2a",
+     "after": "d5d598c38b00219adc0ef042a540223fd5ebdde3a65bb8acaeffefea62aaeaa2"
+    },
+    "expr3|heatmap": {
+     "before": "2d9c8520f8ad01ace4344619fb9eb2233d1a31854e712402a6fc0cdd1917b0bd",
+     "after": "e526c6c1fc59d62615cba5379c87f198840e6d4c93c7b24473e21ab48f80d145"
+    },
+    "human20|heatmap": {
+     "before": "ff304b3c81254015f979372b24e49f8fa24248160bd038f511f1ada1b2f9c1e6",
+     "after": "02155a5aa76b787b9d5e4498bc2d21024dfa8d5286936f60e356a1ecca1a6f21"
+    },
+    "human5|heatmap": {
+     "before": "d4fb7d02aaf99f17a1eab08e48057fa21fdc1e0ea045868f23124724a5611efc",
+     "after": "76fda978295ce9a1fc4f0790012a08a919622fc87ece6e3afd44fb96b8ba5387"
+    },
+    "start|heatmap": {
+     "before": "6abe8abdd8afe34c8e1e2ab0a691a84ea7e29e852a45ecd8bdf7b0d885ce8426",
+     "after": "3951a9d203ea161828c927146cd63b37e86c713908010a69db2baf0c5e172589"
+    }
+   }
+  },
+  "c|33_struct": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "4464e61c779b151da99278e177b30b83aa5de16f5c8647f3be7f7fde239b6ece",
+     "after": "1bd993abae3696cc52e5b86a7cdb2830f65d5795cfa05c25e20320d39c7ba342"
+    },
+    "expr3|heatmap": {
+     "before": "bc66e30bebbb956a9805c6858babeff142685e725634b3d633b46f0ef03a85eb",
+     "after": "ce01fe49b28b3ba75baa8975553a282cdcea76e812698178134429320445f5eb"
+    },
+    "human20|heatmap": {
+     "before": "4464e61c779b151da99278e177b30b83aa5de16f5c8647f3be7f7fde239b6ece",
+     "after": "1bd993abae3696cc52e5b86a7cdb2830f65d5795cfa05c25e20320d39c7ba342"
+    },
+    "human5|heatmap": {
+     "before": "56c5e514506b2fefda2f995a7aed078013302b2768718a198a77a37f99413cbe",
+     "after": "0f367efaf0557cce23c96970739cc1987bc1960afc6fb270a6d35347797f58a1"
+    },
+    "start|heatmap": {
+     "before": "21427772af8edd6352776a52b3389cd5885d3fa6818cf4b4e200d4fa7e09f873",
+     "after": "3ff9880784b45a59e1ed9dfc74d178f6037a680acc28afee9c76ccbf307be4ae"
+    }
+   }
+  },
+  "c|34_scanf_input": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "9a3495d731e1ec7e2f475d9006eea80c268881ef9b8d8cea2c4a0cbd1c105e87",
+     "after": "5d6bbe13e4025aea8543ce4b13be8481be11c097dd10e3756bdab75a3e7ad9b5"
+    },
+    "expr3|heatmap": {
+     "before": "a1b354dd0c013e17368bb36021e9d6b85df06cf9c71e0b51a83333571efba969",
+     "after": "3764538f0d05369ac016dc5aa0ebabfe7876ac0eb54d4092c7d0e79694fb79f2"
+    },
+    "human20|heatmap": {
+     "before": "9a3495d731e1ec7e2f475d9006eea80c268881ef9b8d8cea2c4a0cbd1c105e87",
+     "after": "5d6bbe13e4025aea8543ce4b13be8481be11c097dd10e3756bdab75a3e7ad9b5"
+    },
+    "human5|heatmap": {
+     "before": "8f0165ebb1a53d4d235f4462c96cac355d79852b9c327424ebcfe57405ddd275",
+     "after": "e279054d0563611583b8e326b721337033cc401f0869ad6f8dad33d339a34b7f"
+    },
+    "start|heatmap": {
+     "before": "44f208ed27775e9ffe5a4f2bce7aeceec14561142d67ad34be12eba8e0fc1e4e",
+     "after": "42e437c490f3f92fe7a574ab1a6a72097af564e58dcae0d3232e3e27342faad6"
+    }
+   }
+  },
+  "c|35_qsort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "f06d084ae5f86de4798275bf23de0b66548b74053028458db1fb886453d6bf3d",
+     "after": "907e85d200984ab68b2dbc15f92f43f9dc72dfe03607e4529b4254926bad6e41"
+    },
+    "expr3|heatmap": {
+     "before": "410094561d848a83091ae5a8364f599f12a3d058a00c88096dfb6015fbcde147",
+     "after": "7456a3b8b8d7c607e6298e709b9b0f96612593bc1a3a883bf9735c1d674b646c"
+    },
+    "human20|heatmap": {
+     "before": "3ff5118009f040b15c2f1b05d10ffba2817c3191aae94f3c5d39935727a0a989",
+     "after": "ecb627bc3fcc5112253cffdd4abaa9c924be50b6fa01be64c800f879795a20b0"
+    },
+    "human5|heatmap": {
+     "before": "21261a3a3db76670ed0714f752fd73634df168b1878a7912202fd2ab948a6996",
+     "after": "56b9ec9e1ec91bc370d42254816c622718ebc21a9d55fcc0fb20abebe074e381"
+    },
+    "start|heatmap": {
+     "before": "77ef7047724af1470708547781a3b2609f48d21ebdc3c173ff14e925ec3e49ac",
+     "after": "552e41f4f91b54bb53343aceefd4bec25b2fd9bf25dd12cf8f040bdf1e9fd899"
+    }
+   }
+  },
+  "cpp|01_fibonacci": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "e0610f10d9f11f1ba4daedf892e9399db3808daa0ccd28731eb910a67c491a0f",
+     "after": "9b00555ed4edce2300ecb6d7fc8018765d74448ec2c0c3f5418307705234c917"
+    },
+    "expr3|heatmap": {
+     "before": "567284f3ab233dc7c7a0df45b8c9635567eb00971b43980b9d05fe771b563a0f",
+     "after": "1e7a4177773db9204b8ba20290dc140eeb8faa9f160d3c5e98e23cb66d87eeac"
+    },
+    "human20|heatmap": {
+     "before": "c2ec47a14a7bdd973ae54fb6a533889c971f34ba2dbe79187fbe5605ee9d5f7b",
+     "after": "55fffcc4ed9036315b67c18f629d8fd9268c427b4cf5942389b7de5d88c63355"
+    },
+    "human5|heatmap": {
+     "before": "567284f3ab233dc7c7a0df45b8c9635567eb00971b43980b9d05fe771b563a0f",
+     "after": "1e7a4177773db9204b8ba20290dc140eeb8faa9f160d3c5e98e23cb66d87eeac"
+    },
+    "start|heatmap": {
+     "before": "4ec37e3cff5a014b22ceebbce15906785b0cf090f624f25850bc98a10434635c",
+     "after": "b73af7eaab6ec5821acb0f217bb7948a00414ee22af25388cdeee2f11ecdab2c"
+    }
+   }
+  },
+  "cpp|02_factorial": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "b4fc442a531162cf896482e8b9f452230d08a21a2d5313aa2dcd002095ce81cc",
+     "after": "24e2532f81c2e05e0b2913d114bdff51012dcde2f9bfc97f9ffa30de082e4c40"
+    },
+    "expr3|heatmap": {
+     "before": "2e14bbceaaed016d8fdcfa458e2ef51e731fdcce6dc8f05b59488593d6f6aee3",
+     "after": "8a73f60eb664a7f14d09ccc635d11c51e18c3b5a7a873da0555ca5ee2d720c60"
+    },
+    "human20|heatmap": {
+     "before": "af9c91791ffdfb62f9a8ec3ec69469864d78a2157240f06347033ba8e2bbf8bd",
+     "after": "4a513336436fe1d875240a92c4b95fa9781580146288c039e63656c7eb8eb8ba"
+    },
+    "human5|heatmap": {
+     "before": "2e14bbceaaed016d8fdcfa458e2ef51e731fdcce6dc8f05b59488593d6f6aee3",
+     "after": "8a73f60eb664a7f14d09ccc635d11c51e18c3b5a7a873da0555ca5ee2d720c60"
+    },
+    "start|heatmap": {
+     "before": "acc281c2e65fca3356d3bbe9443109f54b5858930b980318edbb2ba39e7bc871",
+     "after": "1339d7a4acfd65761f89bbfafdd15bea7fb12c95457ee2afc470e4879f52f092"
+    }
+   }
+  },
+  "cpp|03_euclid_loop": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "d15c95c1e277c95f7b15b1f857c23543dbea2387407d992585490b3786178f54",
+     "after": "168f4e5521b5d524476abdee5d5b8f583d011b5ded20a7f4663f688752b22128"
+    },
+    "expr3|heatmap": {
+     "before": "f7cf450cea377963b895ec0d84d395c9490f18457b7306d8e6e2c79501d5139f",
+     "after": "68f56dda036af134ed2fa65b8f03850365b6c279af0b53a14caaeee321feed74"
+    },
+    "human20|heatmap": {
+     "before": "d15c95c1e277c95f7b15b1f857c23543dbea2387407d992585490b3786178f54",
+     "after": "168f4e5521b5d524476abdee5d5b8f583d011b5ded20a7f4663f688752b22128"
+    },
+    "human5|heatmap": {
+     "before": "10e141662b0fbf9e19c9ac35e70ce6d33427f8b145edd1110131d0d0dddd29e5",
+     "after": "fcb4ae6a13868f5979d074711dd2fa9cc6f69f47fa46b42fecc2c24759a07a15"
+    },
+    "start|heatmap": {
+     "before": "4216dd83a3e559b129a4c3a49f74d92aee1f5bc07b057c62ec837e88939f430e",
+     "after": "9e1a04e9bdacf2238e365dae3d33a3aa88b46f04c5a90b74afe31ae9b4304a16"
+    }
+   }
+  },
+  "cpp|04_euclid_recursive": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "aba762d4947c2134022549ae7dc4c91eca20da026fdbcac1c8abeba3eb5b4f2e",
+     "after": "0b04a55638eda63e964b43c4dc392e21ecfc7bc4ea99c1732d5603aa3050ae66"
+    },
+    "expr3|heatmap": {
+     "before": "b2a53a666b422df15dce1285357c0572f363f8e008f91b21aa3ce291133eb909",
+     "after": "93642666bdc2bd83a2474364987c606be53c0d3110d47e62e817c5fac7edc50a"
+    },
+    "human20|heatmap": {
+     "before": "a81720910ebed21a227cf77452ebfc5c7fe338faffc98e5c26a5e3267aac3c42",
+     "after": "6863865a317d597e25a917bf72e5f1daa5c44744b60817f2e1c3ec5e9c6a7665"
+    },
+    "human5|heatmap": {
+     "before": "b2a53a666b422df15dce1285357c0572f363f8e008f91b21aa3ce291133eb909",
+     "after": "93642666bdc2bd83a2474364987c606be53c0d3110d47e62e817c5fac7edc50a"
+    },
+    "start|heatmap": {
+     "before": "4bc87a1fde117ede6ae41418ac993383b7a059416cf73935a2dc8ffc1a25f410",
+     "after": "531be5940755035216616626f90660b3274955abbad63f6c08abcb7be5ed87cf"
+    }
+   }
+  },
+  "cpp|05_bubble_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "ec123c1f6a3e98acce7dd16c88df05b215bc46fe1368ffa8a441a1955621306d",
+     "after": "ba31eff0f785666306eabf6593778be7b46a452a27240d01716be7e5a0a323d0"
+    },
+    "expr3|heatmap": {
+     "before": "e71cf20f273dc79074b23ccd479eddee1814d9ff27bf2f0cf72132aed8f5ddcd",
+     "after": "65cc62ea183d10798ba73ac025eb65806f356123858c1d94f9a1f04b4d2b54be"
+    },
+    "human20|heatmap": {
+     "before": "1ae45a3380139bb13b184db5c59b2a9b6027a4098abab761b8f5d6ce9842cf6a",
+     "after": "733d1b521668a4b2cb6292737011b234a72f92791d6285e92872e8a6eb066e61"
+    },
+    "human5|heatmap": {
+     "before": "e71cf20f273dc79074b23ccd479eddee1814d9ff27bf2f0cf72132aed8f5ddcd",
+     "after": "65cc62ea183d10798ba73ac025eb65806f356123858c1d94f9a1f04b4d2b54be"
+    },
+    "start|heatmap": {
+     "before": "ae967512a2fbf9c4199124ff102023f2b0e57792d2e4e95c808c43640a6a1aa5",
+     "after": "b8e9f08bc7292f2e37cd5907cc851cdc197e734ec43cbcbb01775560781bc140"
+    }
+   }
+  },
+  "cpp|06_selection_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "e9b3deb964fc37d32a8d03aaffd7a92dfc08b530f1f8112e275b1e7c7154600c",
+     "after": "b7c47450d775dd53ac79dcd1122d6347d6413caeccd32577261e04afa61751f8"
+    },
+    "expr3|heatmap": {
+     "before": "8962acbc2d86e16042c058df495e69a75262568340bb5f6118ff8bc5a0f3ac7b",
+     "after": "4cd1bf48b4169ac8f32f3fbaed9911e902418061acc61f3342f382d6a30880dc"
+    },
+    "human20|heatmap": {
+     "before": "a08129749c1beb465d88d492a2302f55c1bed866451c7f757eef2bcf265630d8",
+     "after": "563e76bce2cd4ada0ae36f4c7447393961f81e7a1527dfd1524ab326a2e03b38"
+    },
+    "human5|heatmap": {
+     "before": "8962acbc2d86e16042c058df495e69a75262568340bb5f6118ff8bc5a0f3ac7b",
+     "after": "4cd1bf48b4169ac8f32f3fbaed9911e902418061acc61f3342f382d6a30880dc"
+    },
+    "start|heatmap": {
+     "before": "5c511e8c1dcb5232715d79c58ae2d089b94ed10e494d81a037ce934098275580",
+     "after": "1c4ada5e4ed67346aa8b1d51163bbdd2eb9bd8f409ed4ce9514fe663b2dd0c27"
+    }
+   }
+  },
+  "cpp|07_linear_search": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "43b3681fd44dc020fff890c3e02dbf32a4d7dcf961b54e1e191d3f2db1e2623d",
+     "after": "582f00b20914af5ddf7785c1f0c67b1ee4b68d06fb54d16ad9616de543cd5a26"
+    },
+    "expr3|heatmap": {
+     "before": "afdf41289c8ae8457aee6c64d8a7d10dbd4e935d8f38f2d5c1837d63e7ed9c24",
+     "after": "60db840484dd0f33a51427d37fd5b727c66a54914764270b0c487d3b1fcb0712"
+    },
+    "human20|heatmap": {
+     "before": "8eae1fb3b3aa2dd7a3e3b528398aac05d8c933be4c4f887625c35d60bc77b441",
+     "after": "af72f9c12d791c7b429e0deec070aa722d5ebb4d77ba033f47d31d0058fdfb6d"
+    },
+    "human5|heatmap": {
+     "before": "ec6afb032f0ec2248b6bf5d65463588230cd6b407fbc01b9db9d5e4aafff7641",
+     "after": "82efb3cc062544eba746b386f83030b699d16971766a039f4f51649e3b8f5e54"
+    },
+    "start|heatmap": {
+     "before": "1cf14195e1d53e8174137d38d748ec0efdace03455e474fbbc6668f7a19418dd",
+     "after": "6d84db2fe8ea95ff775db64b3966e66f30f91cf514234ac4498cf6622c2a15ec"
+    }
+   }
+  },
+  "cpp|08_binary_search": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "6c55f30d7b18551abd5c0cc4b51babca5618e3e83b096f1b38a3cd6facf6564a",
+     "after": "f26607a3f71d9ac93c2f9092e71d4ea455c847cbb99cfcd8f5563625258b6a84"
+    },
+    "expr3|heatmap": {
+     "before": "75d41da858953ae904f5a311c770f87207f03164d6c581592117a2e0a6cc6158",
+     "after": "fd73697098625b27daa65b2ed45d857a1c6e3e1eaaa4449377030eaa9e5438eb"
+    },
+    "human20|heatmap": {
+     "before": "4fd9333cf84ba5201dc1058f2119b9c685b914de9dc069f725226d3d3f4a9ab0",
+     "after": "2dadbde749b3fac4a8d78d2188739d26bea1b82209ca0c4c234e52056038a687"
+    },
+    "human5|heatmap": {
+     "before": "848b6c116375f1d4dc3d58b54146f5f96ef4030660b9077e25c7ac90c76cf8ac",
+     "after": "01f35f8d828d65fb181ac3a2e4d6381a997a1fcb2f676bb4ee50880be9e684cd"
+    },
+    "start|heatmap": {
+     "before": "6d8df2f6fc03739da71a910065c8d3cdd73596e293efe9fbb6686bccc3c569ab",
+     "after": "853025c45f7244b29a80fc6c5ffddb58d3490350b56879bad62a412caef284d1"
+    }
+   }
+  },
+  "cpp|09_quick_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "12ad0cfa7bba3580cd9ec946d8df49a51d88209e715860f7f9113da242cc97b1",
+     "after": "963a4e7ba04e7905d5a56aa71dfe19677ee9b74f2fb187d9f14ddbf56cceaa1e"
+    },
+    "expr3|heatmap": {
+     "before": "4d2bbe273629b5f046ab5ea426821c22663fc84bd7eca86a640fe09b626f618f",
+     "after": "6b034007d95a51147a9f2c7a38d0fadcff4af1965292aa8b1ba88253dcf8a6fd"
+    },
+    "human20|heatmap": {
+     "before": "8d915869706defe89ec7bce98eac18dbfbb0f2c13cd322fe560fa40acd88d0ce",
+     "after": "c064cc538c0727dbe8934e914345f18bc2e769b7c6ab63dd24be3bcb7ce015b4"
+    },
+    "human5|heatmap": {
+     "before": "4c379826fb7e3d876ab118de5552732ca941c5de7e5059c19bee2a5017e4d33a",
+     "after": "38d482886f58218f1ae77372a61d22aec336ee2decfd9d66ac5feb9214b6351b"
+    },
+    "start|heatmap": {
+     "before": "38f4be8ec4080a73f33ef5fbdfe29b0c3c062043157fab9ae9ab7665e966eeda",
+     "after": "77114b8329c623889a57f50ff8339bd751f0c58de7f6fdf5a4aab3803112be85"
+    }
+   }
+  },
+  "cpp|10_merge_sort": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "01117b70b714054c93dce51ed8240c578080435373e99ffd0da9d614422de7cb",
+     "after": "98460fa66b4e6f11ed88472518d4af22e89b14e05c1dd95288c7f762a23cd887"
+    },
+    "expr3|heatmap": {
+     "before": "da486b723fb3998a23268df7d5347687fe4281ef495af74085e82e05e02caeac",
+     "after": "59a6330bb7eec7fb80d5b0046027d388d19e1764343530bcf2d11565e74e58d1"
+    },
+    "human20|heatmap": {
+     "before": "37d3112b300a3ef73a4cfe6952982353d6e4b61f8e78d5a65c3918572be4825e",
+     "after": "852706c0fcbdf04769ede4b93a44905f2c661fde7cd86984737ae7f4e06d2156"
+    },
+    "human5|heatmap": {
+     "before": "07a5321840febcea6e9f014f8e987525c66322507b0013165f343c93e04497f9",
+     "after": "34fb29d893fe0266a648cd3ca63bf3413ad5615faea33537dcc07a47649bc4e7"
+    },
+    "start|heatmap": {
+     "before": "d46c0c10f16d4906023ef8cd2b273f0f622fdf423d61fe7994f6fa2c6f32e592",
+     "after": "9889a9fac75bb532ce45e2b4b9834772660380f7e94cd8cabfe5f70b0d007974"
+    }
+   }
+  },
+  "cpp|11_sort_structs": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "bb05e1e48aeb642cddb7c229085657505d4a6ca6ec592aed749c62476e156c21",
+     "after": "f048fb7848ed2631a028546831de979e9c459b0989d4120b0d0896f39bd3f831"
+    },
+    "expr3|heatmap": {
+     "before": "2f230d222e6cb090acebe12b81dbad023f3f2527ddf69d622191b90e8be9c85e",
+     "after": "42dc115ab7845f5103afd1dbfe41add9c2b4c5e0aad53a054772dd7072cdeb2f"
+    },
+    "human20|heatmap": {
+     "before": "591a2d9cb2b50690be7e6640cc383831a5ba3f801a1780667878cb4885d651f8",
+     "after": "6480b0bb8a52968f463322b148f1c05a9cf2d16042fd602b94ae68be2a722bc4"
+    },
+    "human5|heatmap": {
+     "before": "2f230d222e6cb090acebe12b81dbad023f3f2527ddf69d622191b90e8be9c85e",
+     "after": "42dc115ab7845f5103afd1dbfe41add9c2b4c5e0aad53a054772dd7072cdeb2f"
+    },
+    "start|heatmap": {
+     "before": "79dc8d996a0f73a570867434e7d611c237969533d7b7a61c6bc4b6ed215f888b",
+     "after": "eec496b77c707daff4a34c83fb91a2dbf1563348424a41af16d5738858379198"
+    }
+   }
+  },
+  "cpp|12_static_local": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "50e71ae33ce5f8e111979a69ef8e04de2188a3ac9da8c52e707a83e51c594ab5",
+     "after": "40dd16366c7b5c580551407e3d350f931b66fc72f393a9c8f3ffe083a344a747"
+    },
+    "expr3|heatmap": {
+     "before": "d46c060e383949209a06d55e0f160cda9aab5403a7ae9e2dce2eb9e25b77bee0",
+     "after": "6e0ab4495801ed7e40e624d0ceb3901b84ad87a0a3df9df1192969b35b4f02a6"
+    },
+    "human20|heatmap": {
+     "before": "5e482da8960ae3a56d9bc1c4df4264ec2d2f20ee793d968e3837d25d76dce495",
+     "after": "13875072d252332173173437a629174dbc8ca8d6f4d21a00423f81045da569b6"
+    },
+    "human5|heatmap": {
+     "before": "537fe42073425a975ac3739ea3ace8abaa158c36e71604e41b6a1e0fb8c8d32c",
+     "after": "14e8ecfba8070dfd124ff1612c51729b3a31e235a0fa6b8dab06c2747e778ea9"
+    },
+    "start|heatmap": {
+     "before": "e5b2c193027c0543712fb7f9410999580d25dfb442a945c15640e514e0e7c9b0",
+     "after": "c3ddaa27d6ec3c8f65080ef53145bd0fa061e08d0e39f5d757dcf47b9ba98e52"
+    }
+   }
+  },
+  "cpp|13_fibonacci_dp": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "b0788e46c854c8286e263fb7af8c15ac8a9c99785f9b754edb90f7f36ace2df2",
+     "after": "b4486bf0f5aa8507a93561620484e82b73fd2ccb4e3370c2f79bf3b23a5c052d"
+    },
+    "expr3|heatmap": {
+     "before": "fd0e2732c0d3e1a8c2a06855e2ff5d9726ea88c439bada51ad2c08ea0fe48a3b",
+     "after": "90b11dc0eb3b58eb5253017abbd3aa820b55d5d367287df318ce36974c5c04ad"
+    },
+    "human20|heatmap": {
+     "before": "19661d6fed1e01fd92cd712ad2c3d537194215437af772209ea0e2ef97eb32a6",
+     "after": "34b31801d9f06ba8dce148fc095da623b6ffd34508d245f889a05bc3638af69a"
+    },
+    "human5|heatmap": {
+     "before": "fd0e2732c0d3e1a8c2a06855e2ff5d9726ea88c439bada51ad2c08ea0fe48a3b",
+     "after": "90b11dc0eb3b58eb5253017abbd3aa820b55d5d367287df318ce36974c5c04ad"
+    },
+    "start|heatmap": {
+     "before": "f2523ada7c6f4bae15093afd807dc90d585e2c9ad4d666b7011913284e1798f7",
+     "after": "2975a545f5d4cdb9bc5a3dea0af4730cd0cc0b9b25afb1588842d51288dc34ea"
+    }
+   }
+  },
+  "cpp|14_binary_tree": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "e40fed89b0a6544d9b112830ec63423d34df87272704ded60438bd9ae49de978",
+     "after": "8dc278a2a06a64e3a65c0e1aaf2ee76bffe363392bf7ab35b1e929380a291b48"
+    },
+    "expr3|heatmap": {
+     "before": "73932e821d0941ce453347dd9a55a44449bbb53647f2537c5b119cd44595ad61",
+     "after": "0c8378bbd33b3c85874e548e8e6c99f4c968a1424210fc7d296df3528f9f2cd8"
+    },
+    "human20|heatmap": {
+     "before": "1da65d471475208016100fd8e754eb0e981692f6e16172f60d4656188b1d09fb",
+     "after": "a91a10b451b77111155e1cb9df2c2511a7c06982017e13d6f8360197ceb301cc"
+    },
+    "human5|heatmap": {
+     "before": "73932e821d0941ce453347dd9a55a44449bbb53647f2537c5b119cd44595ad61",
+     "after": "0c8378bbd33b3c85874e548e8e6c99f4c968a1424210fc7d296df3528f9f2cd8"
+    },
+    "start|heatmap": {
+     "before": "a3baf7123e0c9e7297b19afd3abda004bf91edfca8374d609f6d6fca4e802930",
+     "after": "423becd0c20637dcb692202d58d08a19a09d83ca7164b23f4e0f4f445b406a94"
+    }
+   }
+  },
+  "cpp|18_sort_by_string_key": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "db53a1e6ee9469b17c712d1ed115808bb3b9fb08485c9e9840944fbce1adb147",
+     "after": "b609008b9bf2b1abb96451387cea1fef3688b3968ce84f9e18ebcfef5b6e8380"
+    },
+    "expr3|heatmap": {
+     "before": "568b53e21e7263420c1a9b2cedd6d498c5f5898d8836e60c91f2f6ab02bf27be",
+     "after": "ad379f14afe47ab17cbc3c397616f4f27281dbcc309e902ca5015dc80a1c5c1e"
+    },
+    "human20|heatmap": {
+     "before": "a32f06a79ad7aba82c1cf2501f6b722615d2754a7cfe7febad17af11677545f3",
+     "after": "f6fccedba1ca709f40baee01d88a7b620122159a0ec89be8f7eef8b7b24c2cfb"
+    },
+    "human5|heatmap": {
+     "before": "2c464143b496ebdb958d67affe7ebc471bf4d70dca19f70e81f4449053ee4b79",
+     "after": "d4880863f874617cec0cfc05b2f54adf9d799c4a1b69c8148807c5349baaeb1c"
+    },
+    "start|heatmap": {
+     "before": "446ba7ccc8822de9635535c7c9d0d0746bd353ef7ca613cc3ec86cb4acc28eea",
+     "after": "1d3bc4d7a64b8f638d2a40535c8c26893e57c8b0b619796a4b0e9b60a518ceb2"
+    }
+   }
+  },
+  "cpp|19_linked_list": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "7ad523a7e512fbf0b794458445a11f1ac9b0a1b7708bc2c4b9fdaaaad3f3e515",
+     "after": "10e58e0a9be3c6df73612e81e5d31ac10167d899d784aa27e0fdee16cd205c3d"
+    },
+    "expr3|heatmap": {
+     "before": "4db792761aaa2ef0fd636ec712cb3d2396a0f8e797e55cd99a9ec2567b671dc1",
+     "after": "94bf3a55e515733afdc47f4e2ef6b882503266dd939fe64257e21d1646909f56"
+    },
+    "human20|heatmap": {
+     "before": "6388cd2db95062ea91ea8d0409a4d883bca8a0b25cc7bfad21678dad01607544",
+     "after": "358b129b6cdf9f1f51a7cdc6e2245f6c66053c3a341078f66eca815e779ab4f7"
+    },
+    "human5|heatmap": {
+     "before": "1acb488856437ce6f60e498b57f63ed45b33eabbb9da4fd443963aa92fb79dbb",
+     "after": "e5eff874cca6589cc28670778d2a4f240e09dad0c2e02122ad8b3b15dbe34bdc"
+    },
+    "start|heatmap": {
+     "before": "53ab6b057612f9f8dbd9f6b542461a833700dcd1695c18ccbcee38d230339c19",
+     "after": "0757581d6737617bdd4ecff2295253a9797fb1db05f993441743778cab3aab51"
+    }
+   }
+  },
+  "cpp|20_study_warmup": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "d428bdfb6ee85de8848b1b1b5602be34d0f5ee7159b18916db2287f00fccd129",
+     "after": "aa34eea8a2f4b949ab4141de1f85d088d244eb5539fcd5b196762f642a5c431d"
+    },
+    "expr3|heatmap": {
+     "before": "aeb945b221a3d69f5342a485c3496e3b1fd4eefb2897e8b7c70796af005fac78",
+     "after": "65486bee3f43ac10187b5b28ef0e1a3db7b53d77b4d8c661b8cc97603b022d71"
+    },
+    "human20|heatmap": {
+     "before": "15a7e717470ad4e4de0173f82d9794cb2e517544881378bd68d89ae227eddf09",
+     "after": "2050eb9e5794b2a4fb41ebfec6078c553df8510149bd0945e978c47d7591574e"
+    },
+    "human5|heatmap": {
+     "before": "fbe91c6f265781279bfc36e77da3eea87ad9986a924bba8b393c8487d6053f89",
+     "after": "da3995c53abcb005cf69f63c6b7991aa470b788489db91b4e8a27a1863289f50"
+    },
+    "start|heatmap": {
+     "before": "ad4e6bf6a2b63fafdea9276bff5ec7a328e0e88adeb2bb106c19f6b51eb3ed2e",
+     "after": "ddee37e1a458c2d2632b74633b057ac70f533133c2de5dc5a2ffd6b55a6d460c"
+    }
+   }
+  },
+  "cpp|21_study_task1": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "54b525ae31b06c475cca834492e7e611e2729812e56ff7b8aa03aee8f82a678e",
+     "after": "48954f8c8fd79980716860b9faa27446f5f2075be92958aa61e169835a054a73"
+    },
+    "expr3|heatmap": {
+     "before": "706323ba4ffa6d9f22ab12a492d53159cde9e035b7c4d8e5379bffd0f20c57f9",
+     "after": "7a9084e9ed0531b2e9e061159afbf57310b39ac0f739ede4210d3cf377c42519"
+    },
+    "human20|heatmap": {
+     "before": "1c9b87e290e909b4e606e32588cc1212fc5718baaa458c8543404e483beb0c9e",
+     "after": "2f99a218f773deb1a371ee4df461eb47e7d4426763b3b4580ebad685aa3f584b"
+    },
+    "human5|heatmap": {
+     "before": "706323ba4ffa6d9f22ab12a492d53159cde9e035b7c4d8e5379bffd0f20c57f9",
+     "after": "7a9084e9ed0531b2e9e061159afbf57310b39ac0f739ede4210d3cf377c42519"
+    },
+    "start|heatmap": {
+     "before": "4387115da8ce98a427fb478910776fa70d31b0084fc08b4570724ca6f2bdeaf1",
+     "after": "b826d3e4098df733148950b90a4d2efcdda3660e574c39b4c92ec9cb997d1691"
+    }
+   }
+  },
+  "cpp|22_study_task2": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "e5f0410ba77d6a4afc294fba160a8d60e3b14f3d74bf8ff5c05144e71e2a4881",
+     "after": "100e2287cb15d6037147287d6d57f3c2e600f8c9b1764be9f348aba9571c79f8"
+    },
+    "expr3|heatmap": {
+     "before": "79497bbb2fd4472703134a52ad5e976bdf9b975edf41598d7a31442c4a4dcefc",
+     "after": "68d19f24505b638afa66fe540238091136e87ee92dc9a7cd48a3896ceaaec1f3"
+    },
+    "human20|heatmap": {
+     "before": "10dfaa6e73486c179b27e37210e0b3f7c3884576b2f7626581c6466bf430af9c",
+     "after": "8de0340adb0b0449f00839c7955d2b78b1abe4df9295d30efca5a3eea1f670f6"
+    },
+    "human5|heatmap": {
+     "before": "79497bbb2fd4472703134a52ad5e976bdf9b975edf41598d7a31442c4a4dcefc",
+     "after": "68d19f24505b638afa66fe540238091136e87ee92dc9a7cd48a3896ceaaec1f3"
+    },
+    "start|heatmap": {
+     "before": "589e54e2302f43d7e8767fa12cad357bb6d0e59ee0563dc843093e1f749d272b",
+     "after": "dc223b2a5865422f7a5e2ae42f6fd51e8d60d2e97741e4dda7e33f8cd34e0262"
+    }
+   }
+  },
+  "cpp|23_study_task3": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "14be86d40c397f6180b38c73f70b72eb97db5d217442ffced5448b5e4b77bb9d",
+     "after": "ea8308831805fb82f852a22141ce7d9fac532a0d96720c46dd0dbad34159ea5d"
+    },
+    "expr3|heatmap": {
+     "before": "98fe1742d230bf1fd551b9f9090f35527f9cbf427f7b743528fcb093573071f2",
+     "after": "deb765b5aadd32c1f3667af930cf802c74c3191cc3dd9665aa1197c77415273a"
+    },
+    "human20|heatmap": {
+     "before": "60cb9724f2489e80cc18372d23853d220c7022fe697fecf94d3dde1c23f01859",
+     "after": "4c7c1ac9c0cc91d93a7657842625e136ad62b0b3906e1f0525279208eb05c9a3"
+    },
+    "human5|heatmap": {
+     "before": "98fe1742d230bf1fd551b9f9090f35527f9cbf427f7b743528fcb093573071f2",
+     "after": "deb765b5aadd32c1f3667af930cf802c74c3191cc3dd9665aa1197c77415273a"
+    },
+    "start|heatmap": {
+     "before": "f99b5849be170c2533fd33131a8fd317f8027a01e1e429923940d6b925e3e593",
+     "after": "9a59d22f96a1a194cd716a03484edee01798e62ad36928b82017aa9e1e69d2a2"
+    }
+   }
+  },
+  "cpp|30_references": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "25af2a5fb7f444054ae2c52891855cf8121c304c5a27ff2274fe796a1d529e2f",
+     "after": "28e31b790d0774a97ea0770a2d0442bfea3eaf03bc89da2f20e92252bb42633e"
+    },
+    "expr3|heatmap": {
+     "before": "ddbde084595da2a3ea35d76e6af3a124c94a587c948b7d0668624b6944501598",
+     "after": "a79e5c58856e1b88305e0ea7731ecb628fa082a53213fc347b37eba0db55523b"
+    },
+    "human20|heatmap": {
+     "before": "25af2a5fb7f444054ae2c52891855cf8121c304c5a27ff2274fe796a1d529e2f",
+     "after": "28e31b790d0774a97ea0770a2d0442bfea3eaf03bc89da2f20e92252bb42633e"
+    },
+    "human5|heatmap": {
+     "before": "ddbde084595da2a3ea35d76e6af3a124c94a587c948b7d0668624b6944501598",
+     "after": "a79e5c58856e1b88305e0ea7731ecb628fa082a53213fc347b37eba0db55523b"
+    },
+    "start|heatmap": {
+     "before": "1a3f769ff0fe2120da6a1418fa2dd1e245173677b80944c112a3ad249fb24297",
+     "after": "e8a34ec1a40215d09b6e8975630f2e063047356b72ff166f646ee6292c80f2a3"
+    }
+   }
+  },
+  "cpp|31_strings": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "d86b75d619e81afcaddefd0db6a6815f4edb25b3f7c25b6f9359e3fdd744f7cd",
+     "after": "fb4299de35d884f08b0bd822dcfb187a6196479eadf5e2d0aab18b9438fa46f4"
+    },
+    "expr3|heatmap": {
+     "before": "88d6bdd9bb1a40176657200ff9fe716d4b6927e7cbe8e51ef05fb1cda48a8ffa",
+     "after": "6d55a3746f5db78ce014468651f50f613a78eb5debe3cf001b103646f84c5ef8"
+    },
+    "human20|heatmap": {
+     "before": "73efa17082a210de06d74b2c0a1eacade2aeeb7c2bb835d7b8d4bd5e2613b184",
+     "after": "4148d886b832baddbb5d7742bd71cee9bfdf196851b878cdbb9b54bd968a5f72"
+    },
+    "human5|heatmap": {
+     "before": "e7f1e63e55f5c447385c002b6ead6141344418bb66809f323258de9667599b46",
+     "after": "ebe348564c61d566b2339adddedae77bd74f187f90b0351d101eda6d647a69a6"
+    },
+    "start|heatmap": {
+     "before": "95c76e0d43e0dc464ad3e9f7f27d913ea6f943e39a2ae820a81a5f34c7f73bce",
+     "after": "7a39b2073c924f1ccf0fc6b821ae96bf860a554c7f07229eb20ac589e4707ecd"
+    }
+   }
+  },
+  "cpp|32_new_delete": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "32bf43d28cae3c96b5bc72944c2b52e3275b0c64d64a053bc0195ddd6af1cfc4",
+     "after": "3a00d4fcd1cad171c210a3930da6c74cb2cfc597f95d02cbf525db40a9537ad1"
+    },
+    "expr3|heatmap": {
+     "before": "c0588ce9fdb274242933719cb776cbd4963a30bb366ee7f78b4e3604c22afa37",
+     "after": "fb572a27166b7398af10eb8cd917baabf01f1c4728d5d0bce5295fb25013e3a0"
+    },
+    "human20|heatmap": {
+     "before": "7d69278898e2f63d6e4d698df3e44f0634b6f7f1676bacbc6cf8b8d16e8f1063",
+     "after": "bce11810ae0445e951ca8d5435cb78e9d8cf93f946a0916f41ab8b0495d80731"
+    },
+    "human5|heatmap": {
+     "before": "2c7ef1399f3cde11360c058c89881b34bfbf70479e84f1f10966684af0770c89",
+     "after": "ef36b97ed207547a0bdb6a15586f3a38ad15e7925eb59d718a66247235fa4591"
+    },
+    "start|heatmap": {
+     "before": "df7517bb25b47aa0359439475c9b8665b1d070286465d1ae99a94bb1dbe9f7b8",
+     "after": "ebd025bedf211471eeb763d86218dfafb26ce8aa3a17948fe531f05e9e835162"
+    }
+   }
+  },
+  "cpp|33_class": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "49ceb21591d08bcdd98e64be7303d1d627d675153af9bf677a7974942c2e0ec3",
+     "after": "7d71b5ed7216fc9ed76cab61b753da1d8babe561f1cc88e9aa0476619328f35f"
+    },
+    "expr3|heatmap": {
+     "before": "5c228589370991cc4e9aeaa9b7c1f0d05f56ca5cd35f15824816fd8271710353",
+     "after": "a7af47e14b36f2727291dd82fa46d32b920fd4098bbd5b345742fffa79eab63d"
+    },
+    "human20|heatmap": {
+     "before": "c5acf7a467fd59cd09b88c552242fa883895a735bd359c5a8db242e2ff4f44bd",
+     "after": "f62dc801c0bee31e48cafa90e6158927df408dbaa036b5926b35ecfee1323840"
+    },
+    "human5|heatmap": {
+     "before": "ec04db996e5f14456bf7b93a94937d22aa5ce1be329777dc062c832c99c15853",
+     "after": "dca550d18d1634cfc991de11aa541ea0e5e866618181551285dc7727a7a7be56"
+    },
+    "start|heatmap": {
+     "before": "eeb10747fde65173ea43014dd99f4bb333495107750731bffbe16b8737853b0c",
+     "after": "5ec36335bdba51b82df968c0f48bdc630b02dea05672b376aa8ce3507fb0e61c"
+    }
+   }
+  },
+  "cpp|34_cin_input": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "4ffcc6a1dcd3f13f21300bcecda60a02f70157c0c43f1dc284f8515c5add62c2",
+     "after": "bd190160e91312c4ad7176eb6c9e65d8a90d305f8a1435f43689cfbccf9fd622"
+    },
+    "expr3|heatmap": {
+     "before": "f81521697fe6da9dbefc7e411a2525bdaa6216a39c7230c891f24c9f39e29552",
+     "after": "5d832e49aba8e6173ce5ae68c922181cf6bf7633d189bc96de9968038bc04772"
+    },
+    "human20|heatmap": {
+     "before": "4ffcc6a1dcd3f13f21300bcecda60a02f70157c0c43f1dc284f8515c5add62c2",
+     "after": "bd190160e91312c4ad7176eb6c9e65d8a90d305f8a1435f43689cfbccf9fd622"
+    },
+    "human5|heatmap": {
+     "before": "098b840f59c61aff2a81234af814634ad0a9e367d5c19c9e8659fd30b4907a65",
+     "after": "6fb5d75bd8b31ae59181ecc1e432a9fde0cd925b54021dd962b4d393cb06e766"
+    },
+    "start|heatmap": {
+     "before": "8da777539a717b08cf1a11694b4f2b6aa6d41c00b8d8ba63890325847c4d8c4a",
+     "after": "1e495c97aa6a5ca2f21b187f983caed5ad2b0cd08a36e22a0fe6da06b4e86a65"
+    }
+   }
+  },
+  "cpp|35_vector": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "dbff71a8720596e5ba3670de8815e5573a5552100f4a2c3c9f0a7053594feb33",
+     "after": "872e700cf9fc84a539f1d6044abb95e1600365652d7640c341ef2a1e037631ee"
+    },
+    "expr3|heatmap": {
+     "before": "c381c419fa6d4709bf50a45c67fa2d6e0152f3dff5171a7ec8c85a8bd6402021",
+     "after": "e7b64951e4c18b386fcd34c7cfac7acaa720c164a85cf7c961e4ff988a55b9f5"
+    },
+    "human20|heatmap": {
+     "before": "a97babed5864d5f3ccfd5b3ba42565fe17aa3edb510d1c3b7c8a1d420974383e",
+     "after": "c3a3c16f291de892934c9b6e5afc1a3583d4f6eb7d77bf2bd55dea5d9a70ee95"
+    },
+    "human5|heatmap": {
+     "before": "aba1656fead0bece62bed4ae056a80a6ef0bfe86afaef3a3e676ad365de14dc9",
+     "after": "1497a64c9effb40b5e5c0d23a16923cdf7b704e681179825fd1acaa70161f35d"
+    },
+    "start|heatmap": {
+     "before": "82f9fcc5d5aed3955fef16c980c974f6ccefe77d249484f42786268476633cb3",
+     "after": "1896b98e188c534846ca9d4000f9a18b9b20c2736413e78f7ad39d9391565dab"
+    }
+   }
+  },
+  "cpp|36_map": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|exectrace": {
+     "before": "1f52a179d23c39291fa215300f0a3a0f5bb50122f02a06c24ac9a51844865c20",
+     "after": "a33f858489d12dd2dd3f8944550c458fc9dc9687389011923c8444ba3d564c2d"
+    },
+    "end|heatmap": {
+     "before": "aaaf7ae90a5f0b8885faf7f796737b5c3d57a99ccec6dfd2a9a45162f44dcb77",
+     "after": "c98d07cb88f6f1a438c60a911e6aa9f6332e88cf0739672d26cc25ea5256639c"
+    },
+    "end|trace": {
+     "before": "903d0b479ba0f9300c5a00639e8551d61c7d14def7c495f786cddf0b05f67544",
+     "after": "35626746de52c9f2d0e8dddeaa48d35deecdb1b78b5cba17c27c88dd4f380a8e"
+    },
+    "expr3|exectrace": {
+     "before": "3b535f2700b2c2576f84ebcd7df1564a26be595c1febabe1939f744c5c1ee36a",
+     "after": "3d7f885fd39bfb7c81ffd525f181b48da89882f92ef5bfa2bbda75637a0fb1aa"
+    },
+    "expr3|heatmap": {
+     "before": "b6a54dd98475e8f2d9839952d1a9a5b456103cf7bfecd30c86021be0e84d2de8",
+     "after": "a8d3bb6b17f200d161a2c21c48ed1bbe8d4276ab014270a97cc4e7abdd69fdd9"
+    },
+    "human20|exectrace": {
+     "before": "1a55d5fe859dea48d26be4c880b11aaf4014d3febca8b3ba3009d03b825817c3",
+     "after": "cb7f704037673b0e63ee686a434e5743020486e8180d272c5bced49c6fe97e63"
+    },
+    "human20|heatmap": {
+     "before": "86739d5dcdec045c41b333f57ad4dd32064fd5c4c3ed611a75ddf1e2d7412c09",
+     "after": "3fe21463df74df98fee058d13491ac15a30456db363e96dde91e0cfdd643e031"
+    },
+    "human5|exectrace": {
+     "before": "4b3e4426aaacd8eda3dc75bbc20874afe6418958df69b4fcf80d348c1cd51d99",
+     "after": "fa9272cfa657683fdeba3d10df1a389bfb56cb3d6edb9a63a7048e6685af23c0"
+    },
+    "human5|heatmap": {
+     "before": "894e247297b2272ab327ac65cdd37168203b990f88d9686048e3ab1b94164b72",
+     "after": "0ebb931575e5714cf8b63095c82c064cb4c9916c4ad77e9b9cd3863c527320bb"
+    },
+    "start|exectrace": {
+     "before": "6f2eb1417f34a114d413a952502f04cfc7364f06b9fa740839fcc22a73378f68",
+     "after": "01383132373c094a9e9c657e8f58d1e45ed3bd70f55d378cd08ca4bbf354f16d"
+    },
+    "start|heatmap": {
+     "before": "a835735d6294417e1d16cfe21cc4bcbc238a5c62c0697e5971da7d830609646e",
+     "after": "7d92994bcaa8aae26b7b86d356e28e930368229784733e91cc857f79e28067ed"
+    }
+   }
+  },
+  "cpp|37_exceptions": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "e67ce0725954014763f5315fb5f2e51398155d25c2ae9ac515ce4bde9661831b",
+     "after": "111aff7c3239fc07aa4f75bb79527abf43cdf1dc6fec057efcce7d8fd40c4701"
+    },
+    "expr3|heatmap": {
+     "before": "6b87a02273a0d27bb39ffb7948b403eaaf5f5fa3ec0d4cc1c09f3ea588cec655",
+     "after": "e7fefe1128a685bbe7c976f1988c3403dc338da0bdfc60c939b8d7c50bf5a9c1"
+    },
+    "human20|heatmap": {
+     "before": "a0a1cecc0f1c192df62a57106795aa9c83703aba190e771221b39651be2b49bd",
+     "after": "1a6a0a2550cfeb78776d825b41c3dcaddd1f82b4c39e5913906756c19669bf86"
+    },
+    "human5|heatmap": {
+     "before": "6b87a02273a0d27bb39ffb7948b403eaaf5f5fa3ec0d4cc1c09f3ea588cec655",
+     "after": "e7fefe1128a685bbe7c976f1988c3403dc338da0bdfc60c939b8d7c50bf5a9c1"
+    },
+    "start|heatmap": {
+     "before": "0c0babcde6ac08eb184bee6b59b9d80b148f0b588d5b8f13155f82989c2b1217",
+     "after": "79e3fe3876b36150ba4670ac02305444e1161d7544e7997cd67c7e012aa263d6"
+    }
+   }
+  },
+  "cpp|38_lifetime": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "db2181b53f2dfb4474f5363ceaa2506a395ca802a29014185a78d4e1201ecaa2",
+     "after": "5d6d9875bdf06cfd9e5022239c23abaf55c2f1731daef53afd95e85619cead42"
+    },
+    "expr3|heatmap": {
+     "before": "3f2f3ba2ed39de879e3199d0b1cee2f70e665a2982a1041087876b4153e189e3",
+     "after": "69fb10f77be23f73f79b6c09203877528ca73c73418cb8e6d0c32c5ebb50cff0"
+    },
+    "human20|heatmap": {
+     "before": "9b91d89531f83735152520e22bd0a16cf022bb880d65d442cf269af693b6c001",
+     "after": "582e7802ab5c5df23b0615071cbe896f0314ae5026479aeca337ecbff1d81b62"
+    },
+    "human5|heatmap": {
+     "before": "ec5b1cacf52d2bce3a5971c9cd5019d5bc83d9f0d5fba9b368645871ca94b9de",
+     "after": "d6a38720dce069951ccb91fb5af0512bd01d9a722b6f4e7daa7560bc32fdb94d"
+    },
+    "start|heatmap": {
+     "before": "939578bbbbcc7689cf8ea248efad15624d6684e5b793bd2bc9e0bd251803e2f9",
+     "after": "7086a3e16c7e0d34f34e6f803b1afd2b21ee0d0abd49dd9887b2b960a59d5d1d"
+    }
+   }
+  },
+  "cpp|39_overload": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "7ac016c85cbd5294dfc34310c9116b5f4c81f457822084d9c7f2201e5ddbb7f2",
+     "after": "26611c86ba4be7a4a260beb8e34df28b2ebfb65fcdd86c02447632a71741d425"
+    },
+    "expr3|heatmap": {
+     "before": "37df855bfea4b1f00e8e771295583dccfe2cc4fedfb4ac1bb3162383869b41cd",
+     "after": "86a549c343790a384865e420237cb44e2861f046457e8d588c933cc188087724"
+    },
+    "human20|heatmap": {
+     "before": "d0f42857bdcfc9bde8270165467c39c87c96b36bc70068b0cec17aa1b370ebcf",
+     "after": "9c4340e534211c7f83e1b7626e2281a74f0a96696b4f5f5cc7ad30eaa29aa946"
+    },
+    "human5|heatmap": {
+     "before": "37df855bfea4b1f00e8e771295583dccfe2cc4fedfb4ac1bb3162383869b41cd",
+     "after": "86a549c343790a384865e420237cb44e2861f046457e8d588c933cc188087724"
+    },
+    "start|heatmap": {
+     "before": "352a13c98887d3c02ce199c8fe2f0017c97a63ff5506ab09ec992efaacaff2c9",
+     "after": "3a11f9627d278f37adcc3819b31ce0fe80fc861f36c5d68d74b23932af9eaaa3"
+    }
+   }
+  },
+  "cpp|40_sort_lambda": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "0e4c958515bb6d487c1efb549722d11612aba093d35863af81333c771f2aded7",
+     "after": "2b7ee5063787bacae181ffb8ce67ae402c3c7c5bc4b3735e329fa5bc6fd1b080"
+    },
+    "expr3|heatmap": {
+     "before": "25c64667db487f788d2302cde1c6083b965f2d2424f6537820482fcecd7fa79c",
+     "after": "cdc68b1c2059f5b88e03ed97d1d8e75790a777a348af2b880d8ff5efea3fa7bb"
+    },
+    "human20|heatmap": {
+     "before": "73500e7c8788d376a431badac9ed559ddf889bb925eb3105e7144e41daca9a09",
+     "after": "c42c7b105ccf3983b8d9303a3703b7296ee433d9e4b869c0d226cc1a668f2a0a"
+    },
+    "human5|heatmap": {
+     "before": "25c64667db487f788d2302cde1c6083b965f2d2424f6537820482fcecd7fa79c",
+     "after": "cdc68b1c2059f5b88e03ed97d1d8e75790a777a348af2b880d8ff5efea3fa7bb"
+    },
+    "start|heatmap": {
+     "before": "1a80118134dd9d97345d0ea9d51b5df5704605364b4ab9db2fd31d11cc4a4c8c",
+     "after": "bd59cc421339cc2963a0dcc2cb1901651782ff62948170d20be8bb1515387896"
+    }
+   }
+  },
+  "cpp|41_inheritance": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "5bd81576b16e02bb52acf7313a091d92e5b05084052116828613e939b25b7096",
+     "after": "e3446f99129546f198230b224e33b147e25f8b809512cff78bae58f1bbfa11af"
+    },
+    "expr3|heatmap": {
+     "before": "59762d5ae0c3a1656a4a60d9d6acefffb1654bd95c888aabec7dddbf43ac7e26",
+     "after": "665fd05ce182ab727530687f3e11d6a02fe7ac95180e724fa4878ad95d926677"
+    },
+    "human20|heatmap": {
+     "before": "c2837246b396f95cc6565f44dfde192cfa8dbf9d08f92a0f480e650c5b58a1cb",
+     "after": "112245c31b7691874485e0d87a47fe69af271b1606bbf790f31180e843153a70"
+    },
+    "human5|heatmap": {
+     "before": "527b092140e51304c95073bb9b70d33e0c0e37aca5dea0a45d4686b13e0fb278",
+     "after": "cb414af16c6a017ca5e08d4a7e2513fa9bf3031b775e492f7f1717e692b8d916"
+    },
+    "start|heatmap": {
+     "before": "a7b48e41b3d52446f20a86693450771d237d84475c737ec67a62526c5ba4929c",
+     "after": "fcea8dca2bb29822d7bc15eac393ad7e147af9fe8c04699a305025210f8d8a2d"
+    }
+   }
+  },
+  "cpp|42_operators": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|heatmap": {
+     "before": "06d19c48d61f7fb7012c779f52e15c1ae3a939eae6639dcbfb25ca3c43581444",
+     "after": "ed1c87df08f248218e2f8c4dea03774e7e8a66d9e5e7baf9260b71eac1d33876"
+    },
+    "expr3|heatmap": {
+     "before": "ec81d00e30677dcc3adfb92b9f4a618bcc548e7fa09a588b3943f40368f27b7e",
+     "after": "646765387c281ad35d6cd1db4753fd1f74ed00fe571ed51b1066cf00881c233a"
+    },
+    "human20|heatmap": {
+     "before": "145b67ec596798581b6c703f608b3bead2a5171139b8c0d8808d6a4b5bcf7e66",
+     "after": "dd4c4f633541ceb49c6ffdf5997903cde6edede7c9a9c4691801aebb51567523"
+    },
+    "human5|heatmap": {
+     "before": "7bb7a95a6f6c16bf30332d28527398f2b4042374399c90672a70645d61acba9f",
+     "after": "1e2d2acf902f73c266bb023b49897e5281b1114731acb6fb52a9170b0a0b9198"
+    },
+    "start|heatmap": {
+     "before": "941a560aefd7896216a1c49105b3ad309323aa72ce8425386fd44b1b9db76435",
+     "after": "04ec56a34981b756da41e6a898ef777512b23c40dc5b1ad1d14861f2e79b3729"
+    }
+   }
+  },
+  "cpp|43_templates": {
+   "why": "画面 bebc727（ヒートマップ：呼び出しから戻った文にもドット）・ccb5ae2（< > のエスケープ。前は pair<int, string>・Stack<int> の型の引数が HTML のタグと読まれて崩れていた）",
+   "scenes": {
+    "end|exectrace": {
+     "before": "bf582436533315b04f4cd14c5a511840f8d7027ccd5782472ccb09a9113bacb9",
+     "after": "2377ee8f1aa78660c30d48794a2c5dfd2bfeb07afffd12cfe36c97d50d01bd37"
+    },
+    "end|heatmap": {
+     "before": "2584073fbaa28ed24039e35d41a8e1a15d3acd5347f18193fb4a61bb4f2ff6da",
+     "after": "6862180522d15accd522c8613519624b07e61b02688e2f52a9873e86a04a3c8f"
+    },
+    "end|trace": {
+     "before": "25c34a11fc18607ed9ba154f14b40d667bf360e47081c215cd7daea17d3e09fd",
+     "after": "0886a501881a7ebacf34b9288914d0162df48e5659f83ada31c9955d7c1756f8"
+    },
+    "expr3|exectrace": {
+     "before": "27de02298a8d29a5fbdb7b94f9e90c638e4f96ddb3e840349f94bcd205a4c000",
+     "after": "cd646e31bbb4742b4724136fab47d933ea0dbb27f9c30d044ba4c2170c009d32"
+    },
+    "expr3|heatmap": {
+     "before": "d877ea100a680ad28c35620c419cdcbd69d6d8b291d7ae3b8cf688879181ef2b",
+     "after": "a34a1aa9492916a3c6bf98569314a773bf63b27c888f81d5d45ab459ae7fb688"
+    },
+    "human20|exectrace": {
+     "before": "340e3615d6b85b1814e20257036375848a4187c3540ad36f7c4214c9f298e6cd",
+     "after": "2fddbdcd09c5de6cb87752dbf4518062d2bfbaae5f896cc45e44313ca8dce3b9"
+    },
+    "human20|heatmap": {
+     "before": "ce6a46d207689541c58717f7cf23b0b9434155ba0de11cc982e32f032dd33699",
+     "after": "b97c00ec29d943661ca61351dc562738606c961b375207329c0529852d55ab0f"
+    },
+    "human5|exectrace": {
+     "before": "27de02298a8d29a5fbdb7b94f9e90c638e4f96ddb3e840349f94bcd205a4c000",
+     "after": "cd646e31bbb4742b4724136fab47d933ea0dbb27f9c30d044ba4c2170c009d32"
+    },
+    "human5|heatmap": {
+     "before": "e6835f0c285ff421e3f3a29b8c3ff54a840bacf08a4d0a2ea19d41aa4149e870",
+     "after": "3c2b265bf728d72650f1bb6a848936f0b1be4f85808a10233e3e4765d9949693"
+    },
+    "start|exectrace": {
+     "before": "5a60fa9dc6bb8d6dede61c1527a94bf8c9ee8578c64ff38fbce6b18b0d8671ce",
+     "after": "23d6180dc3e0b729c1a1203ae9ec921c49e530d56efaf1b4de2f11d36c81ab64"
+    },
+    "start|heatmap": {
+     "before": "1a77ae574ea02d75317bd9408da303f3ecc987b8ed0a8f93101e54ab5bc750f3",
+     "after": "6d4056d9d59ff783ce2dae14e89c754a2e51ce85bb4c76c7a276184d3ff64ad3"
+    }
+   }
+  }
+ }
+}

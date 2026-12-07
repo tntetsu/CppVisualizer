@@ -330,6 +330,16 @@ const MUTATIONS = [
     from: "const name = part.trim().split(/\\s+as\\s+/)[0];", to: 'const name = part.trim().split(/\\s+/).pop();', test: 'tests/harness.test.js' },
   { name: 'ビルド：JS のエンジンの代わりで、入れ子のディレクトリを見ない', file: 'scripts/build.mjs',
     from: 'if (e.isDirectory()) walk(join(d, e.name));', to: 'if (e.isDirectory()) continue;', test: 'tests/harness.test.js' },
+  // 画面の比べの認めた違いの一覧（HAR-039。JSInterpreter の HAR-005 を写し戻した。台帳 XR-038）
+  ...[
+    ['認めた違いの後の表示を見ない（認めた違いに別の変化が混ざっても通す）', 'scripts/lib/siblings.mjs', ' && s.before === d.before && s.after === d.after;', ' && s.before === d.before;'],
+    ['別の相手（タグ）の一覧も使う', 'scripts/lib/siblings.mjs', '  const entry = accepted?.base === base ? accepted.entries?.[key] : undefined;', '  const entry = accepted?.entries?.[key];'],
+    ['理由のない一覧の題材も通す', 'scripts/lib/siblings.mjs', '    return Boolean(entry?.why) && s !== undefined', '    return s !== undefined'],
+    ['印の対象にエンジンと一覧を入れない（エンジンを変えても印が古くならない）', 'scripts/harness-stamp.mjs', '  const { repo, paths, also = [] } = TARGETS[name];', '  const { repo, paths } = TARGETS[name]; const also = [];'],
+    ['前のタグにあるサンプルも「新しい」に入れる（比べずに通してしまう）', 'scripts/lib/siblings.mjs', '  return { both: now.filter(s => had.has(s)), added: now.filter(s => !had.has(s)) };', '  return { both: now.filter(s => had.has(s)), added: now };'],
+    ['新しいサンプルのページのエラーを見ない', 'scripts/lib/siblings.mjs', 'export const addedOk = (record) => !record.pageerrors;', 'export const addedOk = (record) => true;'],
+    ['--all を受け付けない', 'scripts/lib/siblings.mjs', "    else if (a === '--all') opts.all = true;\n", ''],
+  ].map(([name, file, from, to]) => ({ name: `画面の比べ：${name}`, file, from, to, test: 'tests/siblings.test.js' })),
 ];
 
 // 表はテストからも読む（壊す場所がソースにあるかを、全体を流す前に確かめる。tests/harness.test.js。HAR-031）

@@ -3,7 +3,7 @@
  *
  * 実行トレースの図は、画面に入った行だけあとから描かれる（IntersectionObserver）。どの行に入っているかは
  * 取り込む時刻とスクロールで変わるので、中身を空にして比べる。同じ図は「配列」タブで比べる（HAR-013）。
- * capture-dom.mjs（C の画面）と site-dom-compare.mjs（兄弟の画面）が使う。
+ * capture-dom.mjs（C の画面）と check-siblings.mjs（兄弟の画面）が使う。
  */
 export function pageSnapshot() {
   const view = document.querySelector('#view-container')?.cloneNode(true);

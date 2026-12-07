@@ -64,11 +64,15 @@ test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイ�
     ...readdirSync(join(ROOT, 'docs')).filter(f => /^phase\d+-report\.md$/.test(f)).map(f => `docs/${f}`)];
   // 段階 C で作るまでの予定のもの（作ったら、ここから外す）
   const planned = new Set(['tests/format.test.js']);
+  // 後で消したファイル（その時の記録・報告書が名前を残す）。消したことを git に入れたものだけ（消し忘れの名前は通さない）
+  const removed = new Set([
+    'scripts/lib/js-dom-compare.mjs', 'scripts/lib/site-dom-compare.mjs',   // check-siblings.mjs に入れた（HAR-039）
+  ].filter(p => !existsSync(join(ROOT, p))));
   const missing = [];
   for (const f of files) {
     // 引継ぎの文書の古い節は、JavaVisualizer のファイルの対応表を、リポジトリ名なしで並べている（リンクだけ調べる）
     for (const p of referencedPaths(f, { backticks: f !== 'docs/handoff-history.md' })) {
-      if (!existsSync(join(ROOT, p)) && !planned.has(p) ) missing.push(`${f} → ${p}`);
+      if (!existsSync(join(ROOT, p)) && !planned.has(p) && !removed.has(p)) missing.push(`${f} → ${p}`);
     }
   }
   assert.deepEqual(missing, []);
