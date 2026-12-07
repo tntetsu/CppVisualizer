@@ -26,6 +26,34 @@ const JSV = realpathSync(join(ROOT, 'node_modules/js-visualizer'));
 const WEB = join(ROOT, 'web');
 
 /** サイト：入口・サンプルのディレクトリ・出力先・画面の名前 */
+/**
+ * JS のエンジン（web/interpreter.bundle.js）の代わりに入れるもの（HAR-038）。画面のソース（dir の下の .js）が
+ * エンジンから import する名前を集め、すべて何もしない形で出す。名前を手で書いていたときは、JS の言語プロファイルが
+ * 新しい名前（describeValue・flowOf）を読むようになるたびに、ビルドが落ちた（JSVisualizer の a88ca48）。
+ * 大文字で始まる名前はクラス（ExecutionError は instanceof で使うので Error を継ぐ）、ほかは undefined を返す関数
+ */
+export function engineStub(dir) {
+  const names = new Set();
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(d, e.name));
+      else if (e.name.endsWith('.js')) {
+        const text = readFileSync(join(d, e.name), 'utf8');
+        for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"][^'"]*interpreter\.bundle\.js['"]/g)) {
+          for (const part of m[1].split(',')) {
+            const name = part.trim().split(/\s+as\s+/)[0];
+            if (name) names.add(name);
+          }
+        }
+      }
+    }
+  };
+  walk(dir);
+  return [...names].sort().map(n => /^[A-Z]/.test(n)
+    ? `export class ${n}${/Error$/.test(n) ? ' extends Error' : ''} {}\n`
+    : `export const ${n} = () => undefined;\n`).join('');
+}
+
 export const SITES = [
   { id: 'c', title: 'CVisualizer', entry: 'src/app-c.js', samples: 'samples/c', ext: '.c', manual: 'manual/c', out: join(WEB, 'c') },
   // C++ 版（Phase 5d から）：サイトの直下（…/CppVisualizer/）
@@ -67,13 +95,9 @@ const plugin = (site) => ({
         loader: 'js',
       };
     });
-    // JS のエンジンは含めない。JS の言語プロファイルが読み込む名前だけを、何もしない形で出す
-    // （JSInterpreter の Phase 5 で、JS の言語プロファイルが新しいエンジンの describeValue・flowOf も読むようになった。JSVisualizer の a88ca48）
+    // JS のエンジンは含めない。画面が JS のエンジンから読み込む名前を集めて、すべて何もしない形で出す（HAR-038）
     build.onResolve({ filter: /interpreter\.bundle\.js$/ }, () => ({ path: 'js-engine-stub', namespace: 'stub' }));
-    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
-      contents: 'export class JSDebugger {}\nexport class ExecutionError extends Error {}\n'
-        + 'export const describeValue = () => undefined;\nexport const flowOf = () => undefined;\n', loader: 'js',
-    }));
+    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: engineStub(join(JSV, 'src')), loader: 'js' }));
     // CodeMirror と Lezer の共有パッケージは JSVisualizer 側から解決する
     build.onResolve({ filter: /^(codemirror|@codemirror\/(state|view|language|autocomplete|commands|lint|search)|@lezer\/(common|highlight|lr))$/ }, async (args) => {
       if (args.pluginData?.dedupe) return undefined;

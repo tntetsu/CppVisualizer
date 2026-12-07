@@ -23,3 +23,11 @@ CI は画面をタグで取るので、まだ起きていない。画面のタ�
 
 - `node scripts/build.mjs` が通る
 - `npm run test:dom`：「比べる相手の scripts/build.mjs ではビルドできないので、今の scripts/build.mjs でビルドします」と出て、全サンプルが同じ
+
+## 追記（2026-12-07）：名前を手で書かず、画面が読み込む名前を集める
+
+ほかの言語（Go・Python・Java）に写す前に、利用者と相談して直し方を変えた。JSInterpreter の Phase 5 の 5-3（流れと Promise の見せ方）で、JS の言語プロファイルがエンジンから読む名前がまた増えるかもしれない。stub に名前を手で足す形のままだと、そのたびに 4 つの言語のビルドが落ちる。
+
+- `scripts/build.mjs`：`engineStub(dir)` が、画面のソース（`node_modules/js-visualizer/src` の下の `.js`。入れ子のディレクトリも）が `interpreter.bundle.js` から import する名前を集め（`as` の別名は元の名前に）、すべて何もしない形で出す。大文字で始まる名前はクラス（`…Error` は `Error` を継ぐ。`instanceof` で使うため）、ほかは `undefined` を返す関数
+- `tests/harness.test.js`：入れ子・`as`・ほかの import・`.js` でないファイルを置いた一時的なディレクトリで、出す名前がそろい、読み込めること
+- わざと壊す確認に 2 通り（`as` の別名を名前と読む・入れ子を見ない）

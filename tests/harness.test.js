@@ -807,3 +807,26 @@ test('HAR-037：テストを止めるときは、node --test の子のプロセ�
   if (still) process.kill(child, 'SIGKILL');
   assert.equal(still, false, '子のプロセスが残った');
 });
+
+// ── 画面が JS のエンジンから読み込む名前を、ビルドの代わりのもの（stub）がすべて出す（HAR-038） ──
+
+import { engineStub } from '../scripts/build.mjs';
+
+test('HAR-038：JS のエンジンの代わり（stub）は、画面が読み込む名前を集めて出す（入れ子のディレクトリ・as の別名も。ほかの import は見ない）', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-stub-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'lang/deep'), { recursive: true });
+  writeFileSync(join(dir, 'lang/javascript.js'), "import { JSDebugger as EngineDebugger, ExecutionError,\n  describeValue } from '../../web/interpreter.bundle.js';\nimport { other } from './x.js';\n");
+  writeFileSync(join(dir, 'lang/deep/promise.js'), 'import { promiseState } from "../../../web/interpreter.bundle.js";\n');
+  writeFileSync(join(dir, 'lang/readme.md'), "import { notJs } from '../../web/interpreter.bundle.js';\n");
+  const src = engineStub(dir);
+  const file = join(dir, 'stub.mjs');
+  writeFileSync(file, src);
+  const m = await import(file);
+  assert.deepEqual(Object.keys(m).sort(), ['ExecutionError', 'JSDebugger', 'describeValue', 'promiseState']);
+  assert.ok(new m.ExecutionError() instanceof Error);
+  assert.equal(typeof m.JSDebugger, 'function');
+  assert.equal(m.describeValue(1), undefined);
+  // 今の画面の作業ツリーで、ビルドが通る名前がそろう
+  assert.match(engineStub(join(ROOT, 'node_modules/js-visualizer/src')), /export class JSDebugger/);
+});
