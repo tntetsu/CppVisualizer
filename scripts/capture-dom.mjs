@@ -21,7 +21,7 @@
  */
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { SITES, build } from './build.mjs';
@@ -50,7 +50,16 @@ function buildBase() {
   git('worktree', 'add', '--detach', baseDir, BASE);
   process.on('exit', () => { try { git('worktree', 'remove', '--force', baseDir); } catch { rmSync(baseDir, { recursive: true, force: true }); } });
   symlinkSync(join(ROOT, 'node_modules'), join(baseDir, 'node_modules'));
-  execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch {
+    // 画面（../JSVisualizer-multilang）は作業ツリーのまま読むので、画面の側が変わると、比べる相手の古いビルドの道具では
+    // ビルドできないことがある（JS のエンジンの代わりに出す名前が足りない、など）。そのときだけ、今のビルドの道具でビルドし直す。
+    // エンジン・言語プロファイル・サンプルは比べる相手のまま
+    console.log(`比べる相手の scripts/build.mjs ではビルドできないので、今の scripts/build.mjs でビルドします`);
+    cpSync(join(ROOT, 'scripts/build.mjs'), join(baseDir, 'scripts/build.mjs'));
+    execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
+  }
   // 比べる相手のサイトごとの、サンプルと開く場所（サイトの出力先の web/ からの道。C++ 版は Phase 5d で cpp/ から直下に移した）
   return JSON.parse(execFileSync('node', ['-e', `import("./scripts/build.mjs").then(m => console.log(JSON.stringify(Object.fromEntries(
     (m.SITES ?? [undefined]).map(s => [s?.id ?? 'c', { path: s ? require('node:path').relative(process.cwd() + '/web', s.out) : 'c', ids: m.readSamples(s).samples.map(x => x.id) }])))))`], { cwd: baseDir }).toString());

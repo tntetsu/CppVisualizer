@@ -67,10 +67,12 @@ const plugin = (site) => ({
         loader: 'js',
       };
     });
-    // JS のエンジンは含めない
+    // JS のエンジンは含めない。JS の言語プロファイルが読み込む名前だけを、何もしない形で出す
+    // （JSInterpreter の Phase 5 で、JS の言語プロファイルが新しいエンジンの describeValue・flowOf も読むようになった。JSVisualizer の a88ca48）
     build.onResolve({ filter: /interpreter\.bundle\.js$/ }, () => ({ path: 'js-engine-stub', namespace: 'stub' }));
     build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
-      contents: 'export class JSDebugger {}\nexport class ExecutionError extends Error {}\n', loader: 'js',
+      contents: 'export class JSDebugger {}\nexport class ExecutionError extends Error {}\n'
+        + 'export const describeValue = () => undefined;\nexport const flowOf = () => undefined;\n', loader: 'js',
     }));
     // CodeMirror と Lezer の共有パッケージは JSVisualizer 側から解決する
     build.onResolve({ filter: /^(codemirror|@codemirror\/(state|view|language|autocomplete|commands|lint|search)|@lezer\/(common|highlight|lr))$/ }, async (args) => {
