@@ -79,6 +79,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [038](HAR-038-sibling-change-breaks-base-build.md) | 画面の作業ブランチで JS の言語プロファイルが新しいエンジンの名前を読むようになり、こちらのビルドの JS のエンジンの代わり（stub）に名前が足りず、ビルドと `test:dom` の比べる相手のビルドが落ちた | `build.mjs`（stub に名前を足す）・`capture-dom.mjs`（比べる相手をビルドできないときだけ、今のビルドの道具で） | 済み |
 | [039](HAR-039-siblings-accepted-diffs.md) | 画面のタグの前の兄弟の画面の比べが、まったく同じときだけ印を書き、意図した違いを認める道がなかった。JS 版の比べる相手にも今のエンジンを入れていたので、エンジンを置き換えた違いが見えなかった（JSInterpreter の HAR-005 を写し戻した。台帳 XR-038） | `check-siblings.mjs`（6 つの言語・認めた違いの一覧・`--accept`・JS の相手のエンジン・前のタグにないサンプル）・`scripts/lib/siblings.mjs`・`harness-stamp.mjs`（印の対象の `also`）・`commit-gate.py` の文言・`tests/siblings.test.js`・`mutation-check.mjs` に 7 通り | 済み |
 | [040](HAR-040-pinned-push.md) | 共有の agentic-coding-notes で、出ていくコミットの一覧を見せて push の許可を取ったあと、push までの間に別のセッションが足したコミット（`37c160b`）も出ていった（確かめるコマンドと push を同時に流していた） | `command-guard.py`（共有のリポジトリのブランチの push は、確かめたコミットを名指しした形 `push origin <コミット>:main` だけを通す。タグは通す）・`tests/harness.test.js`・`mutation-check.mjs` に 2 通り | 済み |
+| [041](HAR-041-tag-listing-misjudged.md) | 画面の作業ブランチのタグの一覧を見るだけのコマンド（`git -C JSVisualizer-multilang tag --sort=-creatordate`・`--contains HEAD` など）を、hook（`commit-gate.py`）がタグを作る形と取り違えて止めた（GoVisualizer の HAR-023 で見つかった。台帳 XR-042） | `commit-gate.py`（`tag_creates`：タグの名前があり、一覧の形の選択肢がないときだけタグを作る形とみなす。選択肢の値は名前とみなさない）・`tests/harness.test.js`・`mutation-check.mjs` に 2 通り | 済み |
 
 ## エージェントが使う道具
 

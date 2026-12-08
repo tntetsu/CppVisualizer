@@ -176,6 +176,11 @@ const MUTATIONS = [
   // 文書だけのコミットの前に文書のテストを流す（HAR-022）
   { name: 'hook：文書を変えたコミットの前に、文書のテストを流さない', file: '.claude/hooks/commit-gate.py',
     from: 'if any(f.startswith(DOCS_PATHS) for f in files):', to: 'if False:', test: 'tests/harness.test.js' },
+  // 画面の作業ブランチのタグの前の印は、タグを作るときだけ求める（一覧を見るだけの形を止めない。HAR-041、台帳 XR-042）
+  { name: 'hook：タグの一覧の形（--sort・--contains など）も、タグを作る形とみなす', file: '.claude/hooks/commit-gate.py',
+    from: '    if any(a.split("=")[0] in TAG_LIST_OPTS or (a.startswith("-n") and a[2:].isdigit()) for a in args):\n        return False\n', to: '', test: 'tests/harness.test.js' },
+  { name: 'hook：タグの選択肢の値（-m のメッセージ）を、タグの名前とみなさない', file: '.claude/hooks/commit-gate.py',
+    from: '        if a in TAG_VALUE_OPTS:\n            skip = True\n            continue\n', to: '', test: 'tests/harness.test.js' },
   { name: '文書：agentic-coding-notes のファイルを、このリポジトリのファイルとして探す', file: 'tests/docs.test.js',
     from: '|agentic-coding-notes|画面（', to: '|画面（', test: 'tests/docs.test.js' },
   // ポートがふさがっていたら次のポート（HAR-023）
