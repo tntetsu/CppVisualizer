@@ -8,6 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { acceptAll, addedOk, diffScenes, judge, parseArgs, sha, splitSamples } from '../scripts/lib/siblings.mjs';
@@ -87,8 +88,13 @@ test('HAR-039：印の対象は、画面のソースと、JS のエンジン・�
 });
 
 test('HAR-039：印の対象の JS のエンジンは、画面の作業ブランチの build:interp が読むリポジトリ', (t) => {
-  const pkg = resolve(ROOT, '../JSVisualizer-multilang/package.json');
-  if (!existsSync(pkg)) return t.skip('画面の作業ブランチがない（CI）');
+  const jsv = resolve(ROOT, '../JSVisualizer-multilang');
+  const pkg = join(jsv, 'package.json');
+  if (!existsSync(pkg)) return t.skip('画面がない');
+  // 印と hook が守るのは、手元の作業ブランチ（タグを付ける所）だけ。CI はタグを取ってくる（ブランチにいない）ので、
+  // そのタグの build:interp は古いエンジンを指していることがある（HAR-039 の追記）
+  const onBranch = spawnSync('git', ['-C', jsv, 'symbolic-ref', '-q', 'HEAD']).status === 0;
+  if (!onBranch) return t.skip('画面がブランチにない（CI はタグを取ってくる）');
   const entry = JSON.parse(readFileSync(pkg, 'utf8')).scripts['build:interp'].split(/\s+/)[1];
   assert.ok(resolve(pkg, '..', entry).startsWith(`${JS_ENGINE}/src/engine/`), `build:interp の入口 ${entry} が ${JS_ENGINE} の src/engine にない（harness-stamp.mjs の JS_ENGINE を直す）`);
 });
