@@ -35,16 +35,20 @@ check(`Node.js ${process.versions.node}（22 以上。CI と同じ）`, nodeMajo
 
 // 依存（package.json の file: 参照と、兄弟の worktree）
 const claude = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
-const latest = claude.match(/時点の最新は、JSInterpreter の `([^`]+)`・`([^`]+)`、JSVisualizer の `([^`]+)`/);
+const latest = claude.match(/時点の最新は、JSInterpreter の `([^`]+)`・`([^`]+)`・`([^`]+)`[^、]*、JSVisualizer の `([^`]+)`/);
 const siblings = [
   ['../JSInterpreter-core（共通コア、feature/interp-core）', join(PROJECTS, 'JSInterpreter-core'), latest?.[1], 'node_modules/js-interpreter'],
-  ['../JSVisualizer-multilang（画面、feature/multilang）', join(PROJECTS, 'JSVisualizer-multilang'), latest?.[3], 'node_modules/js-visualizer'],
+  ['../JSVisualizer-multilang（画面、feature/multilang）', join(PROJECTS, 'JSVisualizer-multilang'), latest?.[4], 'node_modules/js-visualizer'],
+  // 画面の build:interp が JS のエンジンの bundle を作る元（台帳 XR-037）。このリポジトリの node_modules からは指さない
+  ['../JSInterpreter-lezer（JS のエンジン、feature/js-lezer）', join(PROJECTS, 'JSInterpreter-lezer'), latest?.[3], null],
 ];
 for (const [label, dir, tag, link] of siblings) {
   check(`${label} がある`, existsSync(dir), `git worktree で作る（CLAUDE.md「関連リポジトリ」）`);
   if (!existsSync(dir)) continue;
-  const linked = existsSync(join(ROOT, link)) && realpathSync(join(ROOT, link)) === realpathSync(dir);
-  check(`  ${link} がそこを指す`, linked, 'npm install');
+  if (link) {
+    const linked = existsSync(join(ROOT, link)) && realpathSync(join(ROOT, link)) === realpathSync(dir);
+    check(`  ${link} がそこを指す`, linked, 'npm install');
+  }
   if (tag) {
     const has = sh('git', ['-C', dir, 'merge-base', '--is-ancestor', tag, 'HEAD']) !== null;
     check(`  CLAUDE.md の最新のタグ ${tag} を含む（CI と同じか、それより新しい）`, has, `git -C ${dir} fetch --tags && git -C ${dir} pull`);
@@ -53,7 +57,7 @@ for (const [label, dir, tag, link] of siblings) {
 const jsv = join(PROJECTS, 'JSVisualizer-multilang');
 check('../JSVisualizer-multilang/node_modules（画面の依存）', existsSync(join(jsv, 'node_modules')), `cd ${jsv} && npm install`);
 check('../JSVisualizer-multilang/web/interpreter.bundle.js（git に入っていない。テストが読み込む。HAR-009）',
-  existsSync(join(jsv, 'web/interpreter.bundle.js')), `cd ${jsv} && npm run build:interp（../JSInterpreter の master が要る）`);
+  existsSync(join(jsv, 'web/interpreter.bundle.js')), `cd ${jsv} && npm run build:interp（../JSInterpreter-lezer とその node_modules が要る。台帳 XR-037）`);
 check('node_modules（このリポジトリの依存）', existsSync(join(ROOT, 'node_modules')), 'npm install');
 
 // 画面の確認（Playwright のブラウザ）

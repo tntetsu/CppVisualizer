@@ -242,9 +242,14 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
   const core = ci.match(/INTERP_CORE_REF:\s*(\S+)/)[1];
   const vis = ci.match(/VISUALIZER_REF:\s*(\S+)/)[1];
   const master = ci.match(/INTERP_MASTER_REF:\s*(\S+)/)[1];
-  const latest = claude.match(/時点の最新は、JSInterpreter の `([^`]+)`・`([^`]+)`、JSVisualizer の `([^`]+)`/);
+  const lezer = ci.match(/INTERP_LEZER_REF:\s*(\S+)/)?.[1];
+  const latest = claude.match(/時点の最新は、JSInterpreter の `([^`]+)`・`([^`]+)`・`([^`]+)`[^、]*、JSVisualizer の `([^`]+)`/);
   assert.ok(latest, 'CLAUDE.md の「…時点の最新は」の行が見つからない');
-  assert.deepEqual([core, master, vis], [latest[1], latest[2], latest[3]]);
+  assert.deepEqual([core, master, lezer, vis], [latest[1], latest[2], latest[3], latest[4]]);
+  // 画面の build:interp は JS のエンジンを ../JSInterpreter-lezer から作る（台帳 XR-037。GoVisualizer・PyVisualizer の CI と同じ）。そこに取って npm ci してから画面を作る
+  const lezerClone = ci.indexOf('../JSInterpreter-lezer\n');
+  const lezerCi = ci.search(/working-directory: \.\.\/JSInterpreter-lezer\n\s+run: npm ci/);
+  assert.ok(lezerClone > 0 && lezerCi > lezerClone && lezerCi < ci.indexOf('npm run build:interp'), 'CI が ../JSInterpreter-lezer を取って npm ci してから build:interp していない');
   // CI は npm run coverage:check を流す（テストとカバレッジの抜けの確認）
   assert.match(ci, /npm run coverage:check/);
 });

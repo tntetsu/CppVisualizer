@@ -68,11 +68,15 @@ test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイ�
   const removed = new Set([
     'scripts/lib/js-dom-compare.mjs', 'scripts/lib/site-dom-compare.mjs',   // check-siblings.mjs に入れた（HAR-039）
   ].filter(p => !existsSync(join(ROOT, p))));
+  // git が無視する場所（tests/.cache など、テストが作るもの）は、取ってきたばかりの作業ツリー（CI）にはまだない。
+  // ほかのテストが先に作るかは順番しだいなので、実在を問わない（HAR-039 の追記 2）
+  // .gitignore のディレクトリの形（tests/.cache/）は、ない名前には当たらないので、末尾に / を付けた形でも調べる
+  const ignored = (p) => [p, `${p}/`].some(q => { try { execFileSync('git', ['-C', ROOT, 'check-ignore', '-q', '--no-index', q]); return true; } catch { return false; } });
   const missing = [];
   for (const f of files) {
     // 引継ぎの文書の古い節は、JavaVisualizer のファイルの対応表を、リポジトリ名なしで並べている（リンクだけ調べる）
     for (const p of referencedPaths(f, { backticks: f !== 'docs/handoff-history.md' })) {
-      if (!existsSync(join(ROOT, p)) && !planned.has(p) && !removed.has(p)) missing.push(`${f} → ${p}`);
+      if (!existsSync(join(ROOT, p)) && !planned.has(p) && !removed.has(p) && !ignored(p)) missing.push(`${f} → ${p}`);
     }
   }
   assert.deepEqual(missing, []);
