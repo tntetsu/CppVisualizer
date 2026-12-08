@@ -19,9 +19,9 @@ on:
 # 共通の土台（兄弟リポジトリ）は、ブランチの最新ではなくタグで固定して参照する（PyVisualizer の docs/multilang-plan.md 3.1 節）。
 # 土台を変えたら、兄弟リポジトリに新しいタグを付けて、ここと CLAUDE.md を書き換える（tests/harness.test.js が食い違いを調べる）
 env:
-  INTERP_CORE_REF: multilang-core-2026.12.07       # JSInterpreter の feature/interp-core（共通コア。ADR-019 の駆動役・書き込みの追跡、ADR-020 の流れの記録）
+  INTERP_CORE_REF: multilang-core-2026.12.08       # JSInterpreter の feature/interp-core（共通コア。ADR-019 の駆動役・書き込みの追跡、ADR-020 の流れの記録）
   INTERP_MASTER_REF: multilang-master-2026.11.25.2 # JSInterpreter の master（画面の package.json が file:../JSInterpreter を参照するので、画面の npm ci に要る）
-  INTERP_LEZER_REF: multilang-lezer-2026.12.08.2   # JSInterpreter の feature/js-lezer（画面の build:interp が JS のエンジンの bundle を作る元。台帳 XR-037）
+  INTERP_LEZER_REF: multilang-lezer-2026.12.08.3   # JSInterpreter の feature/js-lezer（画面の build:interp が JS のエンジンの bundle を作る元。台帳 XR-037）
   VISUALIZER_REF: multilang-2026.12.07.3          # JSVisualizer の feature/multilang（言語プロファイルの画面。ADR-056 とその追記、ADR-057 とその追記、ADR-058。深い呼び出しツリーは台帳 XR-021）
 
 permissions:
