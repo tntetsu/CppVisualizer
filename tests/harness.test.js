@@ -8,12 +8,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const PROJECTS = resolve(ROOT, '..');
 const HOOKS = join(ROOT, '.claude/hooks');
+
+/**
+ * 名前だけのタグの push（`push origin multilang-x`）の判定は、行き先のリポジトリにそのタグがあるかで決まる（HAR-040）。
+ * 兄弟の ../JSVisualizer-multilang に頼ると、わざと壊す確認の作業ツリー（/tmp の下）や CI では隣にないので結果が変わった。
+ * テストの中で、タグ 1 つだけのリポジトリを置いた親ディレクトリを作り、その中の here を cwd にする（HAR-040 の追記）
+ */
+const TAGGED = (() => {
+  const parent = mkdtempSync(join(tmpdir(), 'cppv-harness-'));
+  const repo = join(parent, 'JSVisualizer-multilang');
+  mkdirSync(join(parent, 'here'));
+  mkdirSync(repo);
+  const git = (...a) => assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a]).status, 0, a.join(' '));
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'x');
+  git('tag', 'multilang-2026.12.07.3');
+  process.on('exit', () => rmSync(parent, { recursive: true, force: true }));
+  return join(parent, 'here');
+})();
 
 /** フックを動かし、判定（'deny'・'ask'・null＝何もしない）を返す */
 function run(hook, tool_name, tool_input, cwd = ROOT, env = {}) {
@@ -150,10 +169,11 @@ test('HAR-034：while・until の条件の pgrep -f は止める（待ってい�
 
 test('push・公開につながる gh の操作は、利用者に確かめる（-C の形も）', () => {
   const h = 'command-guard.py';
-  for (const c of ['git push origin main', 'cd x && git push', 'git -C ../JSVisualizer-multilang push origin v1',
+  for (const c of ['git push origin main', 'cd x && git push',
     'gh workflow run deploy.yml', 'gh release create v1', 'gh repo edit --visibility public']) {
     assert.equal(bash(h, c), 'ask', c);
   }
+  assert.equal(bash(h, 'git -C ../JSVisualizer-multilang push origin multilang-2026.12.07.3', TAGGED), 'ask');
   for (const c of ['git status', 'git log --oneline', 'gh run list', 'gh pr view 1', 'git commit -m "push the button"']) {
     assert.equal(bash(h, c), null, c);
   }
@@ -195,11 +215,29 @@ test('共有のリポジトリの push は、ほかのコマンドとつなげ�
     'git -C ../agentic-coding-notes commit -m x && git -C ../agentic-coding-notes push',
     'git -C ../JSVisualizer-multilang push origin multilang-x && echo done',
   ]) assert.equal(bash(h, c), 'deny', c);
-  for (const c of ['git -C ../agentic-coding-notes push', 'cd ../agentic-coding-notes && git push']) {
+  // push だけで、確かめたコミットを名指ししたもの・タグは、出ていくコミットを見せて確かめる
+  for (const c of ['git -C ../agentic-coding-notes push origin 37c160b:main', 'cd ../agentic-coding-notes && git push origin c88ac9d7:refs/heads/main',
+    'git -C ../JSVisualizer-multilang push origin refs/tags/multilang-x', 'git -C ../JSVisualizer-multilang push --tags']) {
     assert.equal(bash(h, c), 'ask', c);
   }
+  // 名前だけのタグは、行き先にそのタグがあるときだけ通す（テストの中で作ったリポジトリ。兄弟のリポジトリに頼らない）
+  assert.equal(bash(h, 'git -C ../JSVisualizer-multilang push origin multilang-2026.12.07.3', TAGGED), 'ask');
+  assert.equal(bash(h, 'git -C ../JSVisualizer-multilang push origin multilang-no-such-tag', TAGGED), 'deny');
   // このリポジトリの push は、これまでどおり確かめるだけ（つないでもよい）
   assert.equal(bash(h, 'git push 2>&1 | tail -1'), 'ask');
+});
+
+test('HAR-040：共有のリポジトリのブランチの push は、確かめたコミットを名指しする（確かめたあとに足されたコミットを出さない）', () => {
+  const h = 'command-guard.py';
+  for (const c of [
+    // 2026-12-08 に実行したもの：一覧を見せて許可を取ったあと、push までに別のセッションが 37c160b を足し、それも出ていった
+    'git -C /home/tanaka/projects/agentic-coding-notes push',
+    'cd ../agentic-coding-notes && git push',
+    'git -C ../agentic-coding-notes push origin main',
+    'git -C ../agentic-coding-notes push origin HEAD:main',
+    'git -C ../JSVisualizer-multilang push origin feature/multilang',
+    'git -C ../agentic-coding-notes push origin 37c160b:main main',
+  ]) assert.equal(bash(h, c), 'deny', c);
 });
 
 test('リポジトリと一時ディレクトリの外の rm -r は、利用者に確かめる', () => {
@@ -256,8 +294,7 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
 
 // ── コミット・タグの前の印（docs/harness-plan.md 3-3〜3-5） ──
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { writeStamp } from '../scripts/harness-stamp.mjs';
 
 test('コミットの前に、変えたものに応じて coverage:check・test:dom の印を求める', (t) => {

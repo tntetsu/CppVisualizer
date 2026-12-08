@@ -7,7 +7,7 @@
                         pgrep -fa で番号を確かめ、kill <番号> で止める。pgrep -f の結果をそのまま kill に渡す形も止める（HAR-034）
     while・until の条件の pgrep -f … 待っているシェル自身（文面に同じ文字列を含む）に当たり、いつまでも抜けない
                         （GoVisualizer の HAR-009、台帳 XR-022。HAR-034）。run_in_background で流して終わりの知らせを待つ
-    このリポジトリの外での git push を、ほかのコマンドとつなぐこと（HAR-032）
+    このリポジトリの外での git push を、ほかのコマンドとつなぐこと（HAR-032）・ブランチをコミットで名指ししないこと（HAR-040）
                       … 共有のリポジトリには、ほかのセッションのまだ push していないコミットもある。出ていくコミットを
                         確かめてから、push だけのコマンドで行う（確かめるときは、出ていくコミットの一覧を見せる）
     このリポジトリの外での git add -A・git add .・git add <ディレクトリ>・git commit -a
@@ -178,11 +178,33 @@ def push_in_other_repo(command, cwd):
     """このリポジトリの外での git push（HAR-032）。(行き先, ほかのコマンドとつないでいるか) を返す。なければ None。
     共有のリポジトリには、ほかのセッションがコミットして、まだ push していないコミットもある。push に出ていく
     コミットを確かめずに、ほかのセッションのコミットまで push した（2026-12-02）"""
-    pushes = [(t, seg) for t, sub, _a, seg in git_in_other_repos(command, cwd) if sub == "push"]
+    pushes = [(t, seg, a) for t, sub, a, seg in git_in_other_repos(command, cwd) if sub == "push"]
     if not pushes:
         return None
     others = [seg for seg, words in segments(command) if words[0] != "cd" and seg not in {p[1] for p in pushes}]
-    return pushes[0][0], bool(others)
+    return pushes[0][0], bool(others), pushes[0][2]
+
+
+def unpinned_branch_push(target, args):
+    """共有のリポジトリで、ブランチをコミットで名指ししない push（HAR-040）。
+    出ていくコミットを利用者に確かめたあと、push までの間に別のセッションがコミットを足すと、それも出ていく
+    （2026-12-08）。`git push origin <コミット>:<ブランチ>` なら、名指ししたコミットまでしか出ない。
+    タグの push（名前がタグ・refs/tags/・--tags）は中身が変わらないので通す"""
+    if "--tags" in args:
+        return False
+    rest = [a for a in args if not a.startswith("-")]
+    refspecs = rest[1:]   # 最初は行き先（origin）
+    if not refspecs:
+        return True       # 今のブランチを、その時の先頭まで出す
+    for r in refspecs:
+        src = r.lstrip("+").split(":")[0]
+        if ":" in r and re.fullmatch(r"[0-9a-f]{7,40}", src):
+            continue
+        if r.startswith("refs/tags/") or (":" not in r and subprocess.run(
+                ["git", "-C", target, "rev-parse", "-q", "--verify", f"refs/tags/{r}"], capture_output=True).returncode == 0):
+            continue
+        return True
+    return False
 
 
 def outgoing_commits(target):
@@ -261,6 +283,13 @@ def main():
                        "ほかのセッションのまだ push していないコミットもあります。先に git -C <リポジトリ> log --oneline @{u}..HEAD "
                        "で出ていくコミットを確かめ、自分のものだけのときに、push だけのコマンドで実行してください（HAR-032。"
                        ".claude/hooks/command-guard.py が止めています）。")
+        return
+    if other_push and unpinned_branch_push(other_push[0], other_push[2]):
+        head = subprocess.run(["git", "-C", other_push[0], "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+        decide("deny", "共有のリポジトリのブランチの push は、確かめたコミットを名指ししてください："
+                       f"git -C {other_push[0]} push origin <確かめた先頭のコミット>:main（今の先頭は {head or '?'}）。"
+                       "名指ししないと、確かめたあとに別のセッションが足したコミットまで出ていきます（HAR-040）。"
+                       "名指しの前に、git -C <リポジトリ> log --oneline @{u}..HEAD の一覧を利用者に見せて確かめてください")
         return
     if other_push:
         commits = outgoing_commits(other_push[0])
