@@ -86,5 +86,5 @@ int sum(int n, ...) {
   - `src/lib/to-json.js`：`typeName` が `va_list` を返す
 - 比べる道具：`tests/tools/gcc-oracle.js` の `gccWarnings` に、目的のファイルまで作る形を足した。gdb との比較の両側で、`...` と `va_list` を外した
 - 画面の部品（JSVisualizer）は変えていない。`...` は配列の箱、`va_list` はポインタなので、今の画面のまま表示される。サンプルは足していないので、test:dom の表示は変わらない
-- インタープリター単体：`<stdarg.h>` が使えるヘッダーになった（C17 の 29 個のうち 10 個）。Known Limitations の「可変長引数の関数」の行を、「まだ」のもの（C++・`vprintf`・`va_list` の引数）に書き換えた。版は上げていない（出すかは別に決める）
+- インタープリター単体：`<stdarg.h>` が使えるヘッダーになった（C17 の 29 個のうち 10 個）。Known Limitations の「可変長引数の関数」の行を、「まだ」のもの（C++・`vprintf`・`va_list` の引数）に書き換えた。0.1.2 として出す（田中さんが「push して 0.1.2 も出してください」と決めた）
 - ADR-030 の決定 2 のうち、C の `...` は、この ADR で置き換えた（C++ は ADR-030 のまま）

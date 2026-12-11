@@ -1,7 +1,7 @@
 /**
  * c-interpreter.js — インタープリター単体の配布物（c-interpreter）の入口（ADR-028）。プログラムを C として読む
  *
- *   import { run } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
+ *   import { run } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.2.js';
  *   const result = run(source);
  *   result.status   // 'ok'・'syntax-error'・'runtime-error'・'step-limit'・'internal-error'
  *   result.output   // 出力の行

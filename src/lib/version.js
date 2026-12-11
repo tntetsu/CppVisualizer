@@ -5,4 +5,4 @@
  * 前と合わない形に変えたら MINOR、形は同じで同じプログラムのトレースの中身が変わったら PATCH を上げ、
  * docs/library.md の「変更の記録」に書く。
  */
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';

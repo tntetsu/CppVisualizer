@@ -70,7 +70,7 @@ Not supported yet: multiple inheritance, template specialization, non-type templ
 The engine behind the site is also shipped as standalone C and C++ interpreters (0.x; the trace format may change). They run C and C++ in the browser alone and return the execution (the trace) one expression evaluation at a time, for your own visualizer, auto-grader or learning-log analysis. Undefined behavior comes back as an error with its kind, so mistakes that "happen to work" can be told apart.
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.2.js';
 
 const result = run(`#include <stdio.h>
 int main(void) {
@@ -86,7 +86,7 @@ result.trace;    // array of events (start and end of each expression and statem
 const dbg = createDebugger(result);   // step through by the same "human" units as the site
 ```
 
-For C++ use `cpp-interpreter-0.1.1.js` (same API). There is also a Node CLI (`node c-interpreter-cli-0.1.1.mjs main.c --trace out.json`). The API, trace format, value JSON (a pointer is the box it points into and the position), Known Limitations and versioning are in [docs/library.en.md](docs/library.en.md); a minimal example is [lib/example.html](lib/example.html).
+For C++ use `cpp-interpreter-0.1.2.js` (same API). There is also a Node CLI (`node c-interpreter-cli-0.1.2.mjs main.c --trace out.json`). The API, trace format, value JSON (a pointer is the box it points into and the position), Known Limitations and versioning are in [docs/library.en.md](docs/library.en.md); a minimal example is [lib/example.html](lib/example.html).
 
 ## Running locally
 

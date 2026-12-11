@@ -71,7 +71,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 画面と同じエンジンを、C・C++ のインタープリター単体としても配っている（0.x。トレースの形式は変わりうる）。ブラウザだけで C・C++ を実行し、実行の過程（トレース）を式の評価の単位で受け取れるので、自分の可視化・自動採点・学習ログの分析に組み込める。未定義動作は種類つきのエラーで返すので、「たまたま動く」誤りも見分けられる。
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.2.js';
 
 const result = run(`#include <stdio.h>
 int main(void) {
@@ -87,7 +87,7 @@ result.trace;    // イベントの配列（式・文の評価の始めと終わ
 const dbg = createDebugger(result);   // 画面と同じ「人」の単位のステップ実行
 ```
 
-C++ は `cpp-interpreter-0.1.1.js`（API は同じ）。Node の CLI（`node c-interpreter-cli-0.1.1.mjs main.c --trace out.json`）もある。API・トレースの形式・値の JSON の形（ポインタは指す箱と位置）・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
+C++ は `cpp-interpreter-0.1.2.js`（API は同じ）。Node の CLI（`node c-interpreter-cli-0.1.2.mjs main.c --trace out.json`）もある。API・トレースの形式・値の JSON の形（ポインタは指す箱と位置）・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
 
 ## 動かし方
 
