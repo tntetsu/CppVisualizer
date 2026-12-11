@@ -11,7 +11,7 @@
  * - 画面の言語プロファイル（src/lang/）は読み込まない（BigInt.prototype を書き換えるため。ADR-028 決定 8）
  */
 import { CChar, UNINIT, isPtr, isCppString, isCppMap, decodeBytes, pointee } from '../engine/memory.js';
-import { typeName as engineTypeName, ptr } from '../engine/types.js';
+import { typeName as engineTypeName, ptr, VA_SLOT } from '../engine/types.js';
 import { charLiteral, pointerText } from '../engine/show.js';
 
 const isBox = (v) => (Array.isArray(v) && !!v.__c) || v?.__type__ === 'CStruct' || isCppMap(v);
@@ -175,6 +175,7 @@ export function typeName(value) {
   if (typeof value === 'number' || typeof value === 'bigint') return null;
   if (value instanceof CChar) return 'char';
   if (isCppString(value)) return 'string';
+  if (isPtr(value) && value.to === VA_SLOT) return 'va_list';   // 可変長引数の ... を指す va_list（ADR-031）
   if (isPtr(value)) return value.to ? engineTypeName(ptr(value.to)) : null;
   switch (kindOf(value)) {
     case 'CRef': return value.to ? `${engineTypeName(value.to)} &` : null;

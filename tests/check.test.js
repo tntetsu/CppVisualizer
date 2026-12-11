@@ -50,7 +50,8 @@ for (const [f, src] of cFiles('tests/stricter')) {
     assert.equal(runGcc(src).compileError, null);
     const e = err(src);
     assert.ok(['SyntaxError', 'CompileError'].includes(e.name), e.message);
-    const warnings = gccWarnings(src, ['-Wall', '-pedantic']);
+    // <stdarg.h> の警告（va_start・va_arg）は、目的のファイルまで作ったときだけ出る（ADR-031）
+    const warnings = gccWarnings(src, ['-Wall', '-pedantic'], { compile: /<stdarg\.h>/.test(src) });
     assert.ok(warnings.some(w => w.line === e.line && w.message === e.gcc),
       `エンジン: ${e.line}行目 ${e.gcc}\ngcc の警告:\n${warnings.map(w => `  ${w.line}行目 ${w.message}`).join('\n')}`);
   });

@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-030 -->
+<!-- 反映済み: ADR-031 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -53,7 +53,7 @@ Stepping (four granularities — Expr, Human, Stmt, Func — forward and back) a
 **C** (C17):
 `int`, `long`, `short`, `char`, `unsigned`, `double`, `float`, `bool`, arrays (1-D and 2-D), pointers (including pointers to pointers), structs (`typedef`), `enum`, `const`, `if`, `while`, `do`/`while`, `for`, `switch`, functions (pass by value and by pointer, arrays and structs as arguments, recursion, prototypes, `static` variables), global variables, `#include <…>` and `#define`. Library: `printf`, `scanf`, `puts`, `fgets`, `sprintf`; `malloc`, `calloc`, `realloc`, `free`; the main functions of `string.h`, `math.h` and `ctype.h`; `rand` (same sequence as real glibc).
 
-Pointers to functions, `qsort` and `bsearch` (the comparison function is called in the same order as real glibc) are also supported.
+Pointers to functions, `qsort` and `bsearch` (the comparison function is called in the same order as real glibc), and variadic functions (`int sum(int n, ...)` with `<stdarg.h>`; the values passed are shown as `...`, and a `va_list` points to the next value to read) are also supported.
 
 Not supported yet: casts to pointer-to-function types, pointers to arrays, variable-length arrays, `union`, bit-fields, `goto`, file input/output.
 

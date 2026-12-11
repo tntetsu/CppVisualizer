@@ -791,7 +791,7 @@
     "setjmp.h": "unsupported",
     "signal.h": "unsupported",
     "stdalign.h": "unsupported",
-    "stdarg.h": "unsupported",
+    "stdarg.h": "supported",
     "stdatomic.h": "unsupported",
     "stdbool.h": "supported",
     "stddef.h": "supported",
@@ -1012,6 +1012,12 @@
       "truncf",
       "truncl"
      ],
+     "undeclared": [],
+     "internal-error": []
+    },
+    "stdarg.h": {
+     "supported": [],
+     "unsupported": [],
      "undeclared": [],
      "internal-error": []
     },

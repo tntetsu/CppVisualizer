@@ -10,6 +10,9 @@ import { runC, CDebugger } from '../src/engine/c-debugger.js';
 /** main の本体だけを書く */
 const prog = (body, pre = '') => `#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n${pre}\nint main(void) {\n${body}\n    return 0;\n}\n`;
 
+/** 可変長引数の関数 f（本体は 7 行目から）を main から f(call) と呼ぶ（ADR-031） */
+const vaProg = (fnBody, call, ret = 'int') => prog(`    f(${call});`, `#include <stdarg.h>\n${ret} f(int n, ...) {\n    va_list ap;\n${fnBody}\n}`);
+
 function ub(src) {
   try {
     runC(src);
@@ -58,6 +61,20 @@ const cases = [
   ['値を入れていない文字の入った文字列', prog('    char s[4];\n    s[0] = \'a\';\n    printf("%s\\n", s);'), 'uninit', 8],
   ['ブロックが終わった配列', prog('    int *p;\n    {\n        int a[2] = {1, 2};\n        p = a;\n    }\n    printf("%d\\n", *p);'), 'dangling', 11],
   ['値を返さずに終わった関数の値を使う', prog('    int x = f(1);', 'int f(int n) {\n    if (n > 5) return 1;\n}'), 'missing-return', 6],
+  // 可変長引数（ADR-031）：f の本体は 7 行目から
+  ['va_arg で渡された数より多く読む', vaProg('    va_start(ap, n);\n    int s = va_arg(ap, int) + va_arg(ap, int);\n    va_end(ap);\n    return s;', '1, 5'), 'out-of-bounds', 8],
+  ['int を va_arg で long として読む', vaProg('    va_start(ap, n);\n    long x = va_arg(ap, long);\n    va_end(ap);\n    return (int)x;', '1, 5'), 'other', 8],
+  ['double を va_arg で int として読む', vaProg('    va_start(ap, n);\n    int x = va_arg(ap, int);\n    va_end(ap);\n    return x;', '1, 2.5'), 'other', 8],
+  ['負の int を va_arg で unsigned として読む', vaProg('    va_start(ap, n);\n    unsigned x = va_arg(ap, unsigned);\n    va_end(ap);\n    return (int)x;', '1, -1'), 'other', 8],
+  ['int を va_arg で unsigned char として読む', vaProg('    va_start(ap, n);\n    unsigned char c = va_arg(ap, unsigned char);\n    va_end(ap);\n    return c;', '1, 65'), 'other', 8],
+  ['va_end をせずに return する', vaProg('    va_start(ap, n);\n    return va_arg(ap, int);', '1, 5'), 'other', 8],
+  ['va_end をせずに関数の終わりまで来る', vaProg('    va_start(ap, n);', '1, 5', 'void'), 'other', 8],
+  ['va_start の前に va_arg', vaProg('    return va_arg(ap, int);', '1, 5'), 'uninit', 7],
+  ['va_end の後に va_arg', vaProg('    va_start(ap, n);\n    va_end(ap);\n    return va_arg(ap, int);', '1, 5'), 'uninit', 9],
+  ['va_start をせずに va_end', vaProg('    va_end(ap);\n    return 0;', '1'), 'uninit', 7],
+  ['va_end をせずに 2 度目の va_start', vaProg('    va_start(ap, n);\n    va_start(ap, n);\n    va_end(ap);\n    return 0;', '1'), 'other', 8],
+  ['始めていない va_list を va_copy で写す', vaProg('    va_list bp;\n    va_copy(bp, ap);\n    va_end(bp);\n    return 0;', '1'), 'uninit', 8],
+  ['始めたままの va_list に va_copy で写す', vaProg('    va_list bp;\n    va_start(ap, n);\n    va_start(bp, n);\n    va_copy(bp, ap);\n    va_end(ap);\n    va_end(bp);\n    return 0;', '1'), 'other', 10],
 ];
 
 // C++（ADR-009 の追記 5a）：new と delete の組・二重の delete・delete したあとの使用・参照の先

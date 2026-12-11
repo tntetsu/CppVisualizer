@@ -94,6 +94,8 @@ export function stateChanges(trace) {
     // ラムダ式（Phase 6b）：キャプチャした変数は比べない（gdb ではクロージャ __closure の中にある）。ラムダ式の値の変数も比べない
     for (const k of frame.captureNames ?? []) delete vars[k];
     for (const k of Object.keys(vars)) if (vars[k]?.__type__ === 'CClosure') delete vars[k];
+    // 可変長引数（ADR-031）：... の箱（gdb にはない）と va_list（中身は処理系の作り。gdb の側も比べない）は比べない
+    for (const k of Object.keys(vars)) if (k === '...' || frame.varTypes?.[k] === 'va_list') delete vars[k];
     const fname = frame.lambda ? 'lambda' : frame.name;   // gdb の main()::{lambda(int, int)#1}::operator() を lambda と読む
     const old = prev.get(key) ?? {};
     const cur = { ...old };

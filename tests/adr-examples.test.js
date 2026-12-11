@@ -1223,7 +1223,8 @@ test('ADR-030 例 2：auto it = v.begin();・std::out_of_range e("bad");・FILE 
   assert.equal(unsupportedOf(cppError(sbProg('    vector<int> v = {3, 1};\n    auto it = v.begin();'))), 'storing an iterator in a variable is not supported yet');
   assert.equal(unsupportedOf(cppError(sbProg('    std::out_of_range e("bad");', '#include <stdexcept>'))), 'an exception object as a variable is not supported yet');
   assert.equal(unsupportedOf(runError(prog('    FILE *fp = fopen("a.txt", "r");'))), 'file input/output (FILE) is not supported yet');
-  assert.equal(unsupportedOf(runError('#include <stdio.h>\nint sum(int n, ...) {\n    return n;\n}\nint main(void) {\n    return sum(1, 2);\n}\n')), 'defining a variadic function is not supported yet');
+  // 可変長引数の関数を書くこと：C は ADR-031 で動くようにした。C++ はまだ
+  assert.equal(unsupportedOf(cppError('#include <cstdio>\nint sum(int n, ...) {\n    return n;\n}\nint main() {\n    return sum(1, 2);\n}\n')), 'defining a variadic function is not supported yet');
   assert.equal(unsupportedOf(cppError(sbProg('', 'template <typename... T>\nvoid f(T... xs) {\n}'))), 'variadic templates are not supported yet');
   // 使える形は変わらない：sort(v.begin(), v.end())・throw out_of_range("…")・catch
   assert.equal(cppOut(sbProg('    vector<int> v = {3, 1};\n    sort(v.begin(), v.end());\n    try {\n        throw out_of_range("bad");\n    } catch (out_of_range &e) {\n        cout << v[0] << e.what() << endl;\n    }', '#include <algorithm>\n#include <stdexcept>')), '1bad\n');
@@ -1234,3 +1235,101 @@ test('ADR-030 例 3：for (auto &p : m) の p.first = …（map のキーの書�
   assert.equal(cppError(sbProg('    map<string, int> m;\n    for (auto &p : m) {\n        p.first = "b";\n    }')).gcc, "no match for 'operator=' (operand types are 'const std::__cxx11::basic_string<char>' and 'const char [2]')");
   assert.equal(cppOut(sbProg('    map<string, int> m;\n    m["a"] = 1;\n    for (auto &p : m) {\n        p.second = 5;\n    }\n    cout << m["a"] << endl;')), '5\n');
 });
+
+// ── ADR-031：C の可変長引数（<stdarg.h>） ──
+/** 可変長引数の関数 sum と、それを呼ぶ main */
+const VA_SUM = '#include <stdio.h>\n#include <stdarg.h>\n\nint sum(int n, ...) {\n    va_list ap;\n    va_start(ap, n);\n    int s = 0;\n    for (int i = 0; i < n; i++) {\n        s += va_arg(ap, int);\n    }\n    va_end(ap);\n    return s;\n}\n\nint main(void) {\n    int total = sum(3, 10, 20, 30);\n    printf("%d\\n", total);\n    return 0;\n}\n';
+const vaFn = (ret, params, body, call, pre = '') => `#include <stdio.h>\n#include <stdarg.h>\n${pre}${ret} f(${params}) {\n    va_list ap;\n${body}\n}\nint main(void) {\n${call}\n    return 0;\n}\n`;
+
+test('ADR-031 例 1：可変長引数の関数（int sum(int n, ...)）を書いて呼べる（gcc と同じ出力）', () => {
+  assert.equal(stdout(VA_SUM), '60\n');
+  // double・文字列・格上げ（char → int、float → double）・va_copy・関数へのポインタ越しの呼び出し
+  assert.equal(stdout(vaFn('double', 'int n, ...', '    va_start(ap, n);\n    double s = 0;\n    for (int i = 0; i < n; i++) {\n        s += va_arg(ap, double);\n    }\n    va_end(ap);\n    return s;',
+    '    float x = 1.5f;\n    printf("%.1f\\n", f(2, 2.0, x));')), '3.5\n');
+  assert.equal(stdout(vaFn('void', 'const char *a, ...', '    va_start(ap, a);\n    char *b = va_arg(ap, char *);\n    int c = va_arg(ap, int);\n    va_end(ap);\n    printf("%s %s %c\\n", a, b, c);',
+    '    char ch = \'!\';\n    f("hello", "world", ch);')), 'hello world !\n');
+  assert.equal(stdout(vaFn('int', 'int n, ...', '    va_list bp;\n    va_start(ap, n);\n    va_copy(bp, ap);\n    int a = va_arg(ap, int);\n    int b = va_arg(bp, int);\n    va_end(bp);\n    va_end(ap);\n    return a + b;',
+    '    int (*p)(int, ...) = f;\n    printf("%d\\n", p(1, 21));')), '42\n');
+  // 符号だけが違う整数（値が両方に入る）・void * と char * は読める（C17 7.16.1.1）
+  assert.equal(stdout(vaFn('void', 'int n, ...', '    va_start(ap, n);\n    unsigned u = va_arg(ap, unsigned);\n    void *v = va_arg(ap, void *);\n    va_end(ap);\n    printf("%u %s\\n", u, (char *)v);',
+    '    f(2, 5, "abc");')), '5 abc\n');
+});
+
+test('ADR-031 例 2：画面では、呼ばれた関数のフレームに ... の箱（渡された値）が見え、va_list はその次に読む要素を指す', () => {
+  // 止まった時点の値は、その行を実行した後のもの
+  const stops = stopsWithVars(VA_SUM).filter(x => x.fn === 'sum');
+  const last = (line) => stops.filter(x => x.line === line).at(-1).vars;
+  // 関数に入ったところから ... が見える（引数と同じ）。宣言した ap は、va_start の前は ?
+  assert.deepEqual(stops[0].vars, { n: '3', '...': '10,20,30' });
+  assert.equal(last(5).ap, '?');
+  assert.equal(last(6).ap, '&...[0]');   // va_start：... の先頭
+  // va_arg のたびに次の要素へ。最後は ... の 1 つ先
+  assert.equal(stops.filter(x => x.line === 9).map(x => x.vars.ap).join(' '), '&...[1] &...[2] &...[3]');
+  assert.equal(last(11).ap, '?');   // va_end の後は使えない（?）
+  // メモリのビュー：... は配列の箱（フレームの中）。ap は次に読むマスへの矢印。配列のビュー：... のマスの下に ap の印
+  const dbg = new CDebugger(VA_SUM);
+  let ev;
+  while (!dbg.humanStep().done) {
+    ev = dbg.getCurrentEvent();
+    if (ev.loc.line === 9 && vm.literal(ev.frameEnvs.at(-1).ap) === '&...[1]') break;
+  }
+  const v = ev.frameEnvs.at(-1);
+  assert.deepEqual(v['...'].map(x => vm.literal(x)), ['10', '20', '30']);
+  assert.equal(vm.inFrame(v['...']), true);
+  assert.deepEqual(vm.pointer(v.ap), { target: v['...'], key: 1 });
+  assert.deepEqual(vm.arrayView(v.ap), { array: v['...'], index: 1 });
+  // 変数のビューの型の欄：渡された値の型の並び
+  assert.equal(ev.callStack.at(-1).varTypes['...'], 'int, int, int');
+  assert.equal(ev.callStack.at(-1).varTypes.ap, 'va_list');
+});
+
+test('ADR-031 例 3：va_arg・va_start・va_end の使い方の誤り（未定義動作）を止めて説明する', () => {
+  const ub = (src) => runError(src).cause;
+  const over = ub(vaFn('int', 'int n, ...', '    va_start(ap, n);\n    int a = va_arg(ap, int);\n    int b = va_arg(ap, int);\n    va_end(ap);\n    return a + b;', '    f(1, 5);'));
+  assert.equal(over.kind, 'out-of-bounds');
+  assert.match(over.message, /va_arg で 2 個目の値を読もうとしましたが、\.\.\. に渡された値は 1 個です/);
+  assert.equal(over.english, 'va_arg reads argument 2, but only 1 variadic argument was passed');
+  const type = ub(vaFn('int', 'int n, ...', '    va_start(ap, n);\n    int a = va_arg(ap, int);\n    va_end(ap);\n    return a;', '    f(1, 2.5);'));
+  assert.equal(type.kind, 'other');
+  assert.match(type.message, /\.\.\. の 1 個目に渡された値は double ですが、va_arg で int として読もうとしました/);
+  const small = ub(vaFn('int', 'int n, ...', '    va_start(ap, n);\n    unsigned char c = va_arg(ap, unsigned char);\n    va_end(ap);\n    return c;', '    f(1, 65);'));
+  assert.match(small.message, /unsigned char の値は \.\.\. に渡すと int になるので、va_arg には int を書きます/);
+  const noEnd = ub(vaFn('int', 'int n, ...', '    va_start(ap, n);\n    return va_arg(ap, int);', '    f(1, 5);'));
+  assert.equal(noEnd.english, "function 'f' returns without va_end on 'ap'");
+  assert.equal(noEnd.loc.line, 6);
+  const before = ub(vaFn('int', 'int n, ...', '    return va_arg(ap, int);', '    f(1, 5);'));
+  assert.equal(before.kind, 'uninit');
+  assert.equal(before.english, "va_list 'ap' used without va_start");
+});
+
+test('ADR-031 例 4：書き方の誤りは gcc と同じ文面で止める', () => {
+  assert.equal(runError(vaFn('int', 'int n', '    va_start(ap, n);\n    va_end(ap);\n    return n;', '    f(1);')).gcc, "'va_start' used in function with fixed arguments");
+  assert.equal(runError(vaFn('int', 'int a, int b, ...', '    va_start(ap, a);\n    va_end(ap);\n    return a;', '    f(1, 2);')).gcc, "second parameter of 'va_start' not last named argument");
+  assert.equal(runError(vaFn('int', 'int n, ...', '    va_start(ap, n);\n    char c = va_arg(ap, char);\n    va_end(ap);\n    return c;', '    f(1, 2);')).gcc, "'char' is promoted to 'int' when passed through '...'");
+  assert.equal(runError(vaFn('int', 'int n, ...', '    va_list bp;\n    va_start(ap, n);\n    bp = ap;\n    va_end(ap);\n    return n;', '    f(1, 2);')).gcc, 'assignment to expression with array type');
+  assert.equal(runError('#include <stdio.h>\nint f(...) {\n    return 0;\n}\nint main(void) {\n    return f(1);\n}\n').gcc, "ISO C requires a named argument before '...' before C2X");
+});
+
+test('ADR-031 例 5：まだ対応していないもの（C++ の可変長引数・vprintf・va_list を受け取る関数・構造体を ... に渡す）', () => {
+  assert.equal(unsupportedOf(runError(vaFn('void', 'const char *fmt, ...', '    va_start(ap, fmt);\n    vprintf(fmt, ap);\n    va_end(ap);', '    f("%d\\n", 1);'))), "the standard library function 'vprintf' is not supported yet");
+  assert.equal(unsupportedOf(runError('#include <stdarg.h>\nint first(va_list ap) {\n    return va_arg(ap, int);\n}\nint main(void) {\n    return 0;\n}\n')), 'a function taking or returning a va_list is not supported yet');
+  assert.equal(unsupportedOf(runError(vaFn('int', 'int n, ...', '    return n;', '    struct P p = {1};\n    f(1, p);', 'struct P {\n    int x;\n};\n'))), 'passing a struct as a variadic argument is not supported yet');
+  assert.equal(unsupportedOf(cppError('#include <cstdarg>\nint main() {\n    return 0;\n}\n')), 'the header <cstdarg> is not supported yet');
+});
+
+test('ADR-031 例 6：インタープリター単体の JSON では、... は配列、va_list はその要素を指すポインタ（typeName は va_list）', async () => {
+  const C = await import('../src/lib/c-interpreter.js');
+  const r = C.run(VA_SUM);
+  assert.equal(r.status, 'ok');
+  const dbg = new CDebugger(VA_SUM);
+  let ev;
+  while (!dbg.humanStep().done) { ev = dbg.getCurrentEvent(); if (ev.loc.line === 6) break; }
+  const v = ev.frameEnvs.at(-1);
+  assert.equal(C.typeName(v.ap), 'va_list');
+  assert.equal(C.repr(v.ap), '&...[0]');
+  const j = C.toJSON(v['...']);
+  assert.equal(j.type, 'array');
+  assert.deepEqual(j.items, [10, 20, 30]);
+  assert.equal(C.toJSON(v.ap).type, 'pointer');
+});
+

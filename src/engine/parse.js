@@ -54,7 +54,9 @@ const HEADER_MACROS = {
   'math.h': { M_PI: '3.14159265358979323846', M_E: '2.7182818284590452354', INFINITY: '(1.0 / 0.0)', NAN: '(0.0 / 0.0)' },
 };
 /** 対応している標準のヘッダー */
-export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h']);
+/** #include <stdarg.h> の行（ADR-031。structure.js も使う） */
+export const STDARG_INCLUDE = /^[ \t]*#[ \t]*include[ \t]*<stdarg\.h>/m;
+export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h', 'stdarg.h']);
 /**
  * C++ で対応しているヘッダー（ADR-009）。C のヘッダーの C++ の名前（<cstdio>）は、C のヘッダーと同じ関数・マクロにする。
  * C++ では NULL は 0（void * から別のポインタへは、暗黙に変換できないので）
@@ -141,6 +143,7 @@ class Ctx {
 
   include(header) {
     this.includes.add(header);
+    if (header === 'stdarg.h') this.typedefs.set('va_list', T.valist);   // 可変長引数（ADR-031）
     for (const [k, v] of Object.entries(HEADER_MACROS[header] ?? {})) {
       if (this.macros.has(k)) continue;
       // C++ では NULL は 0（void * は別のポインタに暗黙に変換できない）。bool・true・false は言語の語
@@ -395,6 +398,8 @@ class ExprParser {
     const tk = this.next();
     switch (tk.t) {
       case 'id':
+        // va_arg(ap, int)：2 つ目は型（<stdarg.h> のマクロ。ADR-031）。呼び出しの形にして、型を vaType に持たせる
+        if (tk.v === 'va_arg' && this.ctx.lang === 'c' && this.ctx.includes.has('stdarg.h') && this.at('(')) return this.vaArg(tk);
         // テンプレート（ADR-018）：Stack<int>()・Stack<int>{…}（作る式）、maxOf<double>(…)（型引数を書いた呼び出し）
         if (this.ctx.lang === 'cpp' && this.at('<') && this.ctx.classTemplates.has(tk.v)) {
           const type = this.ctx.converter.instantiateClass(tk.v, this.typeArgList(), tk.from);
@@ -622,6 +627,34 @@ class ExprParser {
     const ctype = cands.find(fits);
     if (!ctype) throw this.ctx.syntaxError(`整数の定数 ${raw} が大きすぎます`, tk.from, 'integer constant is too large for its type');
     return this.node('Literal', tk.from, tk.to, { value: isWide(ctype) ? big : Number(big), raw, ctype });
+  }
+
+  /**
+   * va_arg(ap, 型)（ADR-031）。引数の数の誤りは、gcc の前処理（マクロの展開）と同じ文面で、閉じかっこの所で知らせる
+   */
+  vaArg(tk) {
+    const callee = this.node('Identifier', tk.from, tk.to, { name: 'va_arg' });
+    this.next();   // (
+    const args = this.at(')') ? [] : [this.parseExpr(2)];
+    if (!this.at(',')) {
+      throw this.ctx.syntaxError('va_arg には、va_list の変数と、読む値の型の 2 つを書きます（va_arg(ap, int)）', this.posHere(),
+        `macro "va_arg" requires 2 arguments, but only 1 given`);
+    }
+    this.next();
+    const typeAt = this.posHere();
+    const vaType = this.parseTypeName();
+    if (this.at(',')) {
+      let n = 2, depth = 0;
+      for (; this.peek() && !(depth === 0 && this.at(')')); this.next()) {
+        if (this.at('(')) depth++;
+        else if (this.at(')')) depth--;
+        else if (depth === 0 && this.at(',')) n++;
+      }
+      throw this.ctx.syntaxError('va_arg には、va_list の変数と、読む値の型の 2 つを書きます（va_arg(ap, int)）', this.posHere(),
+        `macro "va_arg" passed ${n} arguments, but takes just 2`);
+    }
+    const close = this.expect(')');
+    return this.node('CallExpression', tk.from, close.to, { callee, arguments: args, vaType, vaTypeLoc: this.ctx.pm.loc(typeAt) });
   }
 
   /** 型の名前（キャスト・sizeof の中）：int・unsigned long・struct Node *・int [3]・char ** */
@@ -926,16 +959,28 @@ function isArrayBraceDef(n) {
 }
 
 /**
+ * va_arg(ap, char *) の型を、同じ長さの名前（______）に見せかける（ADR-031）。@lezer/cpp は呼び出しの引数に型を読めず、
+ * int x = va_arg(ap, int); の宣言を誤りとする。木からは位置だけを使い、式は元のソースから読み直す（ADR-001）ので、意味は変わらない
+ */
+function maskVaArgTypes(src) {
+  if (!STDARG_INCLUDE.test(src)) return src;
+  return src.replace(/\bva_arg(\s*\((?:[^(),]|\([^()]*\))*,)([^(),;]*)\)/g,
+    (m, head, type) => `va_arg${head}${type.replace(/\S(?:.*\S)?/, (t) => '_'.repeat(t.length))})`);
+}
+
+/**
  * C のソースを読み、AST を返す。
  * @param {string} source
  * @param {{lang?: 'c'|'cpp'}} [opts]
  * @throws {CSyntaxError}
  */
 export function parse(source, { lang = 'c' } = {}) {
-  const masked = lang === 'c' ? maskCppKeywords(source) : source;
+  const masked = lang === 'c' ? maskVaArgTypes(maskCppKeywords(source)) : source;
   const cppTree = cppParser.parse(masked);
   const pm = positionMapper(source);
   const ctx = new Ctx(source, pm, lang);
+  // <stdarg.h>（ADR-031）：lezer は va_arg(ap, int) の型を誤りと読むので、文を読み直す前（下の diagnoseStatement）に va_list と va_arg を知らせる
+  if (lang === 'c' && STDARG_INCLUDE.test(source)) ctx.include('stdarg.h');
 
   // 字句の誤り（閉じていない文字列など）を先に見る（`@lezer/cpp` はその先を誤って読むので）
   try { tokenize(source); } catch (e) {
@@ -1740,6 +1785,10 @@ class Converter {
     const params = [];
     // lezer は C の (int n, ...) の ... を木に入れないことがあるので、( ) の中の字も見る（台帳 XR-052）
     let variadic = /,\s*\.\.\.\s*\)$/.test(text(ctx, plist));
+    // int f(...)：C17 では、... の前に名前のある引数が要る（gcc は -pedantic で警告。C23 からは書ける。ADR-031）
+    if (ctx.lang === 'c' && /^\(\s*\.\.\.\s*\)$/.test(text(ctx, plist))) {
+      throw ctx.syntaxError('... の前には、名前のある引数が 1 つ以上要ります（int f(int n, ...)）', plist.from + text(ctx, plist).indexOf('.'), "ISO C requires a named argument before '...' before C2X");
+    }
     const ps = kids(plist).filter(k => k.name !== '(' && k.name !== ')' && k.name !== ',');
     for (const p of ps) {
       if (p.name === '...' || text(ctx, p) === '...') { variadic = true; continue; }
@@ -1797,8 +1846,8 @@ class Converter {
     const retConst = this.lastConst;   // const char *name(void)（戻り値の指す先が const。ADR-027）
     const d = this.declarator(ks[di], ret);
     if (!isFunc(d.type)) throw ctx.syntaxError('関数の定義が正しくありません', n.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
-    // int s(int n, ...) { … }：可変長引数の関数を書くこと（<stdarg.h>）はまだ（台帳 XR-052。ADR-030）
-    if (d.variadic) throw ctx.unsupported('可変長引数の関数（…）を書くこと', d.plist?.from ?? n.from, 'defining a variadic function');
+    // int s(int n, ...) { … }：C は書ける（<stdarg.h>。ADR-031）。C++ はまだ（ADR-030）
+    if (d.variadic && ctx.lang === 'cpp') throw ctx.unsupported('可変長引数の関数（…）を書くこと', d.plist?.from ?? n.from, 'defining a variadic function');
     if (d.params.some(p => !p.name)) {
       const p = d.params.find(q => !q.name);
       // C17 では誤り（gcc は -pedantic で警告。C23 からは書ける）

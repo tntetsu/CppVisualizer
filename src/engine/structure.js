@@ -11,7 +11,7 @@
  * 分からない形（関数へのポインタの宣言など）に出会ったら、何も言わずにやめる（null）。
  * 正しいプログラムを誤りとしないことを、tests/structure.test.js が全サンプル・全比較ケースで確かめる。
  */
-import { Ctx, ExprParser, quoteTok, TYPE_WORDS } from './parse.js';
+import { Ctx, ExprParser, quoteTok, TYPE_WORDS, STDARG_INCLUDE } from './parse.js';
 import { tokenize, LexError } from './lexer.js';
 import { CSyntaxError } from './errors.js';
 import { T } from './types.js';
@@ -43,6 +43,8 @@ class StructureReader {
       }
       if (last) this.ctx.typedefs.set(last, T.int);
     }
+    // <stdarg.h> の va_list（ADR-031。lezer は va_arg(ap, int) の型を誤りと読むので、ここで文の形を読み直す）
+    if (STDARG_INCLUDE.test(source)) { this.ctx.typedefs.set('va_list', T.int); this.ctx.includes.add('stdarg.h'); }
   }
 
   peek(k = 0) { return this.toks[this.i + k]; }

@@ -234,6 +234,9 @@ def visible_vars(frame, line, visited):
             # ラムダ式のクロージャ（__closure。キャプチャした変数はこの中。エンジンの側も比べない。Phase 6b）
             if sym.name.startswith('__for_') or sym.name == '__closure':
                 continue
+            # va_list（<stdarg.h>。中身は処理系の作り。エンジンの側も比べない。ADR-031）
+            if str(sym.type) == 'va_list':
+                continue
             # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
             if not sym.is_argument and not is_static and (sym.line != line and sym.line not in visited or sym.line == line and frame.pc() == line_start(line, frame)):

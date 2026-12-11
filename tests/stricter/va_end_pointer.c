@@ -1,0 +1,13 @@
+#include <stdio.h>
+#include <stdarg.h>
+int f(int n, ...) {
+    va_list ap;
+    int *q = &n;
+    va_start(ap, n);
+    va_end(q);
+    return n;
+}
+int main(void) {
+    printf("%d\n", f(1, 3));
+    return 0;
+}

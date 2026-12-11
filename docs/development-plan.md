@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-030 -->
+<!-- 反映済み: ADR-031 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -84,6 +84,10 @@ PyVisualizer・JavaVisualizer に続けて、エンジンを画面とは別に�
 続けて、そのとき見つけたエンジンの抜けのうち、範囲 for の構造化束縛（`for (auto &[k, v] : m)`。エンジンが内部の誤りで落ちていた。台帳 XR-054）を動かした。各名前は要素の中を指す参照（`auto &`）か写し（`auto`）。範囲 for の外の宣言 `auto [a, b] = p;` は「まだ対応していません」で止める（ADR-029）。
 そのほかの抜け（本物にある標準の関数を「宣言されていません」と言う、`auto it = v.begin();`・例外の変数・`FILE`・`...` の関数・可変個のテンプレートの文面、map のキーの書き換えを止めていない）も直した（ADR-030）。どれも使える範囲は広げず、文面を「まだ対応していません」か g++ と同じエラーにした。
 
+### C の可変長引数（2026-12-12）
+
+JS・Python・Go の可変長引数にそろえて（台帳 XR-052）、C の可変長引数の関数（`int sum(int n, ...)` と `<stdarg.h>` の `va_list`・`va_start`・`va_arg`・`va_end`・`va_copy`）を動かした（ADR-031）。呼ばれた関数のフレームに、渡された値の並び `...` を見せ、`va_list` はその次に読む要素を指すポインタとして見せる（画面の部品は変えず、配列の箱とポインタの見せ方をそのまま使う）。渡した数より多く読む・型を違えて読む・`va_start` の前や `va_end` の後に使う・`va_end` を忘れる、を未定義動作として止める。C++ の可変長引数と `vprintf` などは「まだ対応していません」のまま。
+
 ## 5. C の MVP の範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`int main(void)`（と `int main(int argc, char *argv[])`）。`#include <stdio.h>`・`<stdlib.h>`・`<string.h>`・`<stdbool.h>`・`<math.h>`、簡単な `#define`
@@ -93,7 +97,7 @@ PyVisualizer・JavaVisualizer に続けて、エンジンを画面とは別に�
 - **関数**：引数（値渡し・ポインタ渡し）、再帰、配列を受け取る関数、関数の宣言（プロトタイプ）
 - **ライブラリ**：`printf`・`scanf`（入力欄から）・`puts`・`putchar`、`malloc`・`calloc`・`free`・`realloc`、`strlen`・`strcpy`・`strcmp`・`strcat`、`abs`・`rand`、`math.h` の主な関数
 - **未定義動作の検出**：配列の範囲外・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照・解放し忘れ（プログラムの終わりに知らせる）
-- **対象外（MVP）**：ファイルの読み書き、可変長引数の関数を自分で作ること、関数ポインタ（Phase 5 の前に検討）、`union`、ビットフィールド、`goto`、複数のファイル
+- **対象外（MVP）**：ファイルの読み書き、可変長引数の関数を自分で作ること（2026-12-12 に動かした。ADR-031）、関数ポインタ（Phase 5 の前に検討）、`union`、ビットフィールド、`goto`、複数のファイル
 
 ## 6. 本物の処理系との比較
 

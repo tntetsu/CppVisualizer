@@ -8,7 +8,7 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal, drive } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall,
+  T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -691,6 +691,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'ContinueStatement': return new ContinueSignal();
     case 'ReturnStatement': {
       const fn = env.fn;
+      vaCheckEnded(env, rt, node.loc);   // va_start したのに va_end していない（ADR-031）
       if (!node.argument) return new ReturnSignal(undefined);
       // 参照を返す関数（Phase 8）：値でなく、変数の場所（参照）を返す
       if (isRef(fn.returnType) && !isStream(fn.returnType.to)) {
@@ -2172,6 +2173,138 @@ function defaultPromotion(t) {
   return promote(t);
 }
 
+// ── 可変長引数（<stdarg.h>。ADR-031） ─────────────────────────────────────────
+//
+// 呼ばれた関数のフレームに、... に渡された引数の箱（名前は ...。VA_SLOT の配列）を置く。要素の型（既定の格上げをした型）は
+// 箱の __c.types に持つ。va_list の値は、その箱の次に読む要素を指すポインタ（メモリのビューは矢印、配列のビューは印で見せる）。
+// va_start の前・va_end の後は、値を入れていない（?）。va_start したのに va_end していない va_list は rt.vaOpen に持つ
+
+/** ... に渡された引数の箱を作り、関数のスコープに置く */
+function varargsBox(fn, args, callNode, fenv, rt) {
+  const np = fn.params.length;
+  const extra = args.slice(np);
+  const types = callNode.arguments.slice(np).map(a => defaultPromotion(decay(a.ctype)));
+  const type = array(VA_SLOT, extra.length);
+  const box = makeStorage(type, 'zero', rt.alloc.meta(type, 'stack', '...'));
+  extra.forEach((v, i) => { box[i] = v; });
+  box.__c.types = types;
+  fenv.define('...', box);
+  fenv.blocks.push(box);
+  fenv.types.set('...', type);
+  // 変数のビューの型の欄：渡された値の型の並び（int, double, char *）
+  fenv.frame.varTypes = { ...fenv.frame.varTypes, '...': types.map(t => typeName(t)).join(', ') };
+}
+
+/** 関数のスコープ（ブロックの中からたどる） */
+function functionScope(env) {
+  let f = env;
+  while (f.kind !== 'function') f = f.parent;
+  return f;
+}
+
+/** return・関数の終わり：va_start したのに va_end していない va_list があれば、未定義動作 */
+function vaCheckEnded(env, rt, loc) {
+  if (!rt.vaOpen?.size) return;
+  const open = rt.vaOpen.get(functionScope(env));
+  if (!open?.size) return;
+  const [name] = open;
+  throw new CRuntimeError('other', `va_start(${name}, …) で始めた ${name} を、va_end(${name}) で終えずに関数 ${env.fn.id.name} から戻ろうとしました（va_start と va_end は対にします）`,
+    loc, `function '${env.fn.id.name}' returns without va_end on '${name}'`);
+}
+
+/** va_start(ap, n)・va_arg(ap, int)・va_end(ap)・va_copy(dst, src) */
+function* vaCall(node, env, rt, d, cd) {
+  const op = node.vaOp;
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name: op, params: [] }));
+  const at = (a) => {   // va_list の変数のスコープと名前（va_list はローカル変数だけ。check.js）
+    const s = scopeOf(a.name, env);
+    return { s, name: a.name, get: () => s.bindings.get(a.name), set: (v) => s.bindings.set(a.name, v) };
+  };
+  const fenv = functionScope(env);
+  const open = rt.vaOpen ??= new Map();
+  const started = (v) => {
+    const set = open.get(fenv);
+    return !!set?.has(v.name);
+  };
+  const mark = (v, on) => {
+    let set = open.get(fenv);
+    if (!set) open.set(fenv, (set = new Set()));
+    if (on) set.add(v.name); else set.delete(v.name);
+    if (!set.size) open.delete(fenv);
+  };
+  const notStarted = (v) => new CRuntimeError('uninit', `va_list の ${v.name} を、va_start(${v.name}, …) で始める前（または va_end(${v.name}) で終えた後）に使いました`, node.loc,
+    `va_list '${v.name}' used without va_start`);
+  switch (op) {
+    case 'va_start': {
+      const v = at(node.arguments[0]);
+      if (started(v)) {
+        throw new CRuntimeError('other', `${v.name} は va_start で始めたままです。もう一度 va_start する前に va_end(${v.name}) で終えます`, node.loc,
+          `va_start on '${v.name}' again without va_end`);
+      }
+      v.set(makePtr(fenv.bindings.get('...'), 0, VA_SLOT));
+      mark(v, true);
+      return undefined;
+    }
+    case 'va_end': {
+      const v = at(node.arguments[0]);
+      if (!started(v)) throw notStarted(v);
+      v.set(UNINIT);
+      mark(v, false);
+      return undefined;
+    }
+    case 'va_copy': {
+      const dst = at(node.arguments[0]), src = at(node.arguments[1]);
+      if (!started(src)) throw notStarted(src);
+      if (started(dst)) {
+        throw new CRuntimeError('other', `${dst.name} は va_start か va_copy で始めたままです。va_copy で写す前に va_end(${dst.name}) で終えます`, node.loc,
+          `va_copy to '${dst.name}' without va_end`);
+      }
+      dst.set(src.get());
+      mark(dst, true);
+      return undefined;
+    }
+    default: {   // va_arg
+      const apNode = node.arguments[0];
+      const v = at(apNode);
+      if (!started(v)) throw notStarted(v);
+      const p = v.get();
+      rt.recorder.record(apNode, env, d, cd, () => p);
+      const box = p.base, i = p.offset / VA_SLOT.size, want = node.ctype;
+      if (i >= box.length) {
+        throw new CRuntimeError('out-of-bounds', `va_arg で ${i + 1} 個目の値を読もうとしましたが、... に渡された値は ${box.length} 個です`, node.loc,
+          `va_arg reads argument ${i + 1}, but only ${box.length} variadic argument${box.length === 1 ? ' was' : 's were'} passed`);
+      }
+      const have = box.__c.types[i];
+      if (!vaCompatible(have, want, box[i])) {
+        const up = defaultPromotion(want);   // unsigned char・unsigned short・_Bool は、... に渡すと int になる
+        const why = up !== want ? `${typeName(want)} の値は ... に渡すと ${typeName(up)} になるので、va_arg には ${typeName(up)} を書きます` : '型が合わないと値が決まりません';
+        throw new CRuntimeError('other', `... の ${i + 1} 個目に渡された値は ${typeName(have)} ですが、va_arg で ${typeName(want)} として読もうとしました（${why}）`, node.loc,
+          `va_arg reads type '${gccTypeName(want)}', but argument ${i + 1} passed through '...' has type '${gccTypeName(have)}'`);
+      }
+      v.set(makePtr(box, (i + 1) * VA_SLOT.size, VA_SLOT));
+      return convert(box[i], have, want, node.loc);
+    }
+  }
+}
+
+/**
+ * va_arg で読める型か（C17 7.16.1.1）：同じ型（エンジンはポインタの指す先の const を型に持たないので、const の違いは見ない）、
+ * 符号だけが違う同じ大きさの整数で値が両方に入るもの、void * と char *（signed char *・unsigned char *）の組
+ */
+function vaCompatible(have, want, v) {
+  if (sameType(have, want)) return true;
+  if (isPointer(have) && isPointer(want)) {
+    const voidChar = (a, b) => a.to === T.void && isCharType(b.to);
+    return voidChar(have, want) || voidChar(want, have);
+  }
+  if (isInteger(have) && isInteger(want) && have.rank === want.rank && have.signed !== want.signed) {
+    const n = BigInt(numeric(v));
+    const max = (1n << BigInt(have.size * 8 - 1)) - 1n;
+    return n >= 0n && n <= max;
+  }
+  return false;
+}
+
 function* call(node, env, rt, d, cd) {
   if (node.excWhat) {   // e.what()：メッセージの文字の並び（書き換えられない）
     const e = yield rv(node.callee.object, env, rt, d, cd);
@@ -2184,6 +2317,7 @@ function* call(node, env, rt, d, cd) {
     }
     return makePtr(e.whatBox, 0, T.char);
   }
+  if (node.vaOp) return (yield vaCall(node, env, rt, d, cd));   // va_start・va_arg・va_end・va_copy（ADR-031）
   if (node.mapMethod) return (yield mapCall(node, env, rt, d, cd));
   if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
   if (node.method) return (yield methodCallRt(node, env, rt, d, cd));
@@ -2281,6 +2415,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
     else fenv.bindings.set(p.name, args[i]);
     if (isStruct(p.ctype) && p.ctype.cls && hasDtor(p.ctype)) fenv.dtors.push(fenv.bindings.get(p.name));   // 値渡しのオブジェクト
   });
+  if (fn.variadic) varargsBox(fn, args, callNode, fenv, rt);
   rt.callCount += 1;
   frame.args = args.map(a => cloneValue(a));
   frame.callId = rt.callCount;
@@ -2295,6 +2430,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
     if (fn.isCtor) (yield initMembers(fn, fenv, thisPtr, rt, depth + 1, callDepth + 1));
     try {
       result = yield evaluate(fn.body, fenv, rt, depth, callDepth + 1);
+      if (!(result instanceof ReturnSignal)) vaCheckEnded(fenv, rt, fn.bodyEnd ?? loc);   // 本体の終わりまで来た（ADR-031）
     } catch (e) {
       if (e instanceof CppThrow) (yield runDtors(fenv, rt, depth + 1, callDepth + 1, 'unwind'));   // 例外が関数を抜ける
       throw e;

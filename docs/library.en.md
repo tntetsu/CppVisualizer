@@ -273,6 +273,7 @@ Trace values are the engine's internal representations, which are not promised. 
 | String literal (box) | A `char` array with `"region": "rodata"` |
 | Pointer | `{"type": "pointer", "to": "int", "target": box, "offset": 4, "path": "[1]", "address": "0x7ffc…"}`. `target` is the box pointed into, `offset` the byte offset from its start, `path` the position inside it in C notation (`"[1]"`, `".next"`, `"[1][0]"`; `null` when pointing outside the box) |
 | Pointer to a variable (`&x`) | `{"type": "pointer", "to": "int", "variable": "x", "frame": 1, "address": "…"}` (`frame` is the `callId` of the call that owns the variable; `null` for globals) |
+| Variadic arguments (C; from the next release; [ADR-031](adr/ADR-031-variadic-functions.md)) | The frame of a variadic function has a variable `...` holding the values passed (`{"type": "array", "elemType": "...", "items": [10, 20]}`; the element types are in `types["..."]` as `"int, double"`). A `va_list` is a pointer to the next element to read (`"to": "..."`; `typeName` gives `'va_list'`, `repr` gives `'&...[1]'`). Before `va_start` and after `va_end` it is `{"type": "uninit"}` |
 | C++ reference (`int &r = x`) | Same as a pointer, with `"type": "reference"` |
 | Function pointer, function called | `{"type": "function", "name": "add"}` (built-in functions such as `printf` too, by name only) |
 | `std::string` | `{"type": "string", "value": "hi"}` |
@@ -302,9 +303,10 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `int n = 3;\n    int a[n];` | C, C++ | Variable-length arrays | Unsupported |
 | `struct S { int f : 3; };` | C, C++ | Bit-fields | Unsupported |
 | `long double x = 1.0L;` | C, C++ | `long double` | Unsupported |
-| `#include <stdint.h>` | C | Headers: only 9 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h` | Unsupported |
+| `#include <stdint.h>` | C | Headers: only 10 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h`, `stdarg.h` (`stdarg.h` from the next release; 9 up to 0.1.1) | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
-| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | Writing variadic functions (`...`, `<stdarg.h>`). 0.1.0 said the number of arguments was wrong | Unsupported |
+| `int s(int n, ...) { return n; }\nint main() { return s(1, 2); }` | C++ | Writing variadic functions (`...`, `<cstdarg>`). C can write them from the next release ([ADR-031](adr/ADR-031-variadic-functions.md); up to 0.1.1 C is Unsupported too, and 0.1.0 said the number of arguments was wrong) | Unsupported |
+| `#include <stdarg.h>\nvoid f(const char *s, ...) {\n    va_list ap;\n    va_start(ap, s);\n    vprintf(s, ap);\n    va_end(ap);\n}` | C | Functions taking a `va_list` (standard ones such as `vprintf`, and your own). Using a `va_list` other than as a local variable, and passing a struct through `...` (ADR-031) | Unsupported |
 | `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | Reading or writing through a pointer of a different type (`int` through `char *`) | Unsupported at run time |
 | `int x = 1;\n    long n = (long)&x;` | C | Converting between pointers and integers | Unsupported at run time |
 | `FILE *fp = fopen("a.txt", "r");` | C | File I/O (0.1.0 said `FILE` was undeclared) | Unsupported |
@@ -333,7 +335,7 @@ Standard-library names were taken from real gcc, g++ and gdb, passed to this int
 
 | Target | Taken from | Supported | Reported as "not supported yet" | Reported as undeclared (misleading message) |
 |---|---|---|---|---|
-| C standard headers (the 29 in C17) | — | 9 | 20 | — |
+| C standard headers (the 29 in C17) | — | 10 (9 up to 0.1.1; added `stdarg.h`) | 19 | — |
 | Functions of the supported headers | `gcc -std=c17 -aux-info` | 55 | 235 | 0 (171 in 0.1.0) |
 | Member functions of `string`, `vector`, `map` | gdb `ptype` (plus template members such as `emplace_back` added by hand) | 30 | 66 | 0 |
 | Functions of `<algorithm>`, `<numeric>`, `<string>`, `<utility>` (36 used in teaching material, listed by hand and checked with g++) | — | 9 | 27 | 0 (22 in 0.1.0) |
@@ -366,5 +368,6 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
+| (next release, not yet published) | — | C variadic functions (`...`, `<stdarg.h>`) work ([ADR-031](adr/ADR-031-variadic-functions.md); 0.1.1 gives `Unsupported`). The value JSON has the variable `...` and `va_list` pointers (same shapes as other pointers and arrays) |
 | 0.1.1 | 2026-12-12 | Engine gaps fixed ([ADR-029](adr/ADR-029-structured-bindings.md), [ADR-030](adr/ADR-030-engine-gaps.md)): structured bindings in range-based `for` (`for (auto& [k, v] : m)`) work (0.1.0 gave an `internal-error`). Standard functions that exist in the real library (`isblank`, `find`, …), `auto it = v.begin();`, exception objects as variables, `FILE`, variadic functions and variadic templates give `Unsupported` instead of "undeclared" or a type error. Writing a map key (`p.first = …`) is a `CompileError` with the g++ wording. The API, trace fields and value JSON shapes are unchanged |
 | 0.1.0 | 2026-12-12 | First release. Shared core `multilang-core-2026.12.08` |

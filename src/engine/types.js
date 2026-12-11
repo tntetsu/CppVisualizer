@@ -57,6 +57,19 @@ T.ostream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::o
 T.istream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::istream', dir: 'in' }));
 T.manip = Object.freeze(new CType('manip', { size: 8, align: 8, name: 'std::ostream& (*)(std::ostream&)' }));
 export const isStream = (t) => t?.kind === 'stream';
+// C の可変長引数（<stdarg.h>。ADR-031）：va_list は、大きさが x86-64 の gcc と同じ 24 バイトの、中の見えない型。
+// 値は、呼ばれた関数のフレームの ... の箱（VA_SLOT の配列）の、次に読む要素を指すポインタ
+T.valist = Object.freeze(new CType('valist', { size: 24, align: 8, name: 'va_list' }));
+/** ... の箱の要素（渡された 1 つの引数。型は箱の __c.types に要素ごとに持つ） */
+export const VA_SLOT = Object.freeze(new CType('vaslot', { size: 8, align: 8, name: '...' }));
+/** 型の中に va_list があるか（va_list はローカル変数にだけ使える。ADR-031） */
+export function hasValist(t, seen = new Set()) {
+  while (t && (t.kind === 'ptr' || t.kind === 'array')) t = t.to ?? t.of;
+  if (t === T.valist) return true;
+  if (t?.kind !== 'struct' || seen.has(t)) return false;   // struct Node { struct Node *next; }：同じ構造体は 1 度だけ
+  seen.add(t);
+  return (t.fields ?? []).some(f => hasValist(f.type, seen));
+}
 // C++ の std::string（ADR-009 の追記 5a）：値の型（写すと中身も写る）。大きさは libstdc++ と同じ 32 バイト
 T.string = Object.freeze(new CType('string', { size: 32, align: 8, name: 'string' }));
 export const isStringType = (t) => t === T.string;
