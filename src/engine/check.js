@@ -17,6 +17,7 @@ import {
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
+import { STD_C_FUNCTIONS, STD_CPP_FUNCTIONS } from './std-names.js';
 
 /** 配列 → 先頭の要素へのポインタ、関数 → 関数へのポインタ（値として使うときの型） */
 export const decay = (t) => (isArray(t) ? ptr(t.of) : isFunc(t) ? ptr(t) : t);
@@ -37,6 +38,13 @@ const UNSUPPORTED_LIBRARY = new Set([
   'isxdigit', 'ispunct', 'isprint', 'iscntrl', 'isgraph',
   'clock', 'difftime', 'localtime', 'strftime', 'assert',
 ]);
+
+/** 本物の標準ライブラリにある関数の名前（呼んだら「まだ対応していません」。ADR-030） */
+const STD_C = new Set(Object.values(STD_C_FUNCTIONS).flat());
+const STD_CPP = new Set(STD_CPP_FUNCTIONS);
+
+/** map の要素の型（pair<K, V>。mapType が作る、タグのない構造体） */
+const isMapPair = (t) => isStruct(t) && !t.tag && /^pair</.test(t.alias ?? '');
 
 class Checker {
   /** 式のソースの書き方（エラーの文面。gcc は式をそのまま書く） */
@@ -825,6 +833,8 @@ class Checker {
         d.ctorArgs = null;
       }
       if (isAuto(d.ctype)) this.deduceAuto(d);
+      // std::out_of_range e("bad");：例外のクラスのオブジェクトを変数として作ることはまだ（throw out_of_range("…") と catch は使える。ADR-030）
+      if (isExc(d.ctype) || (isRef(d.ctype) && isExc(d.ctype.to))) throw this.unsupportedError('例外のクラスのオブジェクトを変数として作ること', d, 'an exception object as a variable');
       d.binding = { kind: 'var', type: d.ctype, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst, selfConst: !!d.selfConst };
       if (d.staticOwner || d.staticMember) d.binding = this.staticDefinition(d);
       this.declare(d.id.name, d.binding, d);
@@ -1039,6 +1049,7 @@ class Checker {
     this.sequence(s.right);
     const elem = isArray(rt) || isVector(rt) ? rt.of : isStringType(rt) ? T.char : isMap(rt) ? rt.pair : null;
     if (!elem) throw this.error(`範囲 for で繰り返せるのは配列と文字列です（${typeName(rt)} は繰り返せません）`, s.right, `'begin' was not declared in this scope`);
+    if (s.bindNames) { this.forOfBinding(s, elem); return; }
     let vt = s.varType;
     const ro = this.ast.lang === 'cpp' && !!this.readOnly(s.right);   // const の vector・文字列・配列（ADR-025）
     if (vt === T.auto) vt = elem;
@@ -1058,6 +1069,47 @@ class Checker {
     s.binding = { kind: 'var', type: vt, name: s.left.name, loc: s.left.loc, local: true, loopVar: true };
     this.copyUnsupported(vt, s.left, '範囲 for で値として受け取ること');
     this.declare(s.left.name, s.binding, s.left);
+    this.stmt(s.body);
+    this.scopes.pop();
+  }
+
+  /**
+   * 範囲 for の構造化束縛（for (auto &[k, v] : m)。ADR-029）。要素（map の pair・構造体・配列）を分けて、名前ごとに
+   * 要素の中の場所を受け持たせる。auto & なら要素の中を指す参照、auto なら写し。map のキー（first）は const
+   */
+  forOfBinding(s, elem) {
+    const names = s.bindNames;
+    const at = { loc: s.left.loc };
+    const notDecomposable = () => this.error(`${typeName(elem)} の要素は [ ] で分けられません（分けられるのは構造体・map の要素・配列です）`, at,
+      `cannot decompose non-array non-class type '${gppTypeName(elem)}'`);
+    let parts;
+    if (isArray(elem)) parts = Array.from({ length: elem.length }, (_, i) => ({ index: i, type: elem.of }));
+    else if (isStruct(elem)) {
+      if (elem.fields.some(f => (f.owner && f.owner !== elem) || (elem.cls?.access.get(f.name) ?? 'public') !== 'public')) {
+        throw this.unsupportedError('基底クラス・public でないフィールドのあるクラスの構造化束縛', at, 'structured bindings of classes with base classes or non-public members');
+      }
+      const isPair = isMapPair(elem);
+      parts = elem.fields.map((f, i) => ({ field: f, type: f.type, keyConst: isPair && i === 0 }));
+    } else throw notDecomposable();
+    if (names.length !== parts.length) {
+      throw this.error(`[ ] の名前は ${parts.length} 個にします（${typeName(elem)} の要素は ${parts.length} 個に分かれます）`, at,
+        names.length < parts.length ? `only ${names.length} name${names.length === 1 ? '' : 's'} provided for structured binding` : `${names.length} names provided for structured binding`);
+    }
+    const byRef = isRef(s.varType);
+    const ro = byRef && !!this.readOnly(s.right);   // const の vector・map：参照で受け取っても書き換えられない（ADR-025）
+    s.elemType = elem;
+    s.bindParts = parts;
+    this.scopes.push(new Map());
+    s.bindings = names.map((n, i) => {
+      const p = parts[i];
+      const isConst = s.bindConst || p.keyConst || ro;
+      const type = byRef ? ref(p.type, isConst) : p.type;
+      this.copyUnsupported(p.type, n, '構造化束縛で値として受け取ること');
+      const b = { kind: 'var', type, name: n.name, loc: n.loc, local: true, loopVar: true, isConst: !byRef && isConst };
+      n.binding = b;
+      this.declare(n.name, b, n);
+      return b;
+    });
     this.stmt(s.body);
     this.scopes.pop();
   }
@@ -1340,6 +1392,11 @@ class Checker {
     }
     if (!e.field) return null;
     const owner = e.field.owner ?? (e.arrow ? decay(e.object.ctype).to : e.object.ctype);
+    // map の要素の first（キー）は const（for (auto &p : m) の p.first = …。g++ はエラー。ADR-030）
+    if (cpp && isMapPair(owner) && e.field.name === 'first') {
+      const [k, v] = owner.fields.map(f => gppTypeName(f.type));
+      return { what: 'member', name: `std::pair<const ${k}, ${v}>::first`, ja: `${this.sourceOf(e)} は map のキー` };
+    }
     const name = cpp ? `${owner.tag}::${e.field.name}` : e.field.name;
     const ro = e.arrow ? (e.object.type === 'ThisExpression' && this.fn?.constMethod) || this.pointeeConst(e.object) : !!this.readOnly(e.object);
     return ro ? { member: true, name, ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const のオブジェクトのフィールド` } : null;
@@ -1472,7 +1529,9 @@ class Checker {
       const f = gppFull(t);
       return `'const __gnu_cxx::__alloc_traits<${close(`std::allocator<${f}`)}, ${close(f)}::value_type' {aka 'const ${f}'}`;
     }
-    if (isStringType(t)) return "'const std::string' {aka 'const std::__cxx11::basic_string<char>'}";
+    // map のキー（pair の first）：g++ はテンプレートの引数の名前で書く（aka を付けない。ADR-030）
+    const mapKey = e.type === 'MemberExpression' && e.field?.name === 'first' && isMapPair(e.field.owner ?? (e.arrow ? decay(e.object.ctype).to : e.object.ctype));
+    if (isStringType(t)) return mapKey ? "'const std::__cxx11::basic_string<char>'" : "'const std::string' {aka 'const std::__cxx11::basic_string<char>'}";
     return `'const ${gppFull(t)}'`;
   }
 
@@ -1524,7 +1583,9 @@ class Checker {
         }
         if (!info) {
           if (BUILTIN_SIGS[e.name]) return this.builtinType(e);
-          if (UNSUPPORTED_LIBRARY.has(e.name)) {
+          // FILE *fp = …;（型 FILE を知らないので、掛け算と読んだ所）：ファイルの読み書きはまだ（ADR-030）
+          if (e.name === 'FILE') throw this.unsupportedError('ファイルの読み書き（FILE）', e, 'file input/output (FILE)');
+          if (UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || (this.ast.lang === 'cpp' && STD_CPP.has(e.name))))) {
             const err = this.error(`標準ライブラリの関数 ${e.name} は、まだ対応していません`, e, `the standard library function '${e.name}' is not supported yet`);
             err.unsupported = true;
             throw err;
@@ -2020,6 +2081,8 @@ class Checker {
     const t = this.expr(d.init);
     const fnRef = d.init.type === 'UnaryExpression' && d.init.operator === '&' ? d.init.argument : d.init;
     if (fnRef.overloadSet) throw this.error(`多重定義した関数 ${fnRef.name} は、auto では型が決まりません（関数へのポインタの型を書きます）`, d.init, `unable to deduce 'auto' from '${this.sourceOf(d.init)}'`);
+    // auto it = v.begin();：イテレーターを変数に入れることはまだ（sort(v.begin(), v.end()) の引数としては使える。ADR-030）
+    if (t === T.iter) throw this.unsupportedError('イテレーターを変数に入れること', d, 'storing an iterator in a variable');
     d.ctype = isRef(d.ctype) ? ref(t, d.ctype.isConst) : decay(t);
   }
 
@@ -2290,6 +2353,7 @@ class Checker {
       if (info?.kind === 'method') return this.methodCall(e, info.owner, null, false, info.name);
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
+    if (e.callee.type === 'Identifier') e.callee.called = true;   // 呼ぶ名前（標準ライブラリの名前なら「まだ対応していません」。ADR-030）
     let ft = this.expr(e.callee);
     // 関数オブジェクト（クラスのオブジェクトを呼ぶ。add5(3)・Add(10)(1)・cmp(a, b)）：operator() の呼び出し（ADR-014）
     const objType = isRef(ft) ? ft.to : ft;

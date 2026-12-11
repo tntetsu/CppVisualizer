@@ -1340,21 +1340,40 @@ function* forOf(node, env, rt, d, cd) {
       box[0] = shown;
       return { shown, bound: { __type__: 'CRef', ptr: makePtr(box, 0, target), to: target } };
     };
-    const setBinding = (bound) => {
-      if (!lenv.bindings.has(name)) declareVar(lenv, name, vt, rt, 'uninit');
-      if (!isRef(vt) && (isArray(target) || isStruct(target) || isVector(target) || isMap(target))) assignAggregate(lenv.bindings.get(name), bound);
-      else lenv.bindings.set(name, bound);
+    const setVar = (vname, type, bound) => {
+      if (!lenv.bindings.has(vname)) declareVar(lenv, vname, type, rt, 'uninit');
+      const to = isRef(type) ? type.to : type;
+      if (!isRef(type) && (isArray(to) || isStruct(to) || isVector(to) || isMap(to))) assignAggregate(lenv.bindings.get(vname), bound);
+      else lenv.bindings.set(vname, bound);
+    };
+    // 構造化束縛（for (auto &[k, v] : m)。ADR-029）：要素の中の場所を名前ごとに。auto & なら参照、auto なら写し
+    const parts = node.bindParts;
+    const bindAll = (i) => {
+      const p = elemAt(i);
+      const shown = load(p, elem, node.left.loc);
+      const set = () => parts.forEach((part, j) => {
+        const mp = part.field ? makePtr(p.base, p.offset + part.field.offset, part.type) : makePtr(p.base, p.offset + part.index * Math.max(part.type.size, 1), part.type);
+        const b = node.bindings[j];
+        setVar(node.bindNames[j].name, b.type, isRef(b.type) ? { __type__: 'CRef', ptr: mp, to: part.type } : load(mp, part.type, node.bindNames[j].loc));
+      });
+      return { shown, set };
     };
     for (let i = 0; ; i++) {
       if (!rt.recorder.record(check, lenv, d, cd, () => i < count())) break;
-      const { shown, bound } = bindingAt(i);
-      rt.recorder.record(binding, lenv, d, cd, () => { setBinding(bound); return shown; });
+      if (parts) {
+        const { shown, set } = bindAll(i);
+        rt.recorder.record(binding, lenv, d, cd, () => { set(); return shown; });
+      } else {
+        const { shown, bound } = bindingAt(i);
+        rt.recorder.record(binding, lenv, d, cd, () => { setVar(name, vt, bound); return shown; });
+      }
       const r = yield evaluate(node.body, lenv, rt, d, cd);
       if (r instanceof BreakSignal) break;
       if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
       // map：次の要素へ進む所（for の行の初め。gdb はそこで、for の行で宣言したループの変数を見せない）では、変数を見せない。
       // 次の回の LoopBinding で結び付け直す
-      if (isMap(t)) lenv.bindings.delete(name);
+      // 構造化束縛の名前は消さない（gdb は for の行に戻った所でも、前の回の名前を見せる。ADR-029）
+      if (isMap(t) && !parts) lenv.bindings.delete(name);
     }
   } finally {
     killScope(lenv);

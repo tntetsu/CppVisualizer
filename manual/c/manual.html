@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-028 -->
+<!-- 反映済み: ADR-030 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
@@ -214,7 +214,7 @@
           <tr><td>式</td><td>算術（整数の割り算・<code>unsigned</code> の折り返しも本物の C と同じ）、比較、<code>&amp;&amp;</code>／<code>||</code>／<code>!</code>、ビット演算・シフト、条件演算子 <code>? :</code>、キャスト、<code>sizeof</code>、<code>&amp;</code>・<code>*</code>・<code>-&gt;</code>・ポインタの足し算と引き算、配列の名前を先頭の要素へのポインタとして使うこと</td></tr>
           <tr><td>関数</td><td>値渡し・ポインタ渡し、配列を受け取る関数、構造体を受け取る・返す関数、再帰、関数の宣言（プロトタイプ）、関数の中の <code>static</code> の変数、グローバル変数、<strong>関数へのポインタ</strong>（<code>int (*f)(int, int) = add;</code>・関数へのポインタの配列・構造体のフィールド・<code>typedef</code>・引数として渡す）</td></tr>
           <tr><td>標準ライブラリ</td><td><code>&lt;stdio.h&gt;</code>：<code>printf</code>・<code>puts</code>・<code>putchar</code>・<code>scanf</code>・<code>getchar</code>・<code>fgets</code>（<code>stdin</code> から）・<code>sprintf</code>・<code>snprintf</code><br><code>&lt;stdlib.h&gt;</code>：<code>qsort</code>・<code>bsearch</code>・<code>malloc</code>・<code>calloc</code>・<code>realloc</code>・<code>free</code>・<code>exit</code>・<code>abs</code>・<code>labs</code>・<code>rand</code>・<code>srand</code>・<code>atoi</code>・<code>atof</code><br><code>&lt;string.h&gt;</code>：<code>strlen</code>・<code>strcpy</code>・<code>strncpy</code>・<code>strcat</code>・<code>strcmp</code>・<code>strncmp</code>・<code>strchr</code>・<code>strrchr</code>・<code>strstr</code>・<code>memset</code>・<code>memcpy</code>・<code>memmove</code><br><code>&lt;math.h&gt;</code>：<code>sqrt</code>・<code>pow</code>・<code>fabs</code>・<code>floor</code>・<code>ceil</code>・<code>round</code>・<code>fmod</code>・<code>sin</code>・<code>cos</code>・<code>tan</code>・<code>atan2</code>・<code>exp</code>・<code>log</code>・<code>log10</code><br><code>&lt;ctype.h&gt;</code>：<code>isdigit</code>・<code>isalpha</code>・<code>isalnum</code>・<code>isspace</code>・<code>isupper</code>・<code>islower</code>・<code>toupper</code>・<code>tolower</code><br><code>&lt;time.h&gt;</code>：<code>time</code></td></tr>
-          <tr><td>まだ使えないもの</td><td>関数へのポインタの型へのキャスト（<code>(int (*)(int))p</code>）、配列へのポインタ（<code>int (*p)[3]</code>）、可変長の配列（<code>int a[n]</code>）、<code>union</code>、ビットフィールド、<code>goto</code>、<code>long double</code>、<code>#ifdef</code>・関数の中の <code>#define</code>、<code>#include "…"</code>（自分のヘッダー）、上の表にない標準ライブラリの関数（<code>strtok</code> など）、ファイルの読み書き。使うと「〜はまだ対応していません」というエラーになります</td></tr>
+          <tr><td>まだ使えないもの</td><td>関数へのポインタの型へのキャスト（<code>(int (*)(int))p</code>）、配列へのポインタ（<code>int (*p)[3]</code>）、可変長の配列（<code>int a[n]</code>）、<code>union</code>、ビットフィールド、<code>goto</code>、<code>long double</code>、<code>#ifdef</code>・関数の中の <code>#define</code>、<code>#include "…"</code>（自分のヘッダー）、上の表にない標準ライブラリの関数（<code>strtok</code> など）、ファイルの読み書き、可変長引数の関数（<code>int sum(int n, ...)</code>）を書くこと。使うと「〜はまだ対応していません」というエラーになります</td></tr>
         </tbody>
       </table>
       <p>本物の C と表示が違うところがあります。</p>

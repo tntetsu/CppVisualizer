@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-028 -->
+<!-- 反映済み: ADR-030 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -58,7 +58,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 まだ使えないもの：関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、`goto`、ファイルの読み書き。
 
-**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
+**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`（構造化束縛 `for (auto &[k, v] : m)` も）、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
 
 参照を返す関数（`int &first(…)`・`Vec &operator+=`・`operator[]`・`operator=`・`++`）、関数オブジェクト（`operator()` を書いたクラス。`sort` の比べ方にも渡せる）、型変換の演算子（`operator int()`・`explicit operator bool()`）、static のメンバー（`static int count;`・`Counter::total()`）、キャストの `int(x)`・`static_cast<int>(x)` も使えます。
 
@@ -71,7 +71,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 画面と同じエンジンを、C・C++ のインタープリター単体としても配っている（0.x。トレースの形式は変わりうる）。ブラウザだけで C・C++ を実行し、実行の過程（トレース）を式の評価の単位で受け取れるので、自分の可視化・自動採点・学習ログの分析に組み込める。未定義動作は種類つきのエラーで返すので、「たまたま動く」誤りも見分けられる。
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
 
 const result = run(`#include <stdio.h>
 int main(void) {
@@ -87,7 +87,7 @@ result.trace;    // イベントの配列（式・文の評価の始めと終わ
 const dbg = createDebugger(result);   // 画面と同じ「人」の単位のステップ実行
 ```
 
-C++ は `cpp-interpreter-0.1.0.js`（API は同じ）。Node の CLI（`node c-interpreter-cli-0.1.0.mjs main.c --trace out.json`）もある。API・トレースの形式・値の JSON の形（ポインタは指す箱と位置）・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
+C++ は `cpp-interpreter-0.1.1.js`（API は同じ）。Node の CLI（`node c-interpreter-cli-0.1.1.mjs main.c --trace out.json`）もある。API・トレースの形式・値の JSON の形（ポインタは指す箱と位置）・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
 
 ## 動かし方
 

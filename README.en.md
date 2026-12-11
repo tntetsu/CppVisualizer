@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-028 -->
+<!-- 反映済み: ADR-030 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -57,7 +57,7 @@ Pointers to functions, `qsort` and `bsearch` (the comparison function is called 
 
 Not supported yet: casts to pointer-to-function types, pointers to arrays, variable-length arrays, `union`, bit-fields, `goto`, file input/output.
 
-**C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for`, `string`, `vector`, `map`, `sort` (also with a comparison function or lambda, called in the same order as libstdc++), `reverse`, `max`, `min` and `swap` from `<algorithm>`, lambda expressions (captures `[x]`, `[&x]`, `[=]`, `[&]`), classes (`public`/`private`/`protected`, member functions, constructors, destructors), inheritance and virtual functions (`virtual`, `override`, pure virtual functions, virtual destructors), operator overloading (`+`, `==`, `<`, `+=`, `cout << obj` and so on), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
+**C++** (C++17): everything in C, plus `cout`, `cin` and `getline`, references (pass by reference), function overloading and default arguments, `new`/`delete` (`new[]`/`delete[]`), `nullptr`, `auto`, range-based `for` (including structured bindings, `for (auto &[k, v] : m)`), `string`, `vector`, `map`, `sort` (also with a comparison function or lambda, called in the same order as libstdc++), `reverse`, `max`, `min` and `swap` from `<algorithm>`, lambda expressions (captures `[x]`, `[&x]`, `[=]`, `[&]`), classes (`public`/`private`/`protected`, member functions, constructors, destructors), inheritance and virtual functions (`virtual`, `override`, pure virtual functions, virtual destructors), operator overloading (`+`, `==`, `<`, `+=`, `cout << obj` and so on), and exceptions (`try`/`catch`/`throw` and the standard exceptions).
 
 Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[]`, `operator=`, `++`) function objects (classes with `operator()`, which can also be passed to `sort` as the comparison), conversion operators (`operator int()`, `explicit operator bool()`), static members (`static int count;`, `Counter::total()`), and the casts `int(x)` and `static_cast<int>(x)` are also supported.
 
@@ -70,7 +70,7 @@ Not supported yet: multiple inheritance, template specialization, non-type templ
 The engine behind the site is also shipped as standalone C and C++ interpreters (0.x; the trace format may change). They run C and C++ in the browser alone and return the execution (the trace) one expression evaluation at a time, for your own visualizer, auto-grader or learning-log analysis. Undefined behavior comes back as an error with its kind, so mistakes that "happen to work" can be told apart.
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
 
 const result = run(`#include <stdio.h>
 int main(void) {
@@ -86,7 +86,7 @@ result.trace;    // array of events (start and end of each expression and statem
 const dbg = createDebugger(result);   // step through by the same "human" units as the site
 ```
 
-For C++ use `cpp-interpreter-0.1.0.js` (same API). There is also a Node CLI (`node c-interpreter-cli-0.1.0.mjs main.c --trace out.json`). The API, trace format, value JSON (a pointer is the box it points into and the position), Known Limitations and versioning are in [docs/library.en.md](docs/library.en.md); a minimal example is [lib/example.html](lib/example.html).
+For C++ use `cpp-interpreter-0.1.1.js` (same API). There is also a Node CLI (`node c-interpreter-cli-0.1.1.mjs main.c --trace out.json`). The API, trace format, value JSON (a pointer is the box it points into and the position), Known Limitations and versioning are in [docs/library.en.md](docs/library.en.md); a minimal example is [lib/example.html](lib/example.html).
 
 ## Running locally
 

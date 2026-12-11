@@ -1145,6 +1145,7 @@ class Converter {
       const src = text(ctx, p);
       if (p.name !== 'TypeParameterDeclaration' || /=/.test(src)) {
         if (/=/.test(src)) throw ctx.unsupported(`既定の型引数（${src}）`, p.from, 'default template arguments');
+        if (/\.\.\./.test(src)) throw ctx.unsupported(`可変個のテンプレートの引数（${src}）`, p.from, 'variadic templates');   // ADR-030
         if (/^\s*template\b/.test(src)) throw ctx.unsupported(`テンプレートを受け取るテンプレートの引数（${src}）`, p.from, 'template template parameters');
         throw ctx.unsupported(`型でないテンプレートの引数（${src}。型パラメータは typename T・class T だけ）`, p.from, 'non-type template parameters');
       }
@@ -1737,7 +1738,8 @@ class Converter {
   params(plist) {
     const ctx = this.ctx;
     const params = [];
-    let variadic = false;
+    // lezer は C の (int n, ...) の ... を木に入れないことがあるので、( ) の中の字も見る（台帳 XR-052）
+    let variadic = /,\s*\.\.\.\s*\)$/.test(text(ctx, plist));
     const ps = kids(plist).filter(k => k.name !== '(' && k.name !== ')' && k.name !== ',');
     for (const p of ps) {
       if (p.name === '...' || text(ctx, p) === '...') { variadic = true; continue; }
@@ -1795,6 +1797,8 @@ class Converter {
     const retConst = this.lastConst;   // const char *name(void)（戻り値の指す先が const。ADR-027）
     const d = this.declarator(ks[di], ret);
     if (!isFunc(d.type)) throw ctx.syntaxError('関数の定義が正しくありません', n.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
+    // int s(int n, ...) { … }：可変長引数の関数を書くこと（<stdarg.h>）はまだ（台帳 XR-052。ADR-030）
+    if (d.variadic) throw ctx.unsupported('可変長引数の関数（…）を書くこと', d.plist?.from ?? n.from, 'defining a variadic function');
     if (d.params.some(p => !p.name)) {
       const p = d.params.find(q => !q.name);
       // C17 では誤り（gcc は -pedantic で警告。C23 からは書ける）
@@ -1841,6 +1845,9 @@ class Converter {
     const decls = [];
     for (const d of ks.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
       if (!this.isDeclarator(d)) throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected ';' before '${text(ctx, d)}'`);
+      // auto [a, b] = p;（構造化束縛の宣言）はまだ。範囲 for の構造化束縛は動く（ADR-029）
+      const sb = ctx.lang === 'cpp' && this.structuredBinding([d]);
+      if (sb) throw ctx.unsupported('構造化束縛の宣言（auto [a, b] = …;）', sb.node.from, 'structured binding declarations');
       // Tracer t(n);（関数の中）：lezer は関数の宣言と読むが、( ) の中が型でなければ、コンストラクタの引数を付けたオブジェクトの定義（C++）
       if (!global && ctx.lang === 'cpp' && d.name === 'FunctionDeclarator' && kids(d)[0]?.name === 'Identifier') {
         const plist = kids(d).find(k => k.name === 'ParameterList');
@@ -2071,6 +2078,8 @@ class Converter {
     const rp = ks.findLast(k => k.name === ')');
     const body = ks.find(k => k.from >= rp.to);
     const inner = ks.filter(k => k.from >= lp.to && k.to <= rp.from);
+    const sb = this.structuredBinding(inner);
+    if (sb) return this.forRangeBinding(n, ks, inner, sb, rp, body);
     const di = inner.findIndex(k => this.isDeclarator(k) && k.name !== 'TypeIdentifier');
     if (di < 0) throw ctx.syntaxError('範囲 for の変数がありません', lp.to, 'expected unqualified-id');
     const base = this.baseType(inner.slice(0, di));
@@ -2080,6 +2089,49 @@ class Converter {
     return ctx.node('ForOfStatement', n.from, n.to, {
       left: ctx.node('Identifier', d.nameNode.from, d.nameNode.to, { name: d.name }),
       varType: d.type,
+      right: this.exprIn(colon + 1, rp.from),
+      body: this.statement(body) ?? ctx.node('EmptyStatement', body.from, body.to),
+    });
+  }
+
+  /** 宣言の並びの中の構造化束縛 [a, b]（auto [a, b]・auto &[a, b]・const auto &[a, b]）。{ node, ref, names } か null */
+  structuredBinding(specs) {
+    for (const k of specs) {
+      if (k.name === 'StructuredBindingDeclarator') return { node: k, ref: false };
+      if (k.name === 'ReferenceDeclarator') {
+        const s = kids(k).find(x => x.name === 'StructuredBindingDeclarator');
+        if (s) return { node: s, ref: true };
+      }
+      if (k.name === 'InitDeclarator') {
+        const r = this.structuredBinding(kids(k));
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 範囲 for の構造化束縛（for (auto &[k, v] : m)。ADR-029）。ForOfStatement の bindNames に名前を並べる。
+   * left は [k, v] の全体（各回の LoopBinding の位置）。varType は要素を受け取る形（auto・auto &・const auto &）
+   */
+  forRangeBinding(n, ks, inner, sb, rp, body) {
+    const ctx = this.ctx;
+    const specs = inner.filter(k => k.to <= sb.node.from && k.name !== 'ReferenceDeclarator');
+    const isConst = specs.some(k => k.name === 'const');
+    const typeSpecs = specs.filter(k => k.name !== 'const');
+    if (typeSpecs.length !== 1 || typeSpecs[0].name !== 'auto') {
+      throw ctx.syntaxError('構造化束縛（[ ] で名前を並べる受け取り方）の型は auto で書きます', sb.node.from,
+        `structured binding declaration cannot have type '${text(ctx, typeSpecs.at(-1) ?? sb.node)}'`);
+    }
+    const names = kids(sb.node).filter(k => k.name === 'Identifier')
+      .map(k => ctx.node('Identifier', k.from, k.to, { name: text(ctx, k) }));
+    const colon = ctx.src.indexOf(':', sb.node.to);
+    if (colon < 0 || colon > rp.from) throw ctx.syntaxError('範囲 for には「:」が必要です', sb.node.to, "expected ':' before ')' token");
+    return ctx.node('ForOfStatement', n.from, n.to, {
+      left: ctx.node('Identifier', sb.node.from, sb.node.to, { name: text(ctx, sb.node).replace(/\s+/g, ' ') }),
+      bindNames: names,
+      varType: sb.ref ? ref(T.auto, isConst) : T.auto,
+      bindConst: isConst,
       right: this.exprIn(colon + 1, rp.from),
       body: this.statement(body) ?? ctx.node('EmptyStatement', body.from, body.to),
     });

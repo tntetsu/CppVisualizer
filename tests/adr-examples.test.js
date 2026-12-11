@@ -1168,3 +1168,69 @@ test('ADR-028 例 3：例 2 を C++ として動かすと CompileError（g++ と
   assert.equal(r.error.message, "invalid conversion from 'void*' to 'int*' [-fpermissive]");
   assert.equal((await libC()).run(ADR028_EX2).status, 'ok');
 });
+
+// ── ADR-029：範囲 for の構造化束縛（台帳 XR-054） ──
+const sbProg = (body, pre = '') => `#include <iostream>\n#include <map>\n#include <string>\n#include <vector>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
+
+test('ADR-029 例 1：for (auto &[name, s] : score) の s を書き換えると map の値が変わる。各回の name・s が変数に出て、s は map の値の参照', () => {
+  const src = sbProg('    map<string, int> score;\n    score["bob"] = 70;\n    score["alice"] = 85;\n    for (auto &[name, s] : score) {\n        s += 5;\n    }\n    cout << score["alice"] << " " << score["bob"] << endl;');
+  assert.equal(cppOut(src), '90 75\n');
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  const binds = dbg.trace.filter(e => e.nodeType === 'LoopBinding' && e.phase === 'exit');
+  assert.equal(binds.length, 2);
+  const cppVm = createCppProfile({ a: { label: 'a', code: '' } }).valueModel;
+  const after = binds.map(e => dbg.trace.indexOf(e) + 1).map(i => dbg.trace[i].frameEnvs.at(-1));
+  assert.deepEqual(after.map(v => [cppVm.literal(v.name), cppVm.literal(v.s)]), [['"alice"', '85'], ['"bob"', '70']]);
+  const types = binds[0].callStack.at(-1).varTypes;
+  assert.deepEqual([types.name, types.s], ['const string &', 'int &']);
+});
+
+test('ADR-029 例 2：for (auto [x, y] : pts) は要素の写し。x を書き換えても pts は変わらない。配列の要素も分けられる', () => {
+  const pre = 'struct Point {\n    int x;\n    int y;\n};';
+  assert.equal(cppOut(sbProg('    vector<Point> pts = {{1, 2}, {3, 4}};\n    for (auto [x, y] : pts) {\n        x = 0;\n        cout << y;\n    }\n    cout << pts[0].x << endl;\n    int g[2][2] = {{1, 2}, {3, 4}};\n    for (auto &[a, b] : g) {\n        b = a;\n    }\n    cout << g[1][1] << endl;', pre)), '241\n3\n');
+});
+
+test('ADR-029 例 3：const auto &[k, v] の v に代入するとコンパイルエラー。名前の数が合わない・分けられない要素もコンパイルエラー（g++ と同じ文面）', () => {
+  const e1 = cppError(sbProg('    map<string, int> m;\n    for (const auto &[k, v] : m) {\n        v = 2;\n    }'));
+  assert.equal(e1.gcc, "assignment of read-only reference 'v'");
+  assert.equal(cppError(sbProg('    map<string, int> m;\n    for (auto &[k] : m) {\n    }')).gcc, 'only 1 name provided for structured binding');
+  assert.equal(cppError(sbProg('    vector<int> v;\n    for (auto [a, b] : v) {\n    }')).gcc, "cannot decompose non-array non-class type 'int'");
+});
+
+test('ADR-029 例 4：範囲 for の外の構造化束縛の宣言 auto [a, b] = p; は「まだ対応していません」（構文エラーでもエンジンの誤りでもない）', () => {
+  const e = cppError(sbProg('    Point p = {1, 2};\n    auto [a, b] = p;', 'struct Point {\n    int x;\n    int y;\n};'));
+  assert.equal(e.gcc ?? e.english, 'structured binding declarations are not supported yet');
+  assert.match(e.message, /構造化束縛の宣言（auto \[a, b\] = …;） はまだ対応していません/);
+  // private のフィールド・基底クラスのあるクラスを範囲 for で分けることもまだ
+  const pre = 'class Box {\n    int w;\npublic:\n    int h;\n};';
+  assert.equal(unsupportedOf(cppError(sbProg('    vector<Box> v;\n    for (auto &[w, h] : v) {\n    }', pre))), 'structured bindings of classes with base classes or non-public members are not supported yet');
+});
+
+// ── ADR-030：エンジンの抜け（インタープリター単体 0.1.0 の Known Limitations で見つけたもの） ──
+const unsupportedOf = (e) => { assert.equal(e.unsupported, true, e.message); return e.gcc ?? e.english; };
+
+test('ADR-030 例 1：本物にある標準の関数（isblank・sinf・find）を呼ぶと「まだ対応していません」（「宣言されていません」と言わない）', () => {
+  const c = runError(prog('    int b = isblank(32);\n    float f = sinf(1.0f);', '#include <ctype.h>\n#include <math.h>'));
+  assert.equal(unsupportedOf(c), "the standard library function 'isblank' is not supported yet");
+  assert.match(c.message, /標準ライブラリの関数 isblank は、まだ対応していません/);
+  const cpp = cppError(sbProg('    vector<int> v = {1, 2};\n    find(v.begin(), v.end(), 2);', '#include <algorithm>'));
+  assert.equal(unsupportedOf(cpp), "the standard library function 'find' is not supported yet");
+  // 呼ばない名前の書き間違い（宣言していない変数）は、これまでどおり「宣言されていません」
+  assert.equal(runError(prog('    int n = count + 1;')).gcc, "'count' undeclared (first use in this function)");
+});
+
+test('ADR-030 例 2：auto it = v.begin();・std::out_of_range e("bad");・FILE *fp・可変長引数の関数・可変個のテンプレートは「まだ対応していません」（型の誤り・宣言されていない・引数の数が違う、と言わない）', () => {
+  assert.equal(unsupportedOf(cppError(sbProg('    vector<int> v = {3, 1};\n    auto it = v.begin();'))), 'storing an iterator in a variable is not supported yet');
+  assert.equal(unsupportedOf(cppError(sbProg('    std::out_of_range e("bad");', '#include <stdexcept>'))), 'an exception object as a variable is not supported yet');
+  assert.equal(unsupportedOf(runError(prog('    FILE *fp = fopen("a.txt", "r");'))), 'file input/output (FILE) is not supported yet');
+  assert.equal(unsupportedOf(runError('#include <stdio.h>\nint sum(int n, ...) {\n    return n;\n}\nint main(void) {\n    return sum(1, 2);\n}\n')), 'defining a variadic function is not supported yet');
+  assert.equal(unsupportedOf(cppError(sbProg('', 'template <typename... T>\nvoid f(T... xs) {\n}'))), 'variadic templates are not supported yet');
+  // 使える形は変わらない：sort(v.begin(), v.end())・throw out_of_range("…")・catch
+  assert.equal(cppOut(sbProg('    vector<int> v = {3, 1};\n    sort(v.begin(), v.end());\n    try {\n        throw out_of_range("bad");\n    } catch (out_of_range &e) {\n        cout << v[0] << e.what() << endl;\n    }', '#include <algorithm>\n#include <stdexcept>')), '1bad\n');
+});
+
+test('ADR-030 例 3：for (auto &p : m) の p.first = …（map のキーの書き換え）はコンパイルエラー（g++ と同じ文面）', () => {
+  assert.equal(cppError(sbProg('    map<int, int> m;\n    for (auto &p : m) {\n        p.first = 2;\n    }')).gcc, "assignment of read-only member 'std::pair<const int, int>::first'");
+  assert.equal(cppError(sbProg('    map<string, int> m;\n    for (auto &p : m) {\n        p.first = "b";\n    }')).gcc, "no match for 'operator=' (operand types are 'const std::__cxx11::basic_string<char>' and 'const char [2]')");
+  assert.equal(cppOut(sbProg('    map<string, int> m;\n    m["a"] = 1;\n    for (auto &p : m) {\n        p.second = 5;\n    }\n    cout << m["a"] << endl;')), '5\n');
+});

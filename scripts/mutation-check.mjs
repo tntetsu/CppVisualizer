@@ -340,6 +340,11 @@ const MUTATIONS = [
     from: '    if other_push and unpinned_branch_push(other_push[0], other_push[2]):', to: '    if False:', test: 'tests/harness.test.js' },
   { name: 'hook：共有のリポジトリで、行き先だけの push（今のブランチ）を名指しとみなす', file: '.claude/hooks/command-guard.py',
     from: '        return True       # 今のブランチを、その時の先頭まで出す', to: '        return False', test: 'tests/harness.test.js' },
+  // 範囲 for の構造化束縛（ADR-029。台帳 XR-054）
+  { name: '構造化束縛：auto & の名前を参照にせず写しにする（map の値を書き換えられない）', file: 'src/engine/interpreter.js',
+    from: "isRef(b.type) ? { __type__: 'CRef', ptr: mp, to: part.type } : load(mp, part.type, node.bindNames[j].loc)", to: 'load(mp, part.type, node.bindNames[j].loc)', test: 'tests/adr-examples.test.js' },
+  { name: '構造化束縛：for の行に戻った所で名前を消す（gdb と変数の状態がずれる）', file: 'src/engine/interpreter.js',
+    from: '      if (isMap(t) && !parts) lenv.bindings.delete(name);', to: '      if (isMap(t)) for (const n of parts ? node.bindNames.map(b => b.name) : [name]) lenv.bindings.delete(n);', test: 'tests/line-state.test.js' },
   // インタープリター単体（ADR-028。JavaVisualizer の 12 通りに合わせた）
   ...[
     ['エラーメッセージの既定の言語を日本語にする（決定 3）', 'src/lib/interpreter.js', "lang = 'en' } = {}) {", "lang = 'ja' } = {}) {"],

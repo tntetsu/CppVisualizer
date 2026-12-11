@@ -495,10 +495,17 @@ test('ADR-028 決定 10：標準ライブラリの数え上げ（tests/library-l
   const cells = (l) => l.split('|').slice(3, 6).map(c => c.trim().split(/[（ ]/)[0]);
   const headers = Object.values(classified.c.headers);
   assert.deepEqual(cells(row('C の標準ヘッダー（C17 の 29 個）')), [String(headers.filter(v => v === 'supported').length), String(headers.filter(v => v === 'unsupported').length), '—']);
-  for (const [name, groups] of [['使えるヘッダーの関数', classified.c.functions], ['`string`・`vector`・`map` のメンバー関数', classified.cpp.members], ['`<algorithm>`・`<numeric>`', classified.cpp.functions]]) {
+  for (const [name, groups] of [['使えるヘッダーの関数', classified.c.functions], ['`string`・`vector`・`map` のメンバー関数', classified.cpp.members], ['`<algorithm>`・`<numeric>`・`<string>`', classified.cpp.functions]]) {
     assert.deepEqual(cells(row(name)), ['supported', 'unsupported', 'undeclared'].map(k => String(count(groups, k))), name);
     assert.equal(count(groups, 'internal-error'), 0, `${name} にエンジンの誤りがある`);
   }
+});
+
+test('ADR-030：エンジンの標準ライブラリの名前（src/engine/std-names.js）の C の部分は、gcc から取り出した名前（tests/library-limits.json）と同じ', async () => {
+  const { STD_C_FUNCTIONS } = await import('../src/engine/std-names.js');
+  const { names, classified } = JSON.parse(read('tests/library-limits.json'));
+  const supported = Object.keys(classified.c.headers).filter(h => classified.c.headers[h] === 'supported' && names.c.functions[h]?.length);
+  assert.deepEqual(STD_C_FUNCTIONS, Object.fromEntries(supported.map(h => [h, names.c.functions[h]])));
 });
 
 test('ADR-028 決定 10：docs/library.md・library.en.md に、約束した export がすべて載り、Known Limitations の例は本当に扱えない', () => {

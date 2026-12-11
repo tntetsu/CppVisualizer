@@ -820,15 +820,14 @@
       "toupper"
      ],
      "unsupported": [
+      "isblank",
       "iscntrl",
       "isgraph",
       "isprint",
       "ispunct",
       "isxdigit"
      ],
-     "undeclared": [
-      "isblank"
-     ],
+     "undeclared": [],
      "internal-error": []
     },
     "limits.h": {
@@ -856,31 +855,18 @@
      ],
      "unsupported": [
       "acos",
-      "asin",
-      "atan",
-      "cbrt",
-      "cosh",
-      "exp2",
-      "fmax",
-      "fmin",
-      "hypot",
-      "log2",
-      "lround",
-      "sinh",
-      "tanh",
-      "trunc"
-     ],
-     "undeclared": [
       "acosf",
       "acosh",
       "acoshf",
       "acoshl",
       "acosl",
+      "asin",
       "asinf",
       "asinh",
       "asinhf",
       "asinhl",
       "asinl",
+      "atan",
       "atan2f",
       "atan2l",
       "atanf",
@@ -888,6 +874,7 @@
       "atanhf",
       "atanhl",
       "atanl",
+      "cbrt",
       "cbrtf",
       "cbrtl",
       "ceilf",
@@ -896,6 +883,7 @@
       "copysignf",
       "copysignl",
       "cosf",
+      "cosh",
       "coshf",
       "coshl",
       "cosl",
@@ -905,6 +893,7 @@
       "erfcl",
       "erff",
       "erfl",
+      "exp2",
       "exp2f",
       "exp2l",
       "expf",
@@ -922,8 +911,10 @@
       "fma",
       "fmaf",
       "fmal",
+      "fmax",
       "fmaxf",
       "fmaxl",
+      "fmin",
       "fminf",
       "fminl",
       "fmodf",
@@ -931,6 +922,7 @@
       "frexp",
       "frexpf",
       "frexpl",
+      "hypot",
       "hypotf",
       "hypotl",
       "ilogb",
@@ -953,6 +945,7 @@
       "log1p",
       "log1pf",
       "log1pl",
+      "log2",
       "log2f",
       "log2l",
       "logb",
@@ -963,6 +956,7 @@
       "lrint",
       "lrintf",
       "lrintl",
+      "lround",
       "lroundf",
       "lroundl",
       "modf",
@@ -1000,21 +994,25 @@
       "scalbnf",
       "scalbnl",
       "sinf",
+      "sinh",
       "sinhf",
       "sinhl",
       "sinl",
       "sqrtf",
       "sqrtl",
       "tanf",
+      "tanh",
       "tanhf",
       "tanhl",
       "tanl",
       "tgamma",
       "tgammaf",
       "tgammal",
+      "trunc",
       "truncf",
       "truncl"
      ],
+     "undeclared": [],
      "internal-error": []
     },
     "stdbool.h": {
@@ -1041,18 +1039,22 @@
       "sprintf"
      ],
      "unsupported": [
+      "clearerr",
       "fclose",
       "feof",
       "ferror",
       "fflush",
       "fgetc",
+      "fgetpos",
       "fopen",
       "fprintf",
       "fputc",
       "fputs",
       "fread",
+      "freopen",
       "fscanf",
       "fseek",
+      "fsetpos",
       "ftell",
       "fwrite",
       "getc",
@@ -1061,26 +1063,21 @@
       "remove",
       "rename",
       "rewind",
-      "sscanf",
-      "ungetc",
-      "vprintf",
-      "vsprintf"
-     ],
-     "undeclared": [
-      "clearerr",
-      "fgetpos",
-      "freopen",
-      "fsetpos",
       "setbuf",
       "setvbuf",
+      "sscanf",
       "tmpfile",
       "tmpnam",
+      "ungetc",
       "vfprintf",
       "vfscanf",
+      "vprintf",
       "vscanf",
       "vsnprintf",
+      "vsprintf",
       "vsscanf"
      ],
+     "undeclared": [],
      "internal-error": []
     },
     "stdlib.h": {
@@ -1101,6 +1098,8 @@
      ],
      "unsupported": [
       "abort",
+      "aligned_alloc",
+      "at_quick_exit",
       "atexit",
       "atol",
       "atoll",
@@ -1108,26 +1107,23 @@
       "getenv",
       "ldiv",
       "llabs",
-      "strtod",
-      "strtol",
-      "strtoll",
-      "strtoul",
-      "system"
-     ],
-     "undeclared": [
-      "aligned_alloc",
-      "at_quick_exit",
       "lldiv",
       "mblen",
       "mbstowcs",
       "mbtowc",
       "quick_exit",
+      "strtod",
       "strtof",
+      "strtol",
       "strtold",
+      "strtoll",
+      "strtoul",
       "strtoull",
+      "system",
       "wcstombs",
       "wctomb"
      ],
+     "undeclared": [],
      "internal-error": []
     },
     "string.h": {
@@ -1148,17 +1144,16 @@
      "unsupported": [
       "memchr",
       "memcmp",
+      "strcoll",
       "strcspn",
       "strerror",
       "strncat",
       "strpbrk",
       "strspn",
-      "strtok"
-     ],
-     "undeclared": [
-      "strcoll",
+      "strtok",
       "strxfrm"
      ],
+     "undeclared": [],
      "internal-error": []
     },
     "time.h": {
@@ -1341,9 +1336,6 @@
       "swap"
      ],
      "unsupported": [
-      "remove"
-     ],
-     "undeclared": [
       "stable_sort",
       "find",
       "count",
@@ -1361,8 +1353,10 @@
       "all_of",
       "any_of",
       "for_each",
-      "transform"
+      "transform",
+      "remove"
      ],
+     "undeclared": [],
      "internal-error": []
     },
     "numeric": {
@@ -1383,20 +1377,20 @@
       "stod",
       "getline"
      ],
-     "unsupported": [],
-     "undeclared": [
+     "unsupported": [
       "stol",
       "stoll"
      ],
+     "undeclared": [],
      "internal-error": []
     },
     "utility": {
      "supported": [],
-     "unsupported": [],
-     "undeclared": [
+     "unsupported": [
       "make_pair",
       "move"
      ],
+     "undeclared": [],
      "internal-error": []
     }
    }

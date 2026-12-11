@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.0.js';
+import { run } from './cpp-interpreter-0.1.1.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.0.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.0.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.0.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.1.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.1.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.1.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.0.mjs main.cpp --trace out.json   # トレースを
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.0'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.1'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -304,26 +304,26 @@ int main(void) {
 | `long double x = 1.0L;` | C・C++ | `long double` | Unsupported |
 | `#include <stdint.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h` の 9 個だけ | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
-| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | 可変長引数の関数（`...`）を書くこと（台帳 XR-052）。**文面がずれている**：「引数の数が合いません」と言う | CompileError |
+| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | 可変長引数の関数（`...`）を書くこと（`<stdarg.h>`。台帳 XR-052）。0.1.0 では「引数の数が合いません」と言った | Unsupported |
 | `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | 型の違うポインタを通した読み書き（`char *` で `int` を読む） | 実行時に Unsupported |
 | `int x = 1;\n    long n = (long)&x;` | C | ポインタと整数の変換 | 実行時に Unsupported |
-| `FILE *fp = fopen("a.txt", "r");` | C | ファイルの読み書き。**文面がずれている**：`FILE` が「宣言されていません」と言う | CompileError |
-| `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など 64 個は「まだ対応していません」と言う） | Unsupported |
-| `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | **文面がずれている**標準の関数（下の「標準ライブラリの数え上げ」）：`isblank` が「宣言されていません」と言う | CompileError |
-| `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）と `acosh`・`erf` などが「宣言されていません」と言う | CompileError |
+| `FILE *fp = fopen("a.txt", "r");` | C | ファイルの読み書き（0.1.0 では `FILE` が「宣言されていません」と言った） | Unsupported |
+| `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など。下の「標準ライブラリの数え上げ」） | Unsupported |
+| `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | 使える関数の一覧にない標準の関数（下の「標準ライブラリの数え上げ」。0.1.0 では `isblank` などが「宣言されていません」と言った） | Unsupported |
+| `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
 | `#include <set>` | C++ | ヘッダー：`<set>`・`<queue>`・`<stack>`・`<unordered_map>`・`<deque>`・`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>` と C のヘッダーの C++ の名前（`<cstdio>` など） | Unsupported |
 | `#include <queue>` | C++ | `queue`・`priority_queue`（台帳 XR-049） | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
 | `pair<int, int> p = make_pair(1, 2);` | C++ | `pair` を単独で使うこと（`map` の要素としては使える。台帳 XR-049） | Unsupported |
-| `map<string, int> m;\n    for (auto& [k, v] : m) { }` | C++ | 構造化束縛。**エンジンの誤りで落ちる**（台帳 XR-054） | internal-error |
-| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | イテレーターを変数に入れること（`sort(v.begin(), v.end())` の引数としては使える）。**文面がずれている**：`auto` で書くと型の誤りと言う | CompileError |
-| `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える）。**文面がずれている**：型の誤りと言う | CompileError |
+| `struct P { int x; int y; };\nint main() { P p = {1, 2}; auto [a, b] = p; return a; }` | C++ | 構造化束縛の宣言（範囲 `for` の `for (auto& [k, v] : m)` は使える。[ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
+| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | イテレーターを変数に入れること（`sort(v.begin(), v.end())` の引数としては使える。0.1.0 では `auto` で書くと型の誤りと言った） | Unsupported |
+| `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える。0.1.0 では型の誤りと言った） | Unsupported |
 | `vector<int> v;\n    v.emplace_back(1);` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」） | Unsupported |
-| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>` の関数のうち `sort`・`reverse`・`max`・`min`・`swap` のほか。**文面がずれている**：`find` などが「宣言されていません」と言う | CompileError |
+| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>`・`<numeric>` の関数のうち `sort`・`reverse`・`max`・`min`・`swap` のほか（0.1.0 では `find` などが「宣言されていません」と言った） | Unsupported |
 | `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` のラムダ式 | Unsupported |
 | `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | 多重継承 | Unsupported |
-| `template <typename... T> void f(T... xs) { }` | C++ | 可変個のテンプレート引数。**文面がずれている**：「型でないテンプレートの引数」と言う | Unsupported |
+| `template <typename... T> void f(T... xs) { }` | C++ | 可変個のテンプレート引数（0.1.0 では「型でないテンプレートの引数」と言った） | Unsupported |
 
 ほかに、`argc`・`argv`、自作のヘッダー・複数のファイル、`static_assert`、ファイルの読み書き（`fstream` も）、`union` を使ったバイトの読み替え、`memset` で 0 以外のバイトを `int` などに入れることもない。使える範囲の全体は [README](../README.md) と同じ。
 
@@ -334,11 +334,11 @@ int main(void) {
 | 対象 | 本物から取る方法 | 使える | 「まだ対応していません」と言う | 「宣言されていません」と言う（文面がずれている） |
 |---|---|---|---|---|
 | C の標準ヘッダー（C17 の 29 個） | — | 9 | 20 | — |
-| 使えるヘッダーの関数 | `gcc -std=c17 -aux-info` | 55 | 64 | 171（`math.h` の `float` 版・`long double` 版が多い。`isblank`・`vsnprintf`・`strtoull`・`lldiv`・`strcoll` など） |
+| 使えるヘッダーの関数 | `gcc -std=c17 -aux-info` | 55 | 235 | 0（0.1.0 では 171） |
 | `string`・`vector`・`map` のメンバー関数 | `gdb` の `ptype`（と、テンプレートのメンバー `emplace_back` などを手で足したもの） | 30 | 66 | 0 |
-| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 9 | 5 | 22（`find`・`count`・`max_element`・`binary_search`・`make_pair`・`stol` など） |
+| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 9 | 27 | 0（0.1.0 では 22） |
 
-「宣言されていません」と言うものは、本物では使える名前なので、文面がずれている（使えないことに変わりはない）。0.1.0 ではこのまま出し、直すかは別に決める。
+本物にある関数の名前（C は gcc から取り出した名前、C++ は主な関数。`src/engine/std-names.js`）は、呼ぶと「まだ対応していません」と言う（0.1.1 から。[ADR-030](adr/ADR-030-engine-gaps.md)）。0.1.0 では、本物では使える名前を「宣言されていません」と言っていた。
 
 ### 実行
 
@@ -366,6 +366,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
+| 0.1.1 | 2026-12-12 | エンジンの抜けを直した（[ADR-029](adr/ADR-029-structured-bindings.md)・[ADR-030](adr/ADR-030-engine-gaps.md)）：範囲 `for` の構造化束縛 `for (auto& [k, v] : m)` が動く（0.1.0 は `internal-error`）。本物にある標準の関数（`isblank`・`find` など）・`auto it = v.begin();`・例外の変数・`FILE`・`...` の関数・可変個のテンプレートは、「宣言されていません」・型の誤りでなく `Unsupported`。map のキーの書き換え（`p.first = …`）は g++ と同じ `CompileError`。API・トレースの欄・値の JSON の形は同じ |
 | 0.1.0 | 2026-12-12 | 最初の版。共通コア `multilang-core-2026.12.08` |
 
 ## 作る人へ（このリポジトリの中の手順）

@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-028 -->
+<!-- 反映済み: ADR-030 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -80,6 +80,9 @@ GoVisualizer がジェネリクスの見せ方を決めたのを受けて（台�
 ### インタープリター単体の配布（2026-12-12）
 
 PyVisualizer・JavaVisualizer に続けて、エンジンを画面とは別に「C・C++ のインタープリター単体」（`c-interpreter.js`・`cpp-interpreter.js`、版とタグ `cpp-interpreter-vX.Y.Z` は 1 つ）として配る（ADR-028、計画は [library-plan.md](library-plan.md)、使い方は [library.md](library.md)）。`error.type` で学習者の誤り（`UndefinedBehavior:<種類>`）とツールが扱えないもの（`Unsupported`）を分けるため、エンジンの実行時の誤りの種類 `other` を分け直した（画面は変えない）。扱えないもの（Known Limitations）は、本物の gcc・g++・gdb から標準ライブラリの名前を取り出してエンジンに渡し、数えた。npm には出さず、Pages の `lib/` と GitHub の Release で配る。
+
+続けて、そのとき見つけたエンジンの抜けのうち、範囲 for の構造化束縛（`for (auto &[k, v] : m)`。エンジンが内部の誤りで落ちていた。台帳 XR-054）を動かした。各名前は要素の中を指す参照（`auto &`）か写し（`auto`）。範囲 for の外の宣言 `auto [a, b] = p;` は「まだ対応していません」で止める（ADR-029）。
+そのほかの抜け（本物にある標準の関数を「宣言されていません」と言う、`auto it = v.begin();`・例外の変数・`FILE`・`...` の関数・可変個のテンプレートの文面、map のキーの書き換えを止めていない）も直した（ADR-030）。どれも使える範囲は広げず、文面を「まだ対応していません」か g++ と同じエラーにした。
 
 ## 5. C の MVP の範囲（Phase 2）
 

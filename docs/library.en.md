@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.1.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.0.js';
+import { run } from './cpp-interpreter-0.1.1.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.0.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.0.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.0.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.1.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.1.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.1.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.0'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.1'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -304,26 +304,26 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `long double x = 1.0L;` | C, C++ | `long double` | Unsupported |
 | `#include <stdint.h>` | C | Headers: only 9 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h` | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
-| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | Writing variadic functions (`...`). **Misleading message**: says the number of arguments is wrong | CompileError |
+| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | Writing variadic functions (`...`, `<stdarg.h>`). 0.1.0 said the number of arguments was wrong | Unsupported |
 | `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | Reading or writing through a pointer of a different type (`int` through `char *`) | Unsupported at run time |
 | `int x = 1;\n    long n = (long)&x;` | C | Converting between pointers and integers | Unsupported at run time |
-| `FILE *fp = fopen("a.txt", "r");` | C | File I/O. **Misleading message**: says `FILE` is undeclared | CompileError |
-| `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | Standard functions not on the supported list (64 such as `strtok`, `sscanf` and `strtol` are reported as "not supported yet") | Unsupported |
-| `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions with a **misleading message** (see "Counting the standard library" below): `isblank` is reported as undeclared | CompileError |
-| `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …) and `acosh`, `erf` and others are reported as undeclared | CompileError |
+| `FILE *fp = fopen("a.txt", "r");` | C | File I/O (0.1.0 said `FILE` was undeclared) | Unsupported |
+| `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | Standard functions not on the supported list (`strtok`, `sscanf`, `strtol` and others; see "Counting the standard library" below) | Unsupported |
+| `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions not on the supported list (see "Counting the standard library" below; 0.1.0 reported `isblank` and others as undeclared) | Unsupported |
+| `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …), `acosh`, `erf` and others | Unsupported |
 | `#include <set>` | C++ | Headers: `<set>`, `<queue>`, `<stack>`, `<unordered_map>`, `<deque>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>` and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
 | `#include <queue>` | C++ | `queue`, `priority_queue` | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map` | Unsupported |
 | `#include <thread>` | C++ | Threads | Unsupported |
 | `pair<int, int> p = make_pair(1, 2);` | C++ | Using `pair` on its own (works as a `map` element) | Unsupported |
-| `map<string, int> m;\n    for (auto& [k, v] : m) { }` | C++ | Structured bindings. **Crashes with an engine bug** | internal-error |
-| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | Storing an iterator in a variable (works as an argument, as in `sort(v.begin(), v.end())`). **Misleading message**: with `auto`, reports a type error | CompileError |
-| `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | Making an exception object as a variable (`throw out_of_range("…")` and `catch` work). **Misleading message**: reports a type error | CompileError |
+| `struct P { int x; int y; };\nint main() { P p = {1, 2}; auto [a, b] = p; return a; }` | C++ | Structured binding declarations (they work in range-based `for`, as in `for (auto& [k, v] : m)`; [ADR-029](adr/ADR-029-structured-bindings.md). In 0.1.0 they crash with an engine bug even in range-based `for`) | Unsupported |
+| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | Storing an iterator in a variable (works as an argument, as in `sort(v.begin(), v.end())`; with `auto`, 0.1.0 reported a type error) | Unsupported |
+| `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | Making an exception object as a variable (`throw out_of_range("…")` and `catch` work; 0.1.0 reported a type error) | Unsupported |
 | `vector<int> v;\n    v.emplace_back(1);` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below) | Unsupported |
-| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>` functions other than `sort`, `reverse`, `max`, `min` and `swap`. **Misleading message**: `find` and others are reported as undeclared | CompileError |
+| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>` and `<numeric>` functions other than `sort`, `reverse`, `max`, `min` and `swap` (0.1.0 reported `find` and others as undeclared) | Unsupported |
 | `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` lambdas | Unsupported |
 | `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | Multiple inheritance | Unsupported |
-| `template <typename... T> void f(T... xs) { }` | C++ | Variadic templates. **Misleading message**: says "non-type template parameters" | Unsupported |
+| `template <typename... T> void f(T... xs) { }` | C++ | Variadic templates (0.1.0 said "non-type template parameters") | Unsupported |
 
 Also not supported: `argc` / `argv`, headers of your own and multiple files, `static_assert`, file I/O (including `fstream`), reinterpreting bytes through a `union`, and `memset` with non-zero bytes into `int` and similar. The full supported range is the same as in the [README](../README.en.md).
 
@@ -334,11 +334,11 @@ Standard-library names were taken from real gcc, g++ and gdb, passed to this int
 | Target | Taken from | Supported | Reported as "not supported yet" | Reported as undeclared (misleading message) |
 |---|---|---|---|---|
 | C standard headers (the 29 in C17) | — | 9 | 20 | — |
-| Functions of the supported headers | `gcc -std=c17 -aux-info` | 55 | 64 | 171 (mostly the `float` and `long double` versions in `math.h`; also `isblank`, `vsnprintf`, `strtoull`, `lldiv`, `strcoll`, …) |
+| Functions of the supported headers | `gcc -std=c17 -aux-info` | 55 | 235 | 0 (171 in 0.1.0) |
 | Member functions of `string`, `vector`, `map` | gdb `ptype` (plus template members such as `emplace_back` added by hand) | 30 | 66 | 0 |
-| Functions of `<algorithm>`, `<numeric>`, `<string>`, `<utility>` (36 used in teaching material, listed by hand and checked with g++) | — | 9 | 5 | 22 (`find`, `count`, `max_element`, `binary_search`, `make_pair`, `stol`, …) |
+| Functions of `<algorithm>`, `<numeric>`, `<string>`, `<utility>` (36 used in teaching material, listed by hand and checked with g++) | — | 9 | 27 | 0 (22 in 0.1.0) |
 
-Names reported as undeclared do exist in the real library, so the message is misleading (they cannot be used either way). 0.1.0 ships with this as it is; whether to fix it is decided separately.
+Calling a name that exists in the real library (for C, the names taken from gcc; for C++, the main functions; `src/engine/std-names.js`) says "not supported yet" (from 0.1.1; [ADR-030](adr/ADR-030-engine-gaps.md)). 0.1.0 reported names that exist in the real library as undeclared.
 
 ### Execution
 
@@ -366,4 +366,5 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
+| 0.1.1 | 2026-12-12 | Engine gaps fixed ([ADR-029](adr/ADR-029-structured-bindings.md), [ADR-030](adr/ADR-030-engine-gaps.md)): structured bindings in range-based `for` (`for (auto& [k, v] : m)`) work (0.1.0 gave an `internal-error`). Standard functions that exist in the real library (`isblank`, `find`, …), `auto it = v.begin();`, exception objects as variables, `FILE`, variadic functions and variadic templates give `Unsupported` instead of "undeclared" or a type error. Writing a map key (`p.first = …`) is a `CompileError` with the g++ wording. The API, trace fields and value JSON shapes are unchanged |
 | 0.1.0 | 2026-12-12 | First release. Shared core `multilang-core-2026.12.08` |
