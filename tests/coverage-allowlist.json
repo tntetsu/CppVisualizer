@@ -45,15 +45,15 @@
       "why": "単項演算子は - + ! ~ & * だけで、上ですべて扱っている（守りの行）"
     },
     {
-      "code": "throw new CRuntimeError('other', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);",
+      "code": "throw new CRuntimeError('unsupported', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);",
       "why": "対応していないメソッドは、静的な検査（stringMethod の STRING_METHODS）が先に止める（守りの行）"
     },
     {
-      "code": "throw new CRuntimeError('other', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);",
+      "code": "throw new CRuntimeError('unsupported', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);",
       "why": "対応していないメソッドは、静的な検査（vectorMethod）が先に止める（守りの行）"
     },
     {
-      "code": "throw new CRuntimeError('other', `map のメソッド ${name} は、まだ対応していません`, node.loc, `std::map::${name} is not supported yet`);",
+      "code": "throw new CRuntimeError('unsupported', `map のメソッド ${name} は、まだ対応していません`, node.loc, `std::map::${name} is not supported yet`);",
       "why": "対応していないメソッドは、静的な検査（mapMethod）が先に止める（守りの行）"
     }
   ],
@@ -65,10 +65,6 @@
     {
       "code": "outOfRange(block, off, want, loc, writing);",
       "why": "構造体のパディングを指すポインタ。型の付いたポインタの演算では作れない（char * で作ると、型の違うポインタとして先に止まる。守りの行）"
-    },
-    {
-      "code": "return { target: base, key: null, path };",
-      "why": "pointee の最後。箱（変数の配列・構造体、malloc の領域、文字列リテラル）の型はいつも配列か構造体で、上の 2 つの場合のどちらかで返る（守りの行）"
     }
   ],
   "src/engine/parse.js": [
@@ -125,6 +121,16 @@
     {
       "code": "return { ok: false };",
       "why": "cin >> で読める型（数・char・char の配列）は上ですべて扱い、ほかの型は静的な検査（streamOp）が先に止める（守りの行）"
+    }
+  ],
+  "src/lib/to-json.js": [
+    {
+      "code": "return { type: 'unknown' };",
+      "why": "トレースに出る値の種類は上ですべて扱っている（守りの行。全サンプル・テストのプログラムで unknown が出ないことを tests/library.test.js が確かめる）"
+    },
+    {
+      "code": "return String(v);",
+      "why": "repr に来る値の種類は上ですべて扱っている（守りの行。数・真偽値・文字・ポインタ・箱などは前の行で返る）"
     }
   ]
 }

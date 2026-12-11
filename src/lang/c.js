@@ -7,6 +7,7 @@
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
 import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap } from '../engine/memory.js';
+import { charLiteral, pointerText } from '../engine/show.js';
 import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
@@ -29,28 +30,6 @@ export function localizeCError(message, lang) {
 
 const isArr = (v) => Array.isArray(v) && !!v.__c;
 const isStructVal = (v) => v?.__type__ === 'CStruct';
-
-/** char の書き方（'a'・'\0'・'\n'） */
-function charLiteral(code) {
-  const esc = { 0: '\\0', 7: '\\a', 8: '\\b', 9: '\\t', 10: '\\n', 11: '\\v', 12: '\\f', 13: '\\r', 39: "\\'", 92: '\\\\' };
-  if (esc[code] !== undefined) return `'${esc[code]}'`;
-  const c = code & 0xff;
-  if (c >= 32 && c < 127) return `'${String.fromCharCode(c)}'`;
-  return `'\\x${c.toString(16).padStart(2, '0')}'`;
-}
-
-/**
- * ポインタの書き方（変数・式のビュー）：指す先を C の式で書く（&x・&a[2]・&s.x・&a[1][0]）。名前のない箱（malloc の領域・
- * 文字列リテラル）は、箱の中の位置だけを書く（→・→[2]・→.next）。メモリ・オブジェクトのビューは矢印で見せる（pointer）
- */
-function pointerText(p) {
-  const t = pointee(p);
-  if (t.target === null && t.variable === undefined) return `→${t.path}`;   // std::string の中の文字
-  if (t.variable !== undefined) return `&${t.variable}${t.path}`;
-  const name = p.base.__c.name;
-  if (name) return t.path ? `&${name}${t.path}` : (p.base.__c.ctype.kind === 'array' ? name : `&${name}`);
-  return `→${t.path}`;
-}
 
 /** 画面から使うデバッガー：解放し忘れを、画面の言語でコンソールに知らせる（ADR-006） */
 class CVisualizerDebugger extends CDebugger {

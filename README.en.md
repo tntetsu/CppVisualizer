@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-027 -->
+<!-- 反映済み: ADR-028 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -65,6 +65,29 @@ Templates (`template <typename T>`): function templates (the types are deduced f
 
 Not supported yet: multiple inheritance, template specialization, non-type template parameters (`template <int N>`), default template arguments, member functions of class templates defined outside the class, overloaded function templates, `mutable` lambdas and lambdas with `auto` parameters, code that uses iterators, other containers such as `set`.
 
+## Using it as a library (c-interpreter / cpp-interpreter)
+
+The engine behind the site is also shipped as standalone C and C++ interpreters (0.x; the trace format may change). They run C and C++ in the browser alone and return the execution (the trace) one expression evaluation at a time, for your own visualizer, auto-grader or learning-log analysis. Undefined behavior comes back as an error with its kind, so mistakes that "happen to work" can be told apart.
+
+```js
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+
+const result = run(`#include <stdio.h>
+int main(void) {
+    int a[3] = {1, 2, 3};
+    int *p = &a[1];
+    printf("%d\\n", p[2]);
+    return 0;
+}`);
+result.status;   // 'runtime-error' (mistakes in the program do not throw; you get a status and an error)
+result.error;    // { type: 'UndefinedBehavior:out-of-bounds', message: "index 3 out of bounds for type 'int [3]'", line: 5, column: 20 }
+result.trace;    // array of events (start and end of each expression and statement, with a snapshot of the variables)
+
+const dbg = createDebugger(result);   // step through by the same "human" units as the site
+```
+
+For C++ use `cpp-interpreter-0.1.0.js` (same API). There is also a Node CLI (`node c-interpreter-cli-0.1.0.mjs main.c --trace out.json`). The API, trace format, value JSON (a pointer is the box it points into and the position), Known Limitations and versioning are in [docs/library.en.md](docs/library.en.md); a minimal example is [lib/example.html](lib/example.html).
+
 ## Running locally
 
 The shared core (JSInterpreter, branch `feature/interp-core`) and the screen (JSVisualizer, branch `feature/multilang`) must be checked out in sibling directories.
@@ -98,12 +121,14 @@ npm run mutation:check   # mutation check: breaks the engine and the harness on 
 | `tests/cpp.test.js` | C++ features not supported yet stop with “not supported yet”; `cerr` |
 | `tests/messages-en.test.js` | No Japanese left in English error messages |
 | `tests/adr-examples.test.js`, `tests/value-model.test.js` | User-visible examples of design decisions (ADRs); how values are shown on screen |
+| `tests/library.test.js` | Imports the standalone interpreter files in Node and a browser and checks the promised API, value JSON shapes, CLI and the Known Limitations examples |
 | `tests/ui-memory.test.js`, `tests/manual.test.js` | Where the arrows on screen start and end (in a browser); the manual’s images and links |
 
 ## Documents (in Japanese)
 
 - [Development plan](docs/development-plan.md) (phase status) and a report for each phase (`docs/phase0-report.md` …)
 - Design decisions: [docs/adr/](docs/adr/)
+- The interpreter on its own (library and CLI): [docs/library.en.md](docs/library.en.md) (in English; [ADR-028](docs/adr/ADR-028-interpreter-library.md))
 - Harness (the mechanisms that enforce the rules): [docs/harness/](docs/harness/README.md)
 
 ## License

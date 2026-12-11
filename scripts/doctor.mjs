@@ -10,6 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { unreleasedNote } from './lib/unreleased.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const PROJECTS = resolve(ROOT, '..');
@@ -73,6 +74,9 @@ check('hooks の設定（.claude/settings.json）', existsSync(join(ROOT, '.clau
 for (const h of ['protect-production.py', 'command-guard.py', 'commit-gate.py']) {
   check(`  hook ${h}`, existsSync(join(ROOT, '.claude/hooks', h)));
 }
+
+// インタープリター単体（ADR-028）：前の Release の後に、出していない変更があるか（知らせだけ。足りないものには数えない）
+console.log(`ℹ インタープリター単体：${unreleasedNote((args) => sh('git', ['-C', ROOT, ...args]))}`);
 
 console.log(bad ? `\n${bad} 個が足りない（→ の直し方を見る）` : '\nすべてそろっている');
 process.exit(bad ? 1 : 0);

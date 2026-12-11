@@ -340,6 +340,21 @@ const MUTATIONS = [
     from: '    if other_push and unpinned_branch_push(other_push[0], other_push[2]):', to: '    if False:', test: 'tests/harness.test.js' },
   { name: 'hook：共有のリポジトリで、行き先だけの push（今のブランチ）を名指しとみなす', file: '.claude/hooks/command-guard.py',
     from: '        return True       # 今のブランチを、その時の先頭まで出す', to: '        return False', test: 'tests/harness.test.js' },
+  // インタープリター単体（ADR-028。JavaVisualizer の 12 通りに合わせた）
+  ...[
+    ['エラーメッセージの既定の言語を日本語にする（決定 3）', 'src/lib/interpreter.js', "lang = 'en' } = {}) {", "lang = 'ja' } = {}) {"],
+    ['上限で止まったのを step-limit にしない（internal-error になる）', 'src/lib/interpreter.js', 'if (cause instanceof RangeError && MAX_STEPS_MESSAGE.test(cause.message)) {', 'if (false) {'],
+    ['静的な検査の「まだ対応していません」を CompileError にする（Unsupported と分けない。決定 3）', 'src/lib/interpreter.js', "err(e.unsupported ? 'Unsupported' : 'CompileError', e.gcc ?? body, body, e.loc)", "err('CompileError', e.gcc ?? body, body, e.loc)"],
+    ['実行中の「まだ対応していません」を未定義動作にする（決定 3）', 'src/lib/interpreter.js', "  if (e.kind === 'unsupported') return 'Unsupported';\n", ''],
+    ['捕まえられなかった例外の英語を what() でなく説明の文面にする（決定 4）', 'src/lib/interpreter.js', "(e.kind === 'uncaught' ? e.what ?? null : e.english)", '(e.english)'],
+    ['types を env の名前に絞らない（まだ宣言していない変数の型が入る。決定 7）', 'src/lib/interpreter.js', '  for (const s of envs) for (const k of Object.keys(s)) if (table[k] !== undefined && !(k in out)) out[k] = table[k];\n  return out;', '  return table;'],
+    ['break・continue の印を値として書く（unknown が出る）', 'src/lib/interpreter.js', '&& !isSignal(ev.value);', ';'],
+    ['8 バイトの整数を JSON の数にする（桁が丸められる。決定 5）', 'src/lib/to-json.js', "if (typeof v === 'bigint') return { type: 'int64', value: String(v) };", "if (typeof v === 'bigint') return Number(v);"],
+    ['同じ箱の 2 度目を ref にしない（循環で止まらない。決定 5）', 'src/lib/to-json.js', "      if (done.has(id)) return { type: 'ref', id };\n", ''],
+    ['heap の箱に alloc を書かない（malloc と new が分からない）', 'src/lib/to-json.js', "    if (c.region === 'heap') head.alloc = c.allocKind ?? 'malloc';\n", ''],
+    ['配布物の先頭に、中に含めた部品のライセンスを書かない', 'scripts/build-lib.mjs', "    ...packages.map(p => ` *   ${p.name} (${p.license}) ${p.copyright}`),\n", ''],
+    ['Release の後の共通コアのタグの変化を、出していない変更に数えない', 'scripts/lib/unreleased.mjs', "const coreChanged = coreAt(last) !== coreAt('HEAD');", 'const coreChanged = false;'],
+  ].map(([name, file, from, to]) => ({ name: `ライブラリ：${name}`, file, from, to, test: 'tests/library.test.js' })),
   // 画面の比べの認めた違いの一覧（HAR-039。JSInterpreter の HAR-005 を写し戻した。台帳 XR-038）
   ...[
     ['認めた違いの後の表示を見ない（認めた違いに別の変化が混ざっても通す）', 'scripts/lib/siblings.mjs', ' && s.before === d.before && s.after === d.after;', ' && s.before === d.before;'],

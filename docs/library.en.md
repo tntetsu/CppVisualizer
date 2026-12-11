@@ -1,0 +1,369 @@
+# c-interpreter / cpp-interpreter: the C and C++ interpreters on their own (library and CLI)
+
+> [日本語](library.md)
+
+The CppVisualizer engine, shipped apart from the site as a standalone C and C++ interpreter ([ADR-028](adr/ADR-028-interpreter-library.md), in Japanese). It runs C and C++ programs **in the browser alone** and returns the execution (the trace) **one expression evaluation at a time**, so you can build it into your own visualizer, auto-grader or learning-log analysis.
+
+- **Undefined behavior is stopped and explained**: out-of-bounds indexing, use after free, double free, reading an uninitialized value, dereferencing a null pointer, signed integer overflow and more are returned with their kind (`UndefinedBehavior:out-of-bounds` and so on). An auto-grader can tell apart the mistakes that a real compiler lets "happen to work".
+- **Memory comes as boxes and arrows**: a pointer says which box it points into and where, and box numbers stay the same for the whole run. Freed boxes, boxes whose scope has ended and leaked allocations are all visible.
+- It is the same engine as the CppVisualizer site, tested against real gcc and g++ (output and exit status) and gdb (how variables change). English errors use the gcc / g++ wording.
+- There are two files, one for C (`c-interpreter.js`) and one for C++ (`cpp-interpreter.js`). Both contain the same engine and differ only in which language they read the source as. The API is the same.
+- **In 0.x versions the trace format may change.** To reproduce results in research, use a versioned URL.
+
+## Usage
+
+### Browser
+
+One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled in).
+
+```html
+<script type="module">
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+
+  const result = run(`#include <stdio.h>
+int main(void) {
+    int x = 1 + 2 * 3;
+    printf("%d\\n", x);
+    return 0;
+}`);
+  console.log(result.status);        // 'ok'
+  console.log(result.output);        // ['7']
+  console.log(result.exitCode);      // 0
+  console.log(result.trace.length);  // number of events, one per expression evaluation
+</script>
+```
+
+| URL | Contents |
+|---|---|
+| `https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-X.Y.Z.js`, `cpp-interpreter-X.Y.Z.js` | That version (never changes; use these for research) |
+| `https://tntetsu.github.io/CppVisualizer/lib/c-interpreter.js`, `cpp-interpreter.js` | The latest released version (changes when a new version comes out) |
+| `https://tntetsu.github.io/CppVisualizer/lib/example.html` | A minimal example (choose C or C++, run, and show the trace as a table; one HTML file) |
+
+### Node
+
+Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
+
+```js
+import { run } from './cpp-interpreter-0.1.0.js';
+const { status, output, error } = run(source, { stdin: '3 4\n' });
+```
+
+### CLI
+
+`c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
+
+```bash
+node c-interpreter-cli-0.1.0.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.0.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.0.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+```
+
+| Option | Meaning |
+|---|---|
+| `--stdin FILE` | Input for `scanf` and `cin` (same as the second argument) |
+| `--lang en\|ja` | Language of error messages and notices (default `en`) |
+| `--max-steps N` | Maximum number of events to record (default 2,000,000) |
+| `--trace FILE` | Write `{ version, language, status, output, error, exitCode, leaks, trace }` as JSON |
+| `--no-env` | With `--trace`, leave out each event's variables (`env`) and types (`types`) |
+| `--version` | Print the version |
+
+Without an input file, `main.stdin` is read if it exists. The program's output goes to stdout; errors, notices, leaks and the event count go to stderr. English errors look like the real tools (syntax and compile errors as `main.c:5:5: error: expected ',' or ';' before 'return'`, undefined behavior in the UBSan form `main.c:8:20: runtime error: index 2 out of bounds for type 'int [2]'`, an uncaught C++ exception as `terminate called after throwing an instance of 'std::out_of_range'` followed by a `what():` line). The exit code is the program's own on normal completion (`main`'s return value or `exit`'s argument), 1 on an error or the step limit, and 2 on a usage error. Inside this repository `node scripts/run.mjs` is the same tool (a `.cpp` extension means C++).
+
+## API
+
+Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpreter.js`). The engine's internals (internal value representations, AST contents) are not.
+
+| Export | What it does |
+|---|---|
+| `run(source, options?)` | Runs the program and returns the result. **Never throws for mistakes in the program** (syntax, compile, undefined behavior, exceptions) |
+| `createDebugger(result)` | Makes a step-through tool from a `run` result (also works on a trace that stopped with an error) |
+| `toJSON(value)` | Turns a trace value into a fixed, JSON-safe shape (see "Value JSON" below) |
+| `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
+| `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
+| `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
+| `VERSION` | The version (`'0.1.0'`; the same for C and C++) |
+| `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
+
+### run(source, options?)
+
+`source` is the contents of one file and needs a `main`. Only standard headers can be `#include`d (no headers of your own with `#include "…"`, no multiple files). Command-line arguments (`argv`) cannot be passed.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `maxSteps` | 100,000 | Maximum number of events to record (a stopped trace may run a little past it). Beyond it, the run stops with `status: 'step-limit'` (protection against infinite loops) |
+| `stdin` | `''` | The text read by `scanf`, `getchar`, `fgets` and `cin`. Input read is not echoed into the output (as when real programs read piped stdin) |
+| `lang` | `'en'` | Language of error messages and notices. `'en'` uses the gcc / g++ wording; `'ja'` gives beginner-friendly Japanese explanations |
+
+The result is `{ status, source, trace, output, consoleLogs, error, exitCode, leaks }`:
+
+| Field | Contents |
+|---|---|
+| `status` | `'ok'`, `'syntax-error'` (syntax errors, compile errors and constructs not supported yet), `'runtime-error'` (undefined behavior, uncaught exceptions and so on), `'step-limit'` or `'internal-error'` (a bug in the engine; please report it) |
+| `trace` | The array of events (see "Trace format"). On an error, the events up to where it stopped. Empty for `syntax-error` |
+| `output` | The output as an array of lines (stdout bytes decoded as UTF-8 and split at newlines, `printf` and `cout` in the order written; a last line without a newline still counts) |
+| `consoleLogs` | Output pieces `{ atIndex, level: 'log', text, eol }`, plus notices `{ atIndex: 0, level: 'warn', text }` (code gcc warns about but which is not stopped, such as `if (x = 1)` or unused variables) and the leak report (on the last event, worded like LeakSanitizer). `atIndex` is the event where it was written |
+| `error` | `null`, or `{ type, message, line, column }` (table below). `message` is the text alone, without the kind or line (its wording may change between versions) |
+| `exitCode` | `main`'s return value or `exit()`'s argument (0–255). `null` when the run stopped on an error |
+| `leaks` | Allocations not freed at the end, `[{ bytes, line, type, alloc }]` (`alloc` is `'malloc'`, `'new'` or `'new[]'`) |
+
+| What happened | `status` | `error.type` | `error.message` (`'en'`) |
+|---|---|---|---|
+| Syntax error | `syntax-error` | `'SyntaxError'` | gcc's wording (`expected ';' before '}' token`) |
+| A construct, header or function not supported yet | `syntax-error` | `'Unsupported'` | `goto is not supported yet`, `the header <stdint.h> is not supported yet`, … |
+| Compile error (static checks, including some stricter than gcc) | `syntax-error` | `'CompileError'` | gcc / g++ wording (`invalid conversion from 'void*' to 'int*' [-fpermissive]`) |
+| Undefined behavior, or an error that also aborts a real program | `runtime-error` | `'UndefinedBehavior:<kind>'` (table below) | Worded like AddressSanitizer / UBSan (`index 3 out of bounds for type 'int [3]'`) |
+| Uncaught C++ exception | `runtime-error` | The thrown type's name (`'std::out_of_range'`, `'int'`, a class of your own) | The `what()` text (`null` when there is none) |
+| "Not supported" found while running | `runtime-error` | `'Unsupported'` | `access to an object of type 'int' through a pointer to 'char' is not supported`, … |
+| Calls nested too deeply | `runtime-error` | `'StackOverflow'` | `stack overflow` |
+| Step limit | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` |
+| Bug in the engine | `internal-error` | `null` | The JavaScript error message |
+
+If `error.type` starts with `'UndefinedBehavior:'` the learner's code is at fault; `'Unsupported'` means this tool cannot handle it (kept apart so that an auto-grader does not count a gap in the tool as the learner's mistake). With `'ja'`, `message` is a beginner-friendly explanation in Japanese.
+
+| Undefined behavior kind | What happened |
+|---|---|
+| `out-of-bounds` | Read or wrote outside an array, a `malloc` block, a `string` or a `vector` |
+| `use-after-free` | Used memory after `free` / `delete` |
+| `double-free` | Freed the same block twice |
+| `bad-free` | Freed something that did not come from `malloc` / `new`, or mixed up `new[]` and `delete` |
+| `uninit` | Read a place that was never given a value |
+| `null` | Read or wrote through a null pointer |
+| `dangling` | Used a pointer or reference to a variable whose scope has ended |
+| `overflow` | Signed integer overflow, a bad shift width, or a conversion out of range |
+| `div-zero` | Integer division by zero |
+| `pointer` | Subtracting pointers into different arrays, and the like |
+| `missing-return` | A value-returning function ended without `return` and the value was used |
+| `other` | Anything else (writing to a string literal, a `printf` format that does not match the argument type, overlapping `memcpy`, …) |
+
+Only usage mistakes (`source` not a string, an unknown `lang`) throw a `TypeError`.
+
+### createDebugger(result)
+
+Walks a `run` result one step at a time, forwards or backwards (the trace already exists, so going back is instant).
+
+| Operation | What it does |
+|---|---|
+| `stepIn()`, `stepBack()` | One event forward / back |
+| `stepOver()`, `stepOut()` | Skip over the current node / run until the current function returns |
+| `humanStep()`, `humanStepBack()` | Forward / back by the units a person reads (declarations, assignments, conditions, each loop iteration, calls and returns). Stops at the same places as the step buttons on the CppVisualizer site. The stopping points may change between versions |
+| `continue(breakpoints)` | Run until a line such as `[{ line: 3 }]` is hit |
+| `getCurrentEvent()` | The current event (`null` once finished) |
+| `getVariables('local' \| 'all')` | The current variables (name → value; read values with `toJSON` / `repr`) |
+| `getCallStack()` | The current call stack |
+| `getConsoleOutput()` | The output pieces so far |
+| `isDone()` | Whether the end has been reached |
+| `cursor`, `trace` | Current position and the trace (read only) |
+
+```js
+const result = run(`int main(void) {
+    int total = 0;
+    for (int i = 0; i < 3; i++) {
+        total += i;
+    }
+    return 0;
+}`);
+const dbg = createDebugger(result);
+for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
+  console.log(dbg.getCurrentEvent().loc.line, repr(dbg.getVariables('all').total));
+}
+// 2 0 → 3 0 → 3 0 → 4 0 → 3 0 → … (stops at the for condition, update and body on each iteration)
+```
+
+### repr and typeName
+
+`repr(value)` returns the C notation used on the site. A pointer is written as the C expression it points to (`&a[1]`, `&n`); a pointer into a nameless box (a `malloc` block, a string literal) as `→[0]` or `→.next`; a pointer to nothing as `NULL` in C and `nullptr` in C++; a place never given a value as `?`. Overloaded C++ `operator<<` is never called.
+
+`typeName(value)` gives the type name when the value carries a type (`'int [3]'`, `'struct P'`, `'int *'`, `'char'`, `'string'`, `'vector<int>'`, `'map<string, int>'`, `'Node'`). **Numbers whose type the value alone does not decide (`int` or `double`, `long` or `long long`) give `null`**, because the engine does not tell them apart by value. The declared types are in `types` from `traceToJSON`.
+
+## Trace format
+
+`trace` is an array of events, one recorded when evaluation of an expression or statement starts (`enter`) and one when it ends (`exit`). Each event holds a snapshot of the variables at that moment, so any point can be revisited (omniscient debugging).
+
+| Field | Contents |
+|---|---|
+| `phase` | `'enter'` (evaluation starts) or `'exit'` (ends) |
+| `nodeType` | The kind of node (table below) |
+| `loc`, `end` | Source position `{ line, column }` (both 1-based; `end` includes the last character). `end` is set for expression nodes only, `null` for statements |
+| `depth` | Nesting depth of the node |
+| `callDepth` | Function-call depth |
+| `callStack` | The call stack `[{ name, loc, args, callId }]` (`callId` numbers each call, so calls to the same function can be told apart) |
+| `env` | A snapshot of the variables: an array of name → value maps from the innermost scope outwards (the last one is the global variables) |
+| `types` | `traceToJSON` only: the declared types of the variables in `env` (name → `'int'`, `'int *'`, `'int [3]'`, `'struct P'`, `'vector<int>'`). This is where `int` and `double` differ |
+| `value` | The result of the evaluation (`exit` only; read with `toJSON` / `repr`) |
+| `matchIdx` | Index of the matching `enter` / `exit` |
+
+Other fields (`frameEnvs`, `globalBlockVars`, `leaked` on the last event) exist for the site and are not promised (`traceToJSON` leaves them out; leaks are in the result's `leaks`).
+
+### Example: `int x = 1 + 2 * 3;`
+
+```c
+int main(void) {
+    int x = 1 + 2 * 3;
+    return 0;
+}
+```
+
+gives 20 events.
+
+| Index | phase | nodeType | value |
+|---|---|---|---|
+| 0 | enter | Program | |
+| 1 | enter | BlockStatement (body of `main`) | |
+| 2 | enter | VariableDeclaration | |
+| 3 | enter | BinaryExpression (`1 + 2 * 3`) | |
+| 4 | enter | Literal | |
+| 5 | exit | Literal | `1` |
+| 6 | enter | BinaryExpression (`2 * 3`) | |
+| 7 | enter | Literal | |
+| 8 | exit | Literal | `2` |
+| 9 | enter | Literal | |
+| 10 | exit | Literal | `3` |
+| 11 | exit | BinaryExpression | `6` |
+| 12 | exit | BinaryExpression | `7` |
+| 13 | exit | VariableDeclaration | |
+| 14 | enter | ReturnStatement | |
+| 15 | enter | Literal | |
+| 16 | exit | Literal | `0` |
+| 17 | exit | ReturnStatement | `0` |
+| 18 | exit | BlockStatement | `0` |
+| 19 | exit | Program | |
+
+### Node types
+
+Constructs that mean the same as in JavaScript reuse the ESTree names; C and C++-specific constructs get new names ([ADR-003](adr/ADR-003-ast-and-trace.md), in Japanese).
+
+| nodeType | C / C++ |
+|---|---|
+| `Program` | The whole program (initializing globals and `static` variables, then calling `main`) |
+| `BlockStatement` | `{ … }` (function bodies too) |
+| `VariableDeclaration` | A variable declaration (`int x = 1;`) |
+| `ExpressionStatement`, `EmptyStatement` | An expression statement, `;` |
+| `AssignmentExpression`, `UpdateExpression` | Assignment (`=`, `+=`, …), `++` / `--` |
+| `Identifier`, `Literal`, `ThisExpression` | A name, a literal, `this` |
+| `BinaryExpression`, `UnaryExpression`, `LogicalExpression` | Binary operators, unary operators (`*p`, `&x`, `-x`, `!x`), `&&` / `\|\|` |
+| `ConditionalExpression`, `CastExpression`, `SizeofExpression` | The conditional operator, casts, `sizeof` |
+| `CallExpression`, `MemberExpression` | Function calls; `s.x` / `p->x` / `a[i]` |
+| `SequenceExpression` | The `,` operator (`i++, j--` in a `for` update and so on) |
+| `IfStatement`, `SwitchStatement`, `WhileStatement`, `DoWhileStatement`, `ForStatement` | `if`, `switch`, `while`, `do while`, `for` |
+| `BreakStatement`, `ContinueStatement`, `ReturnStatement` | `break`, `continue`, `return` |
+| `CaseMatch` | The `case` of a `switch` that matched |
+| `NewExpression`, `DeleteExpression` | C++ `new`, `delete` |
+| `ConstructExpression` | A C++ expression that makes a temporary object (`Point(1, 2)`, `string(3, 'a')`) |
+| `FieldInit` | One entry of a C++ constructor's member initializer list (`: val(v)`) |
+| `ForOfStatement`, `RangeCheck`, `LoopBinding` | The C++ range `for` (`for (int x : v)`); the "is there a next element" check before each iteration; assigning the loop variable on each iteration |
+| `LambdaExpression` | A C++ lambda expression |
+| `TryStatement`, `ThrowStatement`, `CatchBinding` | C++ `try`, `throw`, and the point where `catch` takes the exception |
+
+## Value JSON
+
+Trace values are the engine's internal representations, which are not promised. Read them through `toJSON` / `traceToJSON`, which give the shapes below (these shapes are promised). `toJSON` never calls user code.
+
+| C / C++ | JSON |
+|---|---|
+| `short`, `int`, `unsigned int`, `enum` values | A number (`3`) |
+| 8-byte integers (`long`, `long long`, `unsigned long`, `size_t`) | `{"type": "int64", "value": "9223372036854775807"}` (always this shape; unsigned types as non-negative decimal) |
+| `float`, `double` | A number (`0.5`). `NaN`, `Infinity`, `-Infinity` as `{"type": "double", "value": "NaN"}` |
+| `char` (all three) | `{"type": "char", "code": 97, "value": "a"}` (`value` only for printable ASCII; `'\n'` is `{"type": "char", "code": 10}`) |
+| `bool` (`_Bool`) | A boolean |
+| Null pointer (`NULL`, `nullptr`) | `null` |
+| A place never given a value (uninitialized) | `{"type": "uninit"}` |
+| Array (box) | `{"type": "array", "elemType": "int", "id": 1, "region": "stack", "address": "0x7ffc…", "items": [...]}` (2-D arrays are arrays of arrays; inner arrays carry no `id`) |
+| Struct or class object (box) | `{"type": "struct", "class": "P", "id": 2, "region": "stack", "address": "…", "attrs": {"x": 1, "c": …}}` (`class` is the C `struct` tag or `typedef` name, or the C++ class name. A derived object has its actual class, with base-class fields first in `attrs`) |
+| `malloc` / `new` block (box) | The shapes above with `"region": "heap"` and `"alloc": "malloc"` (`"new"`, `"new[]"`). `"freed": true` once freed |
+| String literal (box) | A `char` array with `"region": "rodata"` |
+| Pointer | `{"type": "pointer", "to": "int", "target": box, "offset": 4, "path": "[1]", "address": "0x7ffc…"}`. `target` is the box pointed into, `offset` the byte offset from its start, `path` the position inside it in C notation (`"[1]"`, `".next"`, `"[1][0]"`; `null` when pointing outside the box) |
+| Pointer to a variable (`&x`) | `{"type": "pointer", "to": "int", "variable": "x", "frame": 1, "address": "…"}` (`frame` is the `callId` of the call that owns the variable; `null` for globals) |
+| C++ reference (`int &r = x`) | Same as a pointer, with `"type": "reference"` |
+| Function pointer, function called | `{"type": "function", "name": "add"}` (built-in functions such as `printf` too, by name only) |
+| `std::string` | `{"type": "string", "value": "hi"}` |
+| `std::vector` (box) | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
+| `std::map` (box) | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}` (in key order) |
+| Iterator (the value of `v.begin()`) | `{"type": "iterator", "class": "vector<int>::iterator", "index": 0}` |
+| Lambda | `{"type": "lambda", "name": "lambda#1"}` |
+| Exception object | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
+| `cout`, `cin`, `endl` | `{"type": "stream", "name": "cout"}`, `{"type": "manipulator", "name": "endl"}` |
+
+- **A box's `id` is the engine's box number and stays the same for the whole run** (so the same `malloc` block can be followed across events). Boxes always carry an `id`; within one event (one call for `toJSON`), a box written a second time becomes `{"type": "ref", "id": n}`. The box fields `freed` (freed) and `dead` (scope ended) appear only when `true`. `address` is a made-up address (different from the real one, but the same on every run).
+- **`int` and `double` are not told apart by value** (`3` may be the `int` 3 or the `double` 3.0). Declared types are in `types` and in an array's `elemType`. Expression values (`value`) carry no type.
+- Events of `break` and `continue` statements have no `value`.
+
+`traceToJSON(trace, { env: false })` leaves out each event's `env` and `types`. With `env`, the size grows with events × variables (100,000 events can reach hundreds of MB).
+
+## Known Limitations
+
+Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but this interpreter does not (`tests/library.test.js` checks that each example really fails; once one is supported, it is removed from this table). Examples go inside `main` (ones starting with `#include` or a declaration go before `main`, and ones containing `main` are whole programs).
+
+### Syntax and headers
+
+| Example | Language | What | Result |
+|---|---|---|---|
+| `goto end;\n    end: ;` | C, C++ | `goto` and labels | Unsupported |
+| `union U { int i; float f; };` | C, C++ | `union` | Unsupported |
+| `int n = 3;\n    int a[n];` | C, C++ | Variable-length arrays | Unsupported |
+| `struct S { int f : 3; };` | C, C++ | Bit-fields | Unsupported |
+| `long double x = 1.0L;` | C, C++ | `long double` | Unsupported |
+| `#include <stdint.h>` | C | Headers: only 9 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h` | Unsupported |
+| `#include <assert.h>` | C | `assert` | Unsupported |
+| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | Writing variadic functions (`...`). **Misleading message**: says the number of arguments is wrong | CompileError |
+| `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | Reading or writing through a pointer of a different type (`int` through `char *`) | Unsupported at run time |
+| `int x = 1;\n    long n = (long)&x;` | C | Converting between pointers and integers | Unsupported at run time |
+| `FILE *fp = fopen("a.txt", "r");` | C | File I/O. **Misleading message**: says `FILE` is undeclared | CompileError |
+| `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | Standard functions not on the supported list (64 such as `strtok`, `sscanf` and `strtol` are reported as "not supported yet") | Unsupported |
+| `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions with a **misleading message** (see "Counting the standard library" below): `isblank` is reported as undeclared | CompileError |
+| `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …) and `acosh`, `erf` and others are reported as undeclared | CompileError |
+| `#include <set>` | C++ | Headers: `<set>`, `<queue>`, `<stack>`, `<unordered_map>`, `<deque>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>` and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
+| `#include <queue>` | C++ | `queue`, `priority_queue` | Unsupported |
+| `#include <unordered_map>` | C++ | `unordered_map` | Unsupported |
+| `#include <thread>` | C++ | Threads | Unsupported |
+| `pair<int, int> p = make_pair(1, 2);` | C++ | Using `pair` on its own (works as a `map` element) | Unsupported |
+| `map<string, int> m;\n    for (auto& [k, v] : m) { }` | C++ | Structured bindings. **Crashes with an engine bug** | internal-error |
+| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | Storing an iterator in a variable (works as an argument, as in `sort(v.begin(), v.end())`). **Misleading message**: with `auto`, reports a type error | CompileError |
+| `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | Making an exception object as a variable (`throw out_of_range("…")` and `catch` work). **Misleading message**: reports a type error | CompileError |
+| `vector<int> v;\n    v.emplace_back(1);` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below) | Unsupported |
+| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>` functions other than `sort`, `reverse`, `max`, `min` and `swap`. **Misleading message**: `find` and others are reported as undeclared | CompileError |
+| `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` lambdas | Unsupported |
+| `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | Multiple inheritance | Unsupported |
+| `template <typename... T> void f(T... xs) { }` | C++ | Variadic templates. **Misleading message**: says "non-type template parameters" | Unsupported |
+
+Also not supported: `argc` / `argv`, headers of your own and multiple files, `static_assert`, file I/O (including `fstream`), reinterpreting bytes through a `union`, and `memset` with non-zero bytes into `int` and similar. The full supported range is the same as in the [README](../README.en.md).
+
+### Counting the standard library
+
+Standard-library names were taken from real gcc, g++ and gdb, passed to this interpreter one by one, and sorted by the message returned (`tests/tools/library-limits.mjs`; results in [tests/library-limits.json](../tests/library-limits.json); gcc 14.2.0).
+
+| Target | Taken from | Supported | Reported as "not supported yet" | Reported as undeclared (misleading message) |
+|---|---|---|---|---|
+| C standard headers (the 29 in C17) | — | 9 | 20 | — |
+| Functions of the supported headers | `gcc -std=c17 -aux-info` | 55 | 64 | 171 (mostly the `float` and `long double` versions in `math.h`; also `isblank`, `vsnprintf`, `strtoull`, `lldiv`, `strcoll`, …) |
+| Member functions of `string`, `vector`, `map` | gdb `ptype` (plus template members such as `emplace_back` added by hand) | 30 | 66 | 0 |
+| Functions of `<algorithm>`, `<numeric>`, `<string>`, `<utility>` (36 used in teaching material, listed by hand and checked with g++) | — | 9 | 5 | 22 (`find`, `count`, `max_element`, `binary_search`, `make_pair`, `stol`, …) |
+
+Names reported as undeclared do exist in the real library, so the message is misleading (they cannot be used either way). 0.1.0 ships with this as it is; whether to fix it is decided separately.
+
+### Execution
+
+| Topic | Details |
+|---|---|
+| Evaluation order | Where the order is unspecified (`f() + g()`, function arguments), evaluation is left to right (real gcc evaluates arguments right to left; [ADR-003](adr/ADR-003-ast-and-trace.md)). Unsequenced modifications (`i = i++ + 1`) are compile errors only in the forms the static check can find |
+| Type sizes | The same as gcc on x86-64 Linux (`int` 4, `long` 8, pointers 8 bytes; struct padding too) |
+| Addresses | Made-up addresses (`%p` prints differ from the real ones but are the same on every run) |
+| Fixed values | `rand()` follows the glibc sequence (same seed, same numbers as the real thing). `time()` returns a fixed value |
+| Call depth | Deep recursion works, but past the shared core's limit the run stops with `StackOverflow` (real programs may go deeper) |
+| Run length | Stops at `maxSteps` (default 100,000 events). The whole trace is kept in memory, so raising it uses a lot of memory |
+| Output | Stdout bytes are decoded as UTF-8 (invalid bytes become replacement characters). Output to `cerr` is not in `output` |
+| Concurrency | A run is synchronous to the end (`run` blocks until it returns). To keep a page responsive on long runs, call it inside a Web Worker |
+
+## Versions and change log
+
+Versions are `0.MINOR.PATCH`, counted separately from the CppVisualizer site releases and shared by C and C++ (there is one engine).
+
+- **MINOR**: when a promised API, trace field or value JSON shape changes incompatibly
+- **PATCH**: same shapes, but the trace for the same program changes (stopping points, error wording, newly supported constructs), including shared-core updates
+
+Old versions are not patched (a bug fix is a new PATCH). The contents of a versioned URL never change.
+
+### Change log
+
+| Version | Date | Changes |
+|---|---|---|
+| 0.1.0 | 2026-12-12 | First release. Shared core `multilang-core-2026.12.08` |

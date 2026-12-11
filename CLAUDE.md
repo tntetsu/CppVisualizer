@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-027 -->
+<!-- 反映済み: ADR-028 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -101,7 +101,8 @@ npm test                        # 全テスト（本物との比較に gcc・gdb
 npm run coverage:check          # カバレッジの抜けの確認（2 分ほど）
 npm run test:dom                # 画面の回帰テスト（HEAD と作業中のソースを比べる。C 版・C++ 版。ポート 8129・8130）（比べる相手の記録は ~/.cache/cppvisualizer/test-dom/ に置いて再利用する。--no-cache で撮り直す。HAR-024）
 node scripts/build.mjs --serve  # ビルドして確認 http://127.0.0.1:8125/（C++ 版）・/c/（C 版）（Python は 8123、Java は 8124）
-node scripts/run.mjs main.c [入力]       # エンジンだけで実行（.cpp なら C++ として）
+node scripts/run.mjs main.c [入力]       # エンジンだけで実行（.cpp なら C++ として。エラーは既定で英語。--lang ja で日本語）
+node scripts/build-lib.mjs               # インタープリター単体（c-interpreter.js・cpp-interpreter.js と CLI）を dist/ に作る（ADR-028。版を出すのは --release、出すのは確認を取ってから）
 node scripts/capture-spike.mjs <出力先>  # 全サンプル × 全タブのスクリーンショットとブラウザのエラー（ポート 8128）
 node scripts/shot.mjs <サンプル|ファイル.c> --human 6 --tab memory -o 出力.png   # 1 つの場面の撮影（ポート 8162）
 node scripts/capture-manual-screenshots.mjs [c|cpp]   # マニュアル（manual/c/・manual/cpp/）の画像を撮り直す（画面を変えたら。ポート 8163）

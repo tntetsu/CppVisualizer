@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-027 -->
+<!-- 反映済み: ADR-028 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -23,6 +23,7 @@ C と C++ のプログラムの実行過程を可視化する。出発点は [Py
 | デバッガー（ノードの分類） | `src/engine/c-debugger.js` |
 | 言語プロファイル | `src/lang/c.js`・`src/lang/cpp.js`、`src/app.js`（どちらのサイトかで切り替える） |
 | ビルド | `scripts/build.mjs`（`web/` に C++ 版、`web/c/` に C 版） |
+| インタープリター単体（ライブラリ・CLI） | `src/lib/`（表の層・値の JSON・版）、`scripts/build-lib.mjs`（`c-interpreter.js`・`cpp-interpreter.js` と CLI）、`scripts/run.mjs`（CLI の本体）。ADR-028、[library.md](library.md) |
 | 本物との比較 | `tests/oracle.test.js`（`gcc`・`g++`）、`tests/line-state.test.js`（`gdb`） |
 
 ## 3. Phase 0 で決めること（ADR にする）
@@ -75,6 +76,10 @@ Phase 1 のあと、Phase 2 の前に、ハーネスエンジニアリングの�
 ### テンプレート（2026-12-05）
 
 GoVisualizer がジェネリクスの見せ方を決めたのを受けて（台帳 XR-025）、C++ の関数テンプレートとクラステンプレート（メンバー関数はクラスの中）を動かした。呼び出しの名前に決まった型引数（`maxOf<int>`）、変数は実際の型で見せる。特殊化・型でないパラメータ・既定の型引数・クラスの外のメンバー関数の定義・関数テンプレートの多重定義は「まだ対応していません」で止める（ADR-018）。続けて、値で受け取った引数を return するときに中身を移す（ムーブ）ことを本物どおりにした（ADR-019）。書いた写すコンストラクタを、変数の初期化・値の引数・値の return で呼ぶ（ADR-020）。クラスの配列の要素ごとにコンストラクタ・デストラクタを呼ぶ（ADR-021）。配列のフィールドの初期値（`int nums[3] = {1, 2, 3};`）と、`=` のない `{ }` の初期化（`int a[3]{4, 5, 6};`・`S u{{5, 6}, 7};`）を受け付ける（ADR-022）。static のメンバー（`static int count;` と `int Counter::count = 0;`、`static` のメンバー関数）を動かす（ADR-023）。C・C++ とも const を確かめていなかったので、const の変数・引数・参照・オブジェクトのフィールド・配列の要素への代入と `++`・`--` を gcc・g++ と同じ文面で止める（ADR-024）。const の string・vector・map・クラスのオブジェクトの書き換え（const でないメンバー関数・`push_back`・`v[0] = 5`・const でない参照に渡すこと）も g++ と同じ文面で止める（ADR-025）。const へのポインタの指す先（`*p = 0`・`p->x = 1`・`q->set(2)`）と `int *const p` の `p` への代入も止める（ADR-026）。const を指すポインタを const を指さないポインタに入れること（`int *q = p;`・`strcpy(msg, …)`）も止める（ADR-027。gcc は警告、g++ はエラー）。
+
+### インタープリター単体の配布（2026-12-12）
+
+PyVisualizer・JavaVisualizer に続けて、エンジンを画面とは別に「C・C++ のインタープリター単体」（`c-interpreter.js`・`cpp-interpreter.js`、版とタグ `cpp-interpreter-vX.Y.Z` は 1 つ）として配る（ADR-028、計画は [library-plan.md](library-plan.md)、使い方は [library.md](library.md)）。`error.type` で学習者の誤り（`UndefinedBehavior:<種類>`）とツールが扱えないもの（`Unsupported`）を分けるため、エンジンの実行時の誤りの種類 `other` を分け直した（画面は変えない）。扱えないもの（Known Limitations）は、本物の gcc・g++・gdb から標準ライブラリの名前を取り出してエンジンに渡し、数えた。npm には出さず、Pages の `lib/` と GitHub の Release で配る。
 
 ## 5. C の MVP の範囲（Phase 2）
 

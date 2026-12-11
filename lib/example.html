@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>c-interpreter / cpp-interpreter example</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; max-width: 60rem; }
+  textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.9rem; }
+  table { border-collapse: collapse; margin-top: 1rem; font-size: 0.85rem; }
+  th, td { border: 1px solid #ccc; padding: 0.2rem 0.5rem; text-align: left; vertical-align: top; }
+  td code { white-space: pre-wrap; }
+  #status { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>c-interpreter / cpp-interpreter example</h1>
+<p>
+  Runs C or C++ in the browser with <a href="https://github.com/tntetsu/CppVisualizer/blob/main/docs/library.md">c-interpreter / cpp-interpreter</a>
+  and lists the trace at the stops of <code>humanStep()</code> (one row per step a person would take).
+  Undefined behavior (here, reading past the end of an array) stops the program with an explanation.
+  This page is a single HTML file: view its source to see how the library is used.
+</p>
+<p>Language:
+  <label><input type="radio" name="language" value="c" checked> C (c-interpreter)</label>
+  <label><input type="radio" name="language" value="cpp"> C++ (cpp-interpreter)</label>
+</p>
+<textarea id="code" rows="16" spellcheck="false">#include &lt;stdio.h&gt;
+
+int sum(const int *a, int n) {
+    int total = 0;
+    for (int i = 0; i &lt;= n; i++) {   /* should be i &lt; n */
+        total += a[i];
+    }
+    return total;
+}
+
+int main(void) {
+    int scores[3] = {70, 85, 90};
+    int *p = &amp;scores[1];
+    printf("%d\n", *p);
+    printf("%d\n", sum(scores, 3));
+    return 0;
+}
+</textarea>
+<p>scanf / cin reads: <input id="stdin" size="30" placeholder="input text (use \n for a new line)"> <button id="run">Run</button></p>
+<p>Status: <span id="status">-</span> <span id="version"></span></p>
+<pre id="output"></pre>
+<table>
+  <thead><tr><th>#</th><th>event</th><th>line</th><th>node</th><th>value</th><th>call stack</th><th>local variables</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script type="module">
+  // The same files are served next to this page (https://tntetsu.github.io/CppVisualizer/lib/).
+  // Pin a version for reproducible results: './c-interpreter-0.1.0.js'
+  import * as C from './c-interpreter.js';
+  import * as Cpp from './cpp-interpreter.js';
+
+  const $ = (id) => document.getElementById(id);
+  const cell = (text) => { const td = document.createElement('td'); const c = document.createElement('code'); c.textContent = text; td.append(c); return td; };
+
+  function show() {
+    const language = document.querySelector('input[name=language]:checked').value;
+    const { run, createDebugger, repr, VERSION } = language === 'cpp' ? Cpp : C;
+    const result = run($('code').value, { stdin: $('stdin').value.replace(/\\n/g, '\n') });
+    $('status').textContent = result.status + (result.status === 'ok' ? ` (exit code ${result.exitCode})` : '');
+    $('version').textContent = `(${language}-interpreter ${VERSION})`;
+    const e = result.error;
+    const error = e ? `\n${e.type ?? 'Error'}${e.message !== null ? `: ${e.message}` : ''}${e.line ? ` (line ${e.line})` : ''}` : '';
+    const leaks = result.leaks.map(l => `\nnot freed: ${l.bytes} bytes (${l.type}) allocated at line ${l.line}`).join('');
+    $('output').textContent = result.output.join('\n') + error + leaks;
+
+    const rows = [];
+    const dbg = createDebugger(result);
+    for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
+      const ev = dbg.getCurrentEvent();
+      const vars = Object.entries(dbg.getVariables('local')).map(([k, v]) => `${k} = ${repr(v)}`).join('\n');
+      const tr = document.createElement('tr');
+      tr.append(
+        cell(String(rows.length + 1)),
+        cell(String(dbg.cursor)),
+        cell(String(ev.loc.line)),
+        cell(`${ev.phase} ${ev.nodeType}`),
+        cell(ev.phase === 'exit' && ev.value !== undefined ? repr(ev.value) : ''),
+        cell(ev.callStack.map(f => f.name).join(' > ')),
+        cell(vars),
+      );
+      rows.push(tr);
+    }
+    $('rows').replaceChildren(...rows);
+  }
+
+  $('run').addEventListener('click', show);
+  for (const r of document.querySelectorAll('input[name=language]')) r.addEventListener('change', show);
+  show();
+</script>
+</body>
+</html>

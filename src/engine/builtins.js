@@ -341,7 +341,7 @@ function copyRange(args, ctx, fn) {
   const to = scalarRange(dst, n, ctx.loc, { writing: true, fn });
   const same = from.length === to.length && from.every((x, i) => x.rel === to[i].rel && (sameType(x.type, to[i].type) || isInteger(x.type) && isInteger(to[i].type) && x.type.size === to[i].type.size || isPointer(x.type) && isPointer(to[i].type)));
   if (!same) {
-    throw new CRuntimeError('other', `${fn} で、型の違う場所どうしを写すことは、まだ対応していません（同じ型の配列・構造体どうしは写せます）`, ctx.loc,
+    throw new CRuntimeError('unsupported', `${fn} で、型の違う場所どうしを写すことは、まだ対応していません（同じ型の配列・構造体どうしは写せます）`, ctx.loc,
       `${fn} between objects of different types is not supported`);
   }
   const values = from.map(x => x.ref.get());   // 先に全部読む（memmove の重なり）
@@ -357,7 +357,7 @@ function allocate(ctx, size, fill) {
   let elem = ctx.node.allocType ?? T.uchar;
   if (elem.kind === 'void') elem = T.uchar;
   const n = Number(size);
-  if (n > 1 << 24) throw new CRuntimeError('other', `確保する大きさ（${n} バイト）が大きすぎます`, ctx.loc, 'requested allocation size exceeds maximum supported size');
+  if (n > 1 << 24) throw new CRuntimeError('unsupported', `確保する大きさ（${n} バイト）が大きすぎます`, ctx.loc, 'requested allocation size exceeds maximum supported size');
   const count = Math.floor(n / elem.size);
   const type = elem.kind === 'struct' && count === 1 ? elem : { kind: 'array', of: elem, length: count, size: count * elem.size, align: elem.align };
   const meta = rt.alloc.meta(type, 'heap', null);
@@ -522,7 +522,7 @@ export const BUILTINS = {
     for (const { type, ref } of scalarRange(args[0], Number(args[2]), ctx.loc, { writing: true, fn: 'memset' })) {
       const v = repeatedByte(b, type);
       if (v === undefined || v === null) {
-        throw new CRuntimeError('other', `memset で ${typeName(type)} の場所に 0 以外のバイト（${b}）を入れることは、まだ対応していません（0 で埋めるのは使えます）`, ctx.loc,
+        throw new CRuntimeError('unsupported', `memset で ${typeName(type)} の場所に 0 以外のバイト（${b}）を入れることは、まだ対応していません（0 で埋めるのは使えます）`, ctx.loc,
           `memset of a non-zero byte into an object of type '${typeName(type)}' is not supported`);
       }
       ref.set(v);

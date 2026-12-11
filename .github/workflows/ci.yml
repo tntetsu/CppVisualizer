@@ -95,6 +95,13 @@ jobs:
           rm -rf web
           node scripts/build.mjs
 
+      # インタープリター単体（ADR-028）：Pages の lib/ には Release に出した版だけを置く（build.mjs が置いた今のソースの配布物は消す）
+      - name: Replace lib/ with released c-interpreter / cpp-interpreter versions
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/lib-releases.mjs fetch web/lib
+
       - name: Upload Pages artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@v4

@@ -1,0 +1,378 @@
+# c-interpreter・cpp-interpreter：C・C++ のインタープリター単体（ライブラリ・CLI）
+
+> [English](library.en.md)
+
+CppVisualizer のエンジンを、画面とは別に「C・C++ のインタープリター単体」として配るもの（[ADR-028](adr/ADR-028-interpreter-library.md)）。C・C++ のプログラムを**ブラウザだけで**実行し、実行の過程（トレース）を**式の評価の単位で**返す。自分の可視化・自動採点・学習ログの分析に組み込める。
+
+- **未定義動作を、止めて説明する**：範囲外の添字・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照・符号付き整数のあふれなどを、種類つき（`UndefinedBehavior:out-of-bounds` など）で返す。本物の処理系では結果が決まらず「たまたま動く」誤りを、自動採点で見分けられる
+- **メモリを箱と矢印の形で受け取れる**：ポインタは「どの箱の、どこ」を指すかで書き、箱の番号は実行を通して同じ。解放した箱・スコープが終わった箱・解放し忘れた領域も分かる
+- 中身は CppVisualizer の画面と同じエンジン（本物の gcc・g++ と出力・終了コード、gdb で変数の状態の変化を比べるテストで確かめている）。英語のエラーは gcc・g++ と同じ文面
+- 配布物は C 用（`c-interpreter.js`）と C++ 用（`cpp-interpreter.js`）の 2 つ。中身は同じエンジンで、C として読むか C++ として読むかだけが違う。API は同じ
+- **0.x の版では、トレースの形式は変わりうる**。研究で結果を再現したいときは、版を固定した URL を使う
+
+## 使い方
+
+### ブラウザ
+
+1 つの ES モジュールで、ほかに何も要らない（共通コアと `@lezer/cpp` を中に含めている）。
+
+```html
+<script type="module">
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.0.js';
+
+  const result = run(`#include <stdio.h>
+int main(void) {
+    int x = 1 + 2 * 3;
+    printf("%d\\n", x);
+    return 0;
+}`);
+  console.log(result.status);        // 'ok'
+  console.log(result.output);        // ['7']
+  console.log(result.exitCode);      // 0
+  console.log(result.trace.length);  // 式の評価の単位のイベントの数
+</script>
+```
+
+| URL | 中身 |
+|---|---|
+| `https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` | その版（変わらない。研究にはこちら） |
+| `https://tntetsu.github.io/CppVisualizer/lib/c-interpreter.js`・`cpp-interpreter.js` | 出した最新の版（版を上げると中身が変わる） |
+| `https://tntetsu.github.io/CppVisualizer/lib/example.html` | 最小の利用例（C と C++ を選んで実行し、トレースを表にする。HTML 1 枚） |
+
+### Node
+
+[GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
+
+```js
+import { run } from './cpp-interpreter-0.1.0.js';
+const { status, output, error } = run(source, { stdin: '3 4\n' });
+```
+
+### CLI
+
+Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
+
+```bash
+node c-interpreter-cli-0.1.0.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.0.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.0.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+```
+
+| 選択肢 | 意味 |
+|---|---|
+| `--stdin FILE` | `scanf`・`cin` が読む入力のファイル（2 つ目の引数と同じ） |
+| `--lang en\|ja` | エラーメッセージ・注意の言語（既定 `en`） |
+| `--max-steps N` | 記録するイベントの数の上限（既定 2,000,000） |
+| `--trace FILE` | `{ version, language, status, output, error, exitCode, leaks, trace }` を JSON で書く |
+| `--no-env` | `--trace` で、各イベントの変数（`env`）と型（`types`）を省く |
+| `--version` | 版を表示する |
+
+入力のファイルを省くと、`main.stdin` があれば読む。プログラムの出力は標準出力、エラー・注意・解放し忘れとイベントの数は標準エラーに出す。英語のエラーは本物と同じ形（構文・コンパイルエラーは `main.c:5:5: error: expected ',' or ';' before 'return'`、未定義動作は UBSan の形 `main.c:8:20: runtime error: index 2 out of bounds for type 'int [2]'`、捕まえられなかった C++ の例外は `terminate called after throwing an instance of 'std::out_of_range'` と `what():` の 2 行）。終了コードは、正常に終わったらプログラムと同じ（`main` の戻り値・`exit` の引数）、誤り・上限で 1、使い方の誤りで 2。リポジトリの中では `node scripts/run.mjs` が同じもの（拡張子 `.cpp` なら C++）。
+
+## API
+
+約束するのは、次の export だけ（`c-interpreter.js`・`cpp-interpreter.js` で同じ）。エンジンの内部（値の内部の表現・AST の中身）は約束しない。
+
+| export | 内容 |
+|---|---|
+| `run(source, options?)` | 実行して結果を返す。**プログラムの誤り（構文・コンパイル・未定義動作・例外）では投げない** |
+| `createDebugger(result)` | `run` の結果からステップ実行の道具を作る（エラーで止まったトレースでも作れる） |
+| `toJSON(value)` | トレースの値を、JSON にできる決まった形にする（下の「値の JSON の形」） |
+| `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
+| `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
+| `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
+| `VERSION` | 版（`'0.1.0'`。C と C++ で同じ） |
+| `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
+
+### run(source, options?)
+
+`source` は 1 つのファイルの中身。`main` が要る。`#include` は標準のヘッダーだけ（自作のヘッダー `#include "…"`・複数のファイルは扱わない）。コマンドラインの引数（`argv`）は渡せない。
+
+| 選択肢 | 既定 | 意味 |
+|---|---|---|
+| `maxSteps` | 100,000 | 記録するイベントの数の上限（止まったときのトレースは、上限の近くで、少し多いことがある）。超えたら `status: 'step-limit'` で止まる（無限ループの対策） |
+| `stdin` | `''` | `scanf`・`getchar`・`fgets`・`cin` が読む文字列。読んだ入力は出力に入らない（本物に標準入力をパイプで渡したときと同じ） |
+| `lang` | `'en'` | エラーメッセージ・注意の言語。`'en'` は gcc・g++ と同じ文面、`'ja'` は初学者向けの日本語の説明 |
+
+結果 `{ status, source, trace, output, consoleLogs, error, exitCode, leaks }`：
+
+| 欄 | 内容 |
+|---|---|
+| `status` | `'ok'`・`'syntax-error'`（構文エラー・コンパイルエラー・まだ対応していない構文）・`'runtime-error'`（未定義動作・捕まえられなかった例外など）・`'step-limit'`・`'internal-error'`（エンジンの誤り。見つけたら知らせてほしい） |
+| `trace` | イベントの配列（下の「トレースの形式」）。エラーのときも止まるまでのものを返す。`syntax-error` では空 |
+| `output` | 出力の行の配列（標準出力のバイトを UTF-8 として読み、改行で分ける。`printf` と `cout` の出力を出した順に。最後の行が改行で終わっていなくても 1 行） |
+| `consoleLogs` | 出力の断片 `{ atIndex, level: 'log', text, eol }` と、注意 `{ atIndex: 0, level: 'warn', text }`（gcc が警告するが止めない書き方。`if (x = 1)`・使わない変数など）・解放し忘れの知らせ（最後のイベントに、LeakSanitizer に寄せた文面）。`atIndex` は出力したイベントの位置 |
+| `error` | `null`、または `{ type, message, line, column }`（下の表）。`message` は種類と行を含まない本文（文面は版で変わりうる） |
+| `exitCode` | `main` の戻り値・`exit()` の引数（0〜255）。誤りで止まったときは `null` |
+| `leaks` | 終わったときに解放していない領域 `[{ bytes, line, type, alloc }]`（`alloc` は `'malloc'`・`'new'`・`'new[]'`） |
+
+| 起きたこと | `status` | `error.type` | `error.message`（`'en'`） |
+|---|---|---|---|
+| 構文エラー | `syntax-error` | `'SyntaxError'` | gcc の文面（`expected ';' before '}' token`） |
+| まだ対応していない構文・ヘッダー・関数 | `syntax-error` | `'Unsupported'` | `goto is not supported yet`・`the header <stdint.h> is not supported yet` など |
+| コンパイルエラー（静的な検査。gcc より厳しく止めるものを含む） | `syntax-error` | `'CompileError'` | gcc・g++ の文面（`invalid conversion from 'void*' to 'int*' [-fpermissive]`） |
+| 未定義動作・本物でも異常終了する誤り | `runtime-error` | `'UndefinedBehavior:<種類>'`（下の表） | AddressSanitizer・UBSan に寄せた文面（`index 3 out of bounds for type 'int [3]'`） |
+| 捕まえられなかった C++ の例外 | `runtime-error` | 投げた型の名前（`'std::out_of_range'`・`'int'`・自作のクラスの名前） | `what()` の文面（ないときは `null`） |
+| 実行中に見つけた「まだ対応していません」 | `runtime-error` | `'Unsupported'` | `access to an object of type 'int' through a pointer to 'char' is not supported` など |
+| 呼び出しが深すぎる | `runtime-error` | `'StackOverflow'` | `stack overflow` |
+| ステップ数の上限 | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` |
+| エンジンの誤り | `internal-error` | `null` | JavaScript の誤りの文面 |
+
+`error.type` が `'UndefinedBehavior:'` で始まれば学習者のコードの誤り、`'Unsupported'` ならこのツールが扱えないもの（自動採点で、ツールの未対応を学習者の誤りとして数えないように分けている）。`'ja'` の `message` は、初学者向けの日本語の説明（`配列 a の範囲の外（添字 3）を読もうとしました。添字は 0 から 2 までです`）。
+
+| 未定義動作の種類 | 起きたこと |
+|---|---|
+| `out-of-bounds` | 配列・`malloc` の領域・`string`・`vector` の範囲の外を読み書きした |
+| `use-after-free` | `free`・`delete` した領域を使った |
+| `double-free` | 同じ領域を 2 度 `free`・`delete` した |
+| `bad-free` | `malloc`・`new` で得ていない場所を解放した・`new[]` と `delete` を組み違えた |
+| `uninit` | 値を入れていない場所を読んだ |
+| `null` | ヌルポインタの先を読み書きした |
+| `dangling` | スコープが終わった変数を指すポインタ・参照を使った |
+| `overflow` | 符号付き整数のあふれ・シフトの幅の誤り・範囲に入らない変換 |
+| `div-zero` | 整数を 0 で割った |
+| `pointer` | 別々の配列を指すポインタどうしの引き算など |
+| `missing-return` | 値を返す関数が `return` せずに終わり、その値を使った |
+| `other` | そのほか（文字列リテラルの書き換え・`printf` の書式と引数の型の違い・`memcpy` の重なりなど） |
+
+使い方の誤り（`source` が文字列でない、`lang` が違う）だけは `TypeError` を投げる。
+
+### createDebugger(result)
+
+`run` の結果を、前にも後ろにも 1 つずつたどる道具（トレースはもうできているので、戻るのも一瞬）。
+
+| 操作 | 内容 |
+|---|---|
+| `stepIn()`・`stepBack()` | イベントを 1 つ進む・戻る |
+| `stepOver()`・`stepOut()` | 今のノードの中を飛ばす・今の関数を出るまで進む |
+| `humanStep()`・`humanStepBack()` | 「人」が読む単位（宣言・代入・条件・ループの各回・関数の呼び出しと戻り）で進む・戻る。CppVisualizer の画面のステップのボタンと同じ所で止まる。止まる所は版で変わりうる |
+| `continue(breakpoints)` | `[{ line: 3 }]` のような行に当たるまで進む |
+| `getCurrentEvent()` | 今のイベント（終わっていれば `null`） |
+| `getVariables('local' \| 'all')` | 今の変数（名前 → 値。値は `toJSON`・`repr` で読む） |
+| `getCallStack()` | 今のコールスタック |
+| `getConsoleOutput()` | 今までの出力の断片 |
+| `isDone()` | 最後まで進んだか |
+| `cursor`・`trace` | 今の位置・トレース（読むだけ） |
+
+```js
+const result = run(`int main(void) {
+    int total = 0;
+    for (int i = 0; i < 3; i++) {
+        total += i;
+    }
+    return 0;
+}`);
+const dbg = createDebugger(result);
+for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
+  console.log(dbg.getCurrentEvent().loc.line, repr(dbg.getVariables('all').total));
+}
+// 2 0 → 3 0 → 3 0 → 4 0 → 3 0 → …（for の条件・更新・本体の各回で止まる）
+```
+
+### repr・typeName
+
+`repr(value)` は画面と同じ C の書き方を返す。ポインタは指す先の C の式（`&a[1]`・`&n`）、名前のない箱（`malloc` の領域・文字列リテラル）の中を指すポインタは `→[0]`・`→.next`、どこも指さないポインタは C では `NULL`、C++ では `nullptr`、値を入れていない場所は `?`。C++ の `operator<<` の多重定義は呼ばない。
+
+`typeName(value)` は値が型を持つときの型の名前（`'int [3]'`・`'struct P'`・`'int *'`・`'char'`・`'string'`・`'vector<int>'`・`'map<string, int>'`・`'Node'`）。**値だけでは型の決まらない数（`int` か `double` か、`long` か `long long` か）は `null`**（エンジンが値で区別しないため）。宣言の型は `traceToJSON` の `types` で分かる。
+
+## トレースの形式
+
+`trace` はイベントの配列。式や文の評価を始めるとき（`enter`）と終えたとき（`exit`）に 1 つずつ記録する。各イベントは、その時点の変数の写し（スナップショット）を持つので、どの時点にも戻れる（オムニシェント・デバッグ）。
+
+| 欄 | 内容 |
+|---|---|
+| `phase` | `'enter'`（評価を始める）・`'exit'`（終える） |
+| `nodeType` | ノードの種類（下の表） |
+| `loc`・`end` | ソースの位置 `{ line, column }`（どちらも 1 始まり。`end` は最後の文字を含む）。`end` は式のノードだけで、文では `null` |
+| `depth` | ノードの入れ子の深さ |
+| `callDepth` | 関数の呼び出しの深さ |
+| `callStack` | コールスタック `[{ name, loc, args, callId }]`（`callId` は呼び出しごとの通し番号。同じ関数の呼び出しを区別する） |
+| `env` | 変数の写し。内側のスコープから順の、名前 → 値の配列（最後がグローバル変数） |
+| `types` | `traceToJSON` だけ：`env` に出てくる変数の宣言の型（名前 → `'int'`・`'int *'`・`'int [3]'`・`'struct P'`・`'vector<int>'`）。`int` と `double` の違いはここで分かる |
+| `value` | 評価の結果（`exit` のときだけ。値は `toJSON`・`repr` で読む） |
+| `matchIdx` | 対になる `enter`／`exit` の位置 |
+
+ほかの欄（`frameEnvs`・`globalBlockVars`・最後のイベントの `leaked`）は画面の都合のもので、約束しない（`traceToJSON` は書かない。解放し忘れは結果の `leaks` で分かる）。
+
+### 例：`int x = 1 + 2 * 3;`
+
+```c
+int main(void) {
+    int x = 1 + 2 * 3;
+    return 0;
+}
+```
+
+は、20 個のイベントになる。
+
+| 位置 | phase | nodeType | value |
+|---|---|---|---|
+| 0 | enter | Program | |
+| 1 | enter | BlockStatement（`main` の本体） | |
+| 2 | enter | VariableDeclaration | |
+| 3 | enter | BinaryExpression（`1 + 2 * 3`） | |
+| 4 | enter | Literal | |
+| 5 | exit | Literal | `1` |
+| 6 | enter | BinaryExpression（`2 * 3`） | |
+| 7 | enter | Literal | |
+| 8 | exit | Literal | `2` |
+| 9 | enter | Literal | |
+| 10 | exit | Literal | `3` |
+| 11 | exit | BinaryExpression | `6` |
+| 12 | exit | BinaryExpression | `7` |
+| 13 | exit | VariableDeclaration | |
+| 14 | enter | ReturnStatement | |
+| 15 | enter | Literal | |
+| 16 | exit | Literal | `0` |
+| 17 | exit | ReturnStatement | `0` |
+| 18 | exit | BlockStatement | `0` |
+| 19 | exit | Program | |
+
+### ノードの種類
+
+意味が同じ構文には JavaScript（ESTree）の名前を流用し、C・C++ 固有の構文には新しい名前を足している（[ADR-003](adr/ADR-003-ast-and-trace.md)）。
+
+| nodeType | C・C++ |
+|---|---|
+| `Program` | プログラム全体（グローバル変数・`static` の変数の初期化と `main` の呼び出し） |
+| `BlockStatement` | `{ … }`（関数の本体も） |
+| `VariableDeclaration` | 変数の宣言（`int x = 1;`） |
+| `ExpressionStatement`・`EmptyStatement` | 式文・`;` |
+| `AssignmentExpression`・`UpdateExpression` | 代入（`=`・`+=` など）・`++`／`--` |
+| `Identifier`・`Literal`・`ThisExpression` | 名前・リテラル・`this` |
+| `BinaryExpression`・`UnaryExpression`・`LogicalExpression` | 二項演算・単項演算（`*p`・`&x`・`-x`・`!x`）・`&&`／`\|\|` |
+| `ConditionalExpression`・`CastExpression`・`SizeofExpression` | 条件演算子・キャスト・`sizeof` |
+| `CallExpression`・`MemberExpression` | 関数の呼び出し・`s.x`／`p->x`／`a[i]` |
+| `SequenceExpression` | `,` 演算子（`for` の更新の `i++, j--` など） |
+| `IfStatement`・`SwitchStatement`・`WhileStatement`・`DoWhileStatement`・`ForStatement` | `if`・`switch`・`while`・`do while`・`for` |
+| `BreakStatement`・`ContinueStatement`・`ReturnStatement` | `break`・`continue`・`return` |
+| `CaseMatch` | `switch` の当てはまった `case` |
+| `NewExpression`・`DeleteExpression` | C++ の `new`・`delete` |
+| `ConstructExpression` | C++ の一時的なオブジェクトを作る式（`Point(1, 2)`・`string(3, 'a')`） |
+| `FieldInit` | C++ のコンストラクタの初期化子の並びの 1 つ（`: val(v)`） |
+| `ForOfStatement`・`RangeCheck`・`LoopBinding` | C++ の範囲 `for`（`for (int x : v)`）・各回の前の「次の要素があるか」・各回のループ変数への代入 |
+| `LambdaExpression` | C++ のラムダ式 |
+| `TryStatement`・`ThrowStatement`・`CatchBinding` | C++ の `try`・`throw`・`catch` で例外を捕まえたところ |
+
+## 値の JSON の形
+
+トレースの値はエンジンの内部の表現のままで、それは約束しない。`toJSON`・`traceToJSON` で、次の形にして読む（この形は約束する）。`toJSON` は利用者のコードを呼ばない。
+
+| C・C++ | JSON |
+|---|---|
+| `short`・`int`・`unsigned int`・`enum` の値 | 数（`3`） |
+| 8 バイトの整数（`long`・`long long`・`unsigned long`・`size_t`） | `{"type": "int64", "value": "9223372036854775807"}`（いつもこの形。符号なしの型は 0 以上の 10 進） |
+| `float`・`double` | 数（`0.5`）。`NaN`・`Infinity`・`-Infinity` は `{"type": "double", "value": "NaN"}` |
+| `char`（3 種） | `{"type": "char", "code": 97, "value": "a"}`（`value` は表示できる ASCII のときだけ。`'\n'` は `{"type": "char", "code": 10}`） |
+| `bool`（`_Bool`） | 真偽値 |
+| ヌルポインタ（`NULL`・`nullptr`） | `null` |
+| 値を入れていない場所（未初期化） | `{"type": "uninit"}` |
+| 配列（箱） | `{"type": "array", "elemType": "int", "id": 1, "region": "stack", "address": "0x7ffc…", "items": [...]}`（2 次元は配列の配列。中の配列は `id` を持たない） |
+| 構造体・クラスのオブジェクト（箱） | `{"type": "struct", "class": "P", "id": 2, "region": "stack", "address": "…", "attrs": {"x": 1, "c": …}}`（`class` は C の `struct` のタグ・`typedef` の名前、C++ のクラスの名前。派生クラスは実際のクラスで、`attrs` は基底クラスのフィールドが先） |
+| `malloc`・`new` の領域（箱） | 上の形に `"region": "heap"`・`"alloc": "malloc"`（`"new"`・`"new[]"`）。解放したら `"freed": true` |
+| 文字列リテラル（箱） | `char` の配列で `"region": "rodata"` |
+| ポインタ | `{"type": "pointer", "to": "int", "target": 箱, "offset": 4, "path": "[1]", "address": "0x7ffc…"}`。`target` は指す箱、`offset` は箱の始めからのバイト数、`path` は箱の中の位置の C の書き方（`"[1]"`・`".next"`・`"[1][0]"`。箱の外を指すときは `null`） |
+| 変数を指すポインタ（`&x`） | `{"type": "pointer", "to": "int", "variable": "x", "frame": 1, "address": "…"}`（`frame` はその変数のある呼び出しの `callId`。グローバル変数は `null`） |
+| 参照（C++ の `int &r = x`） | ポインタと同じ形で `"type": "reference"` |
+| 関数へのポインタ・呼び出す関数 | `{"type": "function", "name": "add"}`（`printf` などの組み込みの関数も名前だけ） |
+| `std::string` | `{"type": "string", "value": "hi"}` |
+| `std::vector`（箱） | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
+| `std::map`（箱） | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}`（キーの順） |
+| イテレーター（`v.begin()` の値） | `{"type": "iterator", "class": "vector<int>::iterator", "index": 0}` |
+| ラムダ式 | `{"type": "lambda", "name": "lambda#1"}` |
+| 例外のオブジェクト | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
+| `cout`・`cin`・`endl` | `{"type": "stream", "name": "cout"}`・`{"type": "manipulator", "name": "endl"}` |
+
+- **箱の `id` はエンジンの箱の番号で、実行を通して同じ**（イベントをまたいで、同じ `malloc` の領域を追える）。箱にはいつも `id` を付け、同じイベント（`toJSON` では同じ呼び出し）の中で 2 度目からは `{"type": "ref", "id": n}` と書く。箱の欄 `freed`（解放した）・`dead`（スコープが終わった）は `true` のときだけ書く。`address` は見せかけのアドレス（本物とは違うが、実行のたびに同じ）
+- **`int` と `double` は値では区別しない**（`3` は `int` の 3 にも `double` の 3.0 にもなる）。宣言の型は `types`・配列の `elemType` で分かる。式の値（`value`）には型を付けない
+- `break`・`continue` の文のイベントには `value` を書かない
+
+`traceToJSON(trace, { env: false })` は各イベントの `env` と `types` を省く。`env` を含めると、イベントの数 × 変数の量だけ大きくなる（10 万イベントなら数百 MB になりうる）。
+
+## Known Limitations
+
+次の例は、本物の gcc（`-std=c17`）・g++（`-std=gnu++17`）では通るが、このインタープリターでは扱えない（`tests/library.test.js` が、ここの例が本当に扱えないことを確かめる。扱えるようにしたら、この表から外す）。例は `main` の中に書くもの（`#include`・宣言で始まるものは `main` の前、`main` を含むものはプログラム全体）。
+
+### 構文・ヘッダー
+
+| 例 | 言語 | もの | 結果 |
+|---|---|---|---|
+| `goto end;\n    end: ;` | C・C++ | `goto`・ラベル | Unsupported |
+| `union U { int i; float f; };` | C・C++ | `union` | Unsupported |
+| `int n = 3;\n    int a[n];` | C・C++ | 可変長配列 | Unsupported |
+| `struct S { int f : 3; };` | C・C++ | ビットフィールド | Unsupported |
+| `long double x = 1.0L;` | C・C++ | `long double` | Unsupported |
+| `#include <stdint.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h` の 9 個だけ | Unsupported |
+| `#include <assert.h>` | C | `assert` | Unsupported |
+| `int s(int n, ...) { return n; }\nint main(void) { return s(1, 2); }` | C | 可変長引数の関数（`...`）を書くこと（台帳 XR-052）。**文面がずれている**：「引数の数が合いません」と言う | CompileError |
+| `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | 型の違うポインタを通した読み書き（`char *` で `int` を読む） | 実行時に Unsupported |
+| `int x = 1;\n    long n = (long)&x;` | C | ポインタと整数の変換 | 実行時に Unsupported |
+| `FILE *fp = fopen("a.txt", "r");` | C | ファイルの読み書き。**文面がずれている**：`FILE` が「宣言されていません」と言う | CompileError |
+| `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など 64 個は「まだ対応していません」と言う） | Unsupported |
+| `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | **文面がずれている**標準の関数（下の「標準ライブラリの数え上げ」）：`isblank` が「宣言されていません」と言う | CompileError |
+| `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）と `acosh`・`erf` などが「宣言されていません」と言う | CompileError |
+| `#include <set>` | C++ | ヘッダー：`<set>`・`<queue>`・`<stack>`・`<unordered_map>`・`<deque>`・`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>` と C のヘッダーの C++ の名前（`<cstdio>` など） | Unsupported |
+| `#include <queue>` | C++ | `queue`・`priority_queue`（台帳 XR-049） | Unsupported |
+| `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
+| `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
+| `pair<int, int> p = make_pair(1, 2);` | C++ | `pair` を単独で使うこと（`map` の要素としては使える。台帳 XR-049） | Unsupported |
+| `map<string, int> m;\n    for (auto& [k, v] : m) { }` | C++ | 構造化束縛。**エンジンの誤りで落ちる**（台帳 XR-054） | internal-error |
+| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | イテレーターを変数に入れること（`sort(v.begin(), v.end())` の引数としては使える）。**文面がずれている**：`auto` で書くと型の誤りと言う | CompileError |
+| `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える）。**文面がずれている**：型の誤りと言う | CompileError |
+| `vector<int> v;\n    v.emplace_back(1);` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」） | Unsupported |
+| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>` の関数のうち `sort`・`reverse`・`max`・`min`・`swap` のほか。**文面がずれている**：`find` などが「宣言されていません」と言う | CompileError |
+| `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` のラムダ式 | Unsupported |
+| `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | 多重継承 | Unsupported |
+| `template <typename... T> void f(T... xs) { }` | C++ | 可変個のテンプレート引数。**文面がずれている**：「型でないテンプレートの引数」と言う | Unsupported |
+
+ほかに、`argc`・`argv`、自作のヘッダー・複数のファイル、`static_assert`、ファイルの読み書き（`fstream` も）、`union` を使ったバイトの読み替え、`memset` で 0 以外のバイトを `int` などに入れることもない。使える範囲の全体は [README](../README.md) と同じ。
+
+### 標準ライブラリの数え上げ
+
+本物の gcc・g++・gdb から標準ライブラリの名前を取り出し、このインタープリターに 1 つずつ渡して、返る文面で振り分けた（`tests/tools/library-limits.mjs`。結果は [tests/library-limits.json](../tests/library-limits.json)。gcc 14.2.0）。
+
+| 対象 | 本物から取る方法 | 使える | 「まだ対応していません」と言う | 「宣言されていません」と言う（文面がずれている） |
+|---|---|---|---|---|
+| C の標準ヘッダー（C17 の 29 個） | — | 9 | 20 | — |
+| 使えるヘッダーの関数 | `gcc -std=c17 -aux-info` | 55 | 64 | 171（`math.h` の `float` 版・`long double` 版が多い。`isblank`・`vsnprintf`・`strtoull`・`lldiv`・`strcoll` など） |
+| `string`・`vector`・`map` のメンバー関数 | `gdb` の `ptype`（と、テンプレートのメンバー `emplace_back` などを手で足したもの） | 30 | 66 | 0 |
+| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 9 | 5 | 22（`find`・`count`・`max_element`・`binary_search`・`make_pair`・`stol` など） |
+
+「宣言されていません」と言うものは、本物では使える名前なので、文面がずれている（使えないことに変わりはない）。0.1.0 ではこのまま出し、直すかは別に決める。
+
+### 実行
+
+| 事柄 | 内容 |
+|---|---|
+| 評価の順序 | 順序の決まっていないもの（`f() + g()`・関数の引数）は左から評価する（本物の gcc は引数を右から評価する。[ADR-003](adr/ADR-003-ast-and-trace.md)）。順序の決まっていない書き換え（`i = i++ + 1`）は、静的な検査で見つかる形だけコンパイルエラーにする |
+| 型の大きさ | x86-64 の Linux の gcc と同じ（`int` 4・`long` 8・ポインタ 8 バイト。構造体のパディングも同じ） |
+| アドレス | 見せかけのアドレス（`%p` の値は本物と違う。実行のたびに同じ） |
+| 決まる値 | `rand()` は glibc と同じ列（種が同じなら本物と同じ）。`time()` は決まった値 |
+| 呼び出しの深さ | 深い再帰も動くが、共通コアの上限を超えると `StackOverflow`（本物はもっと深くまで動くことがある） |
+| 実行の長さ | `maxSteps`（既定 100,000 イベント）で止まる。トレースはすべてメモリに持つので、大きくすると多くのメモリを使う |
+| 出力 | 標準出力のバイトを UTF-8 として読む（UTF-8 でないバイトは置き換え文字になる）。`cerr` の出力は `output` に入らない |
+| 実行の並行 | 実行は同期的に最後まで行う（`run` は返るまで止まる）。長い実行で画面を止めたくないときは、Web Worker の中で呼ぶ |
+
+## 版と変更の記録
+
+版は `0.MINOR.PATCH`。CppVisualizer の画面の公開とは別に数え、C と C++ で同じ版にする（エンジンが 1 つなので）。
+
+- **MINOR**：約束した API・トレースの欄・値の JSON の形を、前と合わない形に変えたとき
+- **PATCH**：形は同じで、同じプログラムのトレースの中身（止まる所・エラーの文面・新しく扱える構文）が変わるとき（共通コアを新しくしたときを含む）
+
+古い版は直さない（バグを直したら新しい PATCH を出す）。版を固定した URL の中身は変わらない。
+
+### 変更の記録
+
+| 版 | 日付 | 内容 |
+|---|---|---|
+| 0.1.0 | 2026-12-12 | 最初の版。共通コア `multilang-core-2026.12.08` |
+
+## 作る人へ（このリポジトリの中の手順）
+
+- 配布物を作る：`node scripts/build-lib.mjs`（`dist/` に今のソースの `c-interpreter.js`・`cpp-interpreter.js` と 2 つの CLI）。サイトのビルド（`scripts/build.mjs`）も `web/lib/` に置く（手元の確認用）
+- 版を出す：`src/lib/version.js` の版と、この文書の変更の記録を書き、コミットしてから `node scripts/build-lib.mjs --release`（作業ツリーがきれい・共通コアの作業ツリーが CI のタグと同じ・タグがまだない、を確かめる）。前の版との違いは `node scripts/compare-lib-release.mjs` で見る。Release の作成（タグ `cpp-interpreter-vX.Y.Z` に 4 つのファイル）は、田中さんの確認を取ってから
+- 公開：公開のワークフローが、Pages の `lib/` を Release に出した版だけに置き換える（`scripts/lib-releases.mjs`）
+- Release に出していない変更があると、`npm run doctor` が知らせる
+- 標準ライブラリの数え上げ：エンジンを変えたら `node tests/tools/library-limits.mjs classify`（gcc は要らない）、gcc を新しくしたら `extract`
+- 計画と経緯は [library-plan.md](library-plan.md)、決定は [ADR-028](adr/ADR-028-interpreter-library.md)

@@ -1123,3 +1123,48 @@ test('ADR-027 例 4：止めない。const を指すポインタを printf・str
   const body = '    int a[2] = {3, 4};\n    const int *p = a;\n    const int *r = p;\n    r = p + 1;\n    r = r - 1;\n    int *back = (int *)r;\n    const char *w = "ab";\n    char buf[4];\n    strcpy(buf, w);\n    printf("%d %d %d %d %s\\n", sum(p, 2), *back, (int)strlen(w), strcmp(w, buf), buf);';
   assert.equal(stdout(prog(body, pre)), '7 3 2 0 ab\n');
 });
+
+// ── ADR-028：インタープリター単体（ライブラリ）の結果と値の JSON ──
+const libC = () => import('../src/lib/c-interpreter.js');
+const libCpp = () => import('../src/lib/cpp-interpreter.js');
+const ADR028_EX1 = '#include <stdio.h>\nint main(void) {\n    int a[3] = {1, 2, 3};\n    int *p = &a[1];\n    printf("%d\\n", p[2]);\n    return 0;\n}\n';
+const ADR028_EX2 = '#include <stdlib.h>\nint main(void) {\n    int *q = malloc(sizeof(int) * 4);\n    q[0] = 1;\n    return 3;\n}\n';
+
+test('ADR-028 例 1：範囲外の読み出しは UndefinedBehavior:out-of-bounds。宣言のあとの a・p は箱と矢印の JSON（unknown・JS の関数は出ない）', async () => {
+  const { run, traceToJSON } = await libC();
+  const r = run(ADR028_EX1);
+  assert.equal(r.status, 'runtime-error');
+  assert.deepEqual(r.error, { type: 'UndefinedBehavior:out-of-bounds', message: "index 3 out of bounds for type 'int [3]'", line: 5, column: 20 });
+  const events = traceToJSON(r.trace);
+  assert.ok(events.every(e => (e.loc?.line ?? 0) <= 5), 'トレースは 5 行目の読み出しの前まで');
+  const after = events.find(e => e.phase === 'exit' && e.nodeType === 'VariableDeclaration' && e.loc.line === 4);
+  const vars = after.env[0];
+  assert.deepEqual({ ...vars.a, address: undefined }, { type: 'array', elemType: 'int', id: vars.a.id, region: 'stack', address: undefined, items: [1, 2, 3] });
+  assert.deepEqual(vars.p.target, { type: 'ref', id: vars.a.id });
+  assert.deepEqual([vars.p.type, vars.p.to, vars.p.offset, vars.p.path], ['pointer', 'int', 4, '[1]']);
+  assert.deepEqual(after.types, { a: 'int [3]', p: 'int *' });
+  const text = JSON.stringify(events);
+  assert.doesNotMatch(text, /"unknown"|function \w*\(/);
+});
+
+test('ADR-028 例 2：解放し忘れは leaks、main の戻り値は exitCode。q は heap の箱を指すポインタで、箱の番号はどのイベントでも同じ', async () => {
+  const { run, traceToJSON } = await libC();
+  const r = run(ADR028_EX2);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.exitCode, 3);
+  assert.deepEqual(r.leaks, [{ bytes: 16, line: 3, type: 'int [4]', alloc: 'malloc' }]);
+  const qs = traceToJSON(r.trace).map(e => e.env?.[0]?.q).filter(q => q?.type === 'pointer');
+  assert.ok(qs.length > 0);
+  assert.equal(new Set(qs.map(q => q.target.id)).size, 1, '箱の番号が変わった');
+  const last = qs.at(-1);
+  assert.deepEqual([last.to, last.offset, last.path, last.target.region, last.target.alloc, last.target.elemType], ['int', 0, '[0]', 'heap', 'malloc', 'int']);
+  assert.deepEqual(last.target.items, [1, { type: 'uninit' }, { type: 'uninit' }, { type: 'uninit' }]);
+});
+
+test('ADR-028 例 3：例 2 を C++ として動かすと CompileError（g++ と同じ文面）。C では動く', async () => {
+  const r = (await libCpp()).run(ADR028_EX2);
+  assert.equal(r.status, 'syntax-error');
+  assert.equal(r.error.type, 'CompileError');
+  assert.equal(r.error.message, "invalid conversion from 'void*' to 'int*' [-fpermissive]");
+  assert.equal((await libC()).run(ADR028_EX2).status, 'ok');
+});

@@ -195,7 +195,7 @@ export function convert(v, from, to, loc) {
   if (to === T.bool) return truthy(v, loc);
   if (isInteger(to)) {
     if (v === null || isPtr(v)) {
-      throw new CRuntimeError('other', 'ポインタを整数に変換することは、まだ対応していません', loc, 'conversion from pointer to integer is not supported');
+      throw new CRuntimeError('unsupported', 'ポインタを整数に変換することは、まだ対応していません', loc, 'conversion from pointer to integer is not supported');
     }
     let n = numeric(v);
     if (isFloating(from)) {
@@ -221,7 +221,7 @@ export function convert(v, from, to, loc) {
     if (isFnValue(v)) return v;   // 関数へのポインタ
     if (isPtr(v)) return v.to === to.to ? v : makePtr(v.base, v.offset, to.to);
     if (numeric(v) == 0) return null;   // 0 はヌルポインタ（0n も）
-    throw new CRuntimeError('other', '整数をポインタに変換することは、まだ対応していません', loc, 'conversion from integer to pointer is not supported');
+    throw new CRuntimeError('unsupported', '整数をポインタに変換することは、まだ対応していません', loc, 'conversion from integer to pointer is not supported');
   }
   return v;
 }
@@ -838,8 +838,8 @@ function* newExpr(node, env, rt, d, cd) {
   if (node.count) {
     const c = yield rv(node.count, env, rt, d, cd);
     n = Number(c);
-    if (n < 0) throw new CRuntimeError('other', `new T[n] の n が負の数（${n}）です`, node.count.loc, 'std::bad_array_new_length');
-    if (n * t.size > 1 << 24) throw new CRuntimeError('other', `確保する大きさ（${n * t.size} バイト）が大きすぎます`, node.loc, 'requested allocation size exceeds maximum supported size');
+    if (n < 0) throw new CRuntimeError('uncaught', `new T[n] の n が負の数（${n}）です`, node.count.loc, 'std::bad_array_new_length').cpp('std::bad_array_new_length', 'std::bad_array_new_length');
+    if (n * t.size > 1 << 24) throw new CRuntimeError('unsupported', `確保する大きさ（${n * t.size} バイト）が大きすぎます`, node.loc, 'requested allocation size exceeds maximum supported size');
   }
   const init = node.init?.length === 1 && !node.aggregate && !isStruct(t) ? convert((yield rv(node.init[0], env, rt, d, cd)), decay(node.init[0].ctype), t, node.loc) : undefined;
   const type = !node.count && isStruct(t) ? t : array(t, n);
@@ -937,7 +937,7 @@ function* buildVector(vi, vt, env, rt, d, cd) {
     case 'copy': return copyAggregate((yield rv(vi.from, env, rt, d, cd)));
     case 'count': {
       const n = Number((yield rv(vi.count, env, rt, d, cd)));
-      if (n < 0 || n > 1 << 20) throw new CRuntimeError('other', `vector の要素の数（${n}）が正しくありません`, vi.count.loc, "terminate called after throwing an instance of 'std::length_error'");
+      if (n < 0 || n > 1 << 20) throw new CRuntimeError('uncaught', `vector の要素の数（${n}）が正しくありません`, vi.count.loc, "terminate called after throwing an instance of 'std::length_error'").cpp('std::length_error', 'cannot create std::vector larger than max_size()');
       const fill = yield valueOf(vi.fill, vt.of, env, rt, d, cd);
       for (let i = 0; i < n; i++) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
       break;
@@ -986,7 +986,7 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
     case 'begin': return { __type__: 'CIter', vec: v, at: 0 };
     case 'end': return { __type__: 'CIter', vec: v, at: v.length };
   }
-  throw new CRuntimeError('other', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);
+  throw new CRuntimeError('unsupported', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);
 }
 
 /** 範囲の要素を並べ替える・逆にする（sort・reverse。ADR-009 の追記 5c）。要素の箱の中身を入れ替える */
@@ -999,7 +999,7 @@ function* rangeOp(node, env, rt, d, cd) {
   let holder, from, to;
   if (node.rangeKind === 'vector') { holder = x.vec; from = 0; to = holder.length; }
   else {
-    if (x === null || y === null || x.base !== y.base) throw new CRuntimeError('other', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
+    if (x === null || y === null || x.base !== y.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
     const es = Math.max(elem.size, 1);
     from = x.offset / es; to = y.offset / es;
     holder = x.base;
@@ -1168,7 +1168,7 @@ function* mapCall(node, env, rt, d, cd, place = null) {
       return place ? (place(p), undefined) : locate(p, mt.val, node.loc).get();
     }
   }
-  throw new CRuntimeError('other', `map のメソッド ${name} は、まだ対応していません`, node.loc, `std::map::${name} is not supported yet`);
+  throw new CRuntimeError('unsupported', `map のメソッド ${name} は、まだ対応していません`, node.loc, `std::map::${name} is not supported yet`);
 }
 
 const NPOS = 18446744073709551615n;   // std::string::npos（size_t の最大）
@@ -1234,7 +1234,7 @@ function* stringCall(node, env, rt, d, cd, place = null) {
       return makePtr(box, 0, T.char);
     }
   }
-  throw new CRuntimeError('other', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);
+  throw new CRuntimeError('unsupported', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);
 }
 
 /** getline・to_string・stoi・stod（ADR-009 の追記 5a） */
@@ -1700,7 +1700,7 @@ function* construct(node, env, rt, d, cd) {
     if (node.fill) {   // string(3, 'x')
       const n = Number(convert((yield rv(node.args[0], env, rt, d, cd)), decay(node.args[0].ctype), T.long, node.args[0].loc));
       const c = convert((yield rv(node.args[1], env, rt, d, cd)), decay(node.args[1].ctype), T.char, node.args[1].loc);
-      if (n < 0 || n > 1 << 20) throw new CRuntimeError('other', `string の文字の数（${n}）が正しくありません`, node.args[0].loc, "terminate called after throwing an instance of 'std::length_error'");
+      if (n < 0 || n > 1 << 20) throw new CRuntimeError('uncaught', `string の文字の数（${n}）が正しくありません`, node.args[0].loc, "terminate called after throwing an instance of 'std::length_error'").cpp('std::length_error', 'basic_string::_M_create');
       return new CppString(Array(n).fill((c instanceof CChar ? c.code : Number(c)) & 0xff));
     }
     const a = node.args[0];
@@ -1894,7 +1894,7 @@ function binaryOp(op, a, at, b, bt, t, loc) {
         if (isPointer(bt)) {
           if (a === null || b === null || a.base !== b.base) {
             if (a === b) return 0n;
-            throw new CRuntimeError('other', '別々の配列を指すポインタどうしの引き算はできません', loc, 'subtraction of pointers to different objects');
+            throw new CRuntimeError('pointer', '別々の配列を指すポインタどうしの引き算はできません', loc, 'subtraction of pointers to different objects');
           }
           return BigInt(Math.trunc((a.offset - b.offset) / Math.max(at.to.size, 1)));
         }
@@ -2292,7 +2292,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
   if (fn.id.name === 'main') return 0;
   // 値を返さずに関数の終わりに来た。値を使うなら未定義動作
   if (callNode && !callNode.discarded) {
-    throw new CRuntimeError('other', `関数 ${fn.id.name} が、return で値を返さずに終わりました`, fn.bodyEnd ?? loc,
+    throw new CRuntimeError('missing-return', `関数 ${fn.id.name} が、return で値を返さずに終わりました`, fn.bodyEnd ?? loc,
       `control reached end of non-void function '${fn.id.name}' and its value was used`);
   }
   return undefined;

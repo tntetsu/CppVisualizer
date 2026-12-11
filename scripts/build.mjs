@@ -13,12 +13,15 @@
  * - マニュアル（manual/<サイト>/manual.html・manual.en.html と ja・en のスクリーンショット）をサイトにコピーする
  *   （画面の「?」が manual.html・manual.en.html を開く）
  * - サイトの直下（web/）は C++ 版、web/c/ は C 版
+ * - インタープリター単体（ADR-028）：web/lib/ に利用例（lib/example.html）と、今のソースから作った c-interpreter.js・
+ *   cpp-interpreter.js を置く（手元の確認用）。公開のときは、ワークフローが web/lib/ の配布物を Release に出した版に置き換える
+ *   （scripts/lib-releases.mjs）
  *
  *   node scripts/build.mjs          # web/（C++ 版）と web/c/（C 版）にビルド
  *   node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8125/（C++ 版）・/c/（C 版）で配信
  */
 import * as esbuild from 'esbuild';
-import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -134,6 +137,13 @@ export async function build() {
     });
     all[site.id] = samples;
   }
+  // インタープリター単体（ADR-028）：C 版・C++ 版で 1 か所（web/lib/）
+  const libDir = join(ROOT, 'web/lib');
+  mkdirSync(libDir, { recursive: true });
+  copyFileSync(join(ROOT, 'lib/example.html'), join(libDir, 'example.html'));
+  const { buildLib } = await import('./build-lib.mjs');
+  const { files } = await buildLib({ outDir: libDir });
+  for (const f of files) rmSync(f.cli, { force: true });   // CLI は Pages に置かない（Release に付ける）。force：テストの中でビルドが並んで走り、ほかのビルドが先に消すことがある
   return all;
 }
 

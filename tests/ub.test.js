@@ -57,7 +57,7 @@ const cases = [
   ['値を入れていないポインタの参照', prog('    int *p;\n    *p = 1;'), 'uninit', 7],
   ['値を入れていない文字の入った文字列', prog('    char s[4];\n    s[0] = \'a\';\n    printf("%s\\n", s);'), 'uninit', 8],
   ['ブロックが終わった配列', prog('    int *p;\n    {\n        int a[2] = {1, 2};\n        p = a;\n    }\n    printf("%d\\n", *p);'), 'dangling', 11],
-  ['値を返さずに終わった関数の値を使う', prog('    int x = f(1);', 'int f(int n) {\n    if (n > 5) return 1;\n}'), 'other', 6],
+  ['値を返さずに終わった関数の値を使う', prog('    int x = f(1);', 'int f(int n) {\n    if (n > 5) return 1;\n}'), 'missing-return', 6],
 ];
 
 // C++（ADR-009 の追記 5a）：new と delete の組・二重の delete・delete したあとの使用・参照の先
@@ -132,7 +132,7 @@ test('ポインタと整数の変換は、まだ対応していない（実行�
 
 test('型の違うポインタを通した読み書きは、まだ対応していない（説明して止まる）', () => {
   const r = ub(prog('    int x = 1;\n    char *c = (char *)&x;\n    printf("%d\\n", *c);'));
-  assert.equal(r.kind, 'other');
+  assert.equal(r.kind, 'unsupported');
   assert.match(r.message, /int の場所を、char として読もう/);
 });
 
@@ -159,7 +159,7 @@ for (const [name, body, re] of [
 ]) {
   test(`まだ対応していない：${name}`, () => {
     const r = ub(prog(body));
-    assert.equal(r.kind, 'other');
+    assert.equal(r.kind, 'unsupported');
     assert.match(r.message, re);
     assert.match(r.message, /まだ対応していません/);
   });

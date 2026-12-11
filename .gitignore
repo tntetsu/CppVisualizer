@@ -6,6 +6,9 @@ node_modules/
 # ビルド出力（scripts/build.mjs が JSVisualizer の画面と C・C++ の言語プロファイルから作る）
 web/
 
+# インタープリター単体の配布物（scripts/build-lib.mjs。Release に付ける。ADR-028）
+dist/
+
 # 作業用の一時ファイル
 *.tmp.mjs
 a.out

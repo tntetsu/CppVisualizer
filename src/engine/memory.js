@@ -317,7 +317,7 @@ function child(block, holder, key, type, off, want, loc, writing, path) {
 
 /** 型の違うポインタを通した読み書き（char * で int のバイトを読むなど。まだ対応していない） */
 function punning(type, want, loc, writing) {
-  return new CRuntimeError('other', `${typeName(type)} の場所を、${typeName(want)} として${writing ? '書き換えよう' : '読もう'}としました（型の違うポインタを通した読み書きは、まだ対応していません）`, loc,
+  return new CRuntimeError('unsupported', `${typeName(type)} の場所を、${typeName(want)} として${writing ? '書き換えよう' : '読もう'}としました（型の違うポインタを通した読み書きは、まだ対応していません）`, loc,
     `access to an object of type '${typeName(type)}' through a pointer to '${typeName(want)}' is not supported`);
 }
 
@@ -440,7 +440,7 @@ export function scalarRange(p, n, loc, { writing, fn }) {
     const end = leaf.off + leaf.type.size;
     if (end <= p.offset || leaf.off >= p.offset + n) continue;
     if (leaf.off < p.offset || end > p.offset + n) {
-      throw new CRuntimeError('other', `${fn} の範囲が、${typeName(leaf.type)} の値の途中で切れています（値の途中までの ${fn} は、まだ対応していません）`, loc,
+      throw new CRuntimeError('unsupported', `${fn} の範囲が、${typeName(leaf.type)} の値の途中で切れています（値の途中までの ${fn} は、まだ対応していません）`, loc,
         `${fn} over part of an object of type '${typeName(leaf.type)}' is not supported`);
     }
     out.push({ rel: leaf.off - p.offset, type: leaf.type, ref: locate(makePtr(base, leaf.off, leaf.type), leaf.type, loc, { writing }) });

@@ -112,7 +112,7 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
       const tn = e.type?.kind === 'exc' ? `std::${e.type.name}` : e.type ? typeName(e.type).replace(/ \*/g, '*') : '?';
       const what = e.value?.__type__ === 'CppException' ? new TextDecoder().decode(Uint8Array.from(e.value.msg)) : null;
       err = new CRuntimeError('uncaught', `例外（${tn}）が投げられましたが、どの catch でも捕まえられませんでした${what ? `（what(): ${what}）` : ''}`,
-        e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`);
+        e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`).cpp(tn, what);
     }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       // JS 自体のスタックがあふれた。評価器は JS のスタックを使わないので（ADR-016）、ここに来るのは、入れ子の駆動役

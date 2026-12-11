@@ -42,6 +42,9 @@ export class CCompileError extends Error {
     this.loc = loc;
     this.line = loc?.line;
     this.gcc = gcc;
+    // 静的な検査が見つけた「まだ対応していません」（標準ライブラリのまだない関数・メソッドなど）。英語の文面はいつも
+    // "… is not supported yet" の形（tests/messages-en.test.js）。ライブラリの error.type を Unsupported にする（ADR-028 決定 3）
+    this.unsupported = /\bnot supported\b/.test(gcc ?? '');
   }
 }
 
@@ -58,6 +61,18 @@ export class CRuntimeError extends Error {
     this.kind = kind;
     this.loc = loc;
     this.english = english;
+  }
+
+  /**
+   * 捕まえられなかった C++ の例外（kind 'uncaught'）の、投げた型の名前と what() の文面を持たせる（ライブラリの error.type・
+   * error.message が使う。ADR-028 決定 3）。画面は使わない
+   * @param {string} type 型の名前（std::out_of_range・自作のクラスの名前）
+   * @param {string|null} what what() の文面（ないときは null）
+   */
+  cpp(type, what) {
+    this.cppType = type;
+    this.what = what;
+    return this;
   }
 }
 

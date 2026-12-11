@@ -14,6 +14,9 @@
 | 兄弟リポジトリのタグ | CLAUDE.md の「最新」 | `.github/workflows/ci.yml` の `env` | `tests/harness.test.js` |
 | 他のリポジトリに回す課題 | 台帳 `../agentic-coding-notes/cross-repo/` | 報告書・ADR（番号で指すだけ） | `tests/docs.test.js`（HAR-016） |
 | マニュアルの日本語版と英語版 | 日本語版 | 英語版 | 節・画像の並び、使える範囲の表のコードの並び（`tests/manual.test.js`。HAR-019） |
+| インタープリター単体の使い方（API・トレースの形式・値の JSON の形・Known Limitations・変更の記録） | `docs/library.md`（決定は ADR-028） | `docs/library.en.md`・README（日本語・英語）の「ライブラリとして使う」の節 | export の一覧と、Known Limitations の例が本当に扱えない・日英の例の並び・変更の記録の今の版・標準ライブラリの数え上げの数（`tests/library.test.js`） |
+| 標準ライブラリのうち扱えないものの一覧 | 本物の gcc・g++・gdb（`tests/tools/library-limits.mjs` の `extract`） | `tests/library-limits.json`・`docs/library.md` の「標準ライブラリの数え上げ」 | 今のエンジンでの振り分けと数（`tests/library.test.js`）。gcc を新しくしたら `extract` を手で流す |
+| インタープリター単体の配布の言語に依存しない手順 | PyVisualizer の `docs/multilang-plan.md` の 8 節 | このリポジトリの `docs/library-plan.md`・ADR-028 | 写すときに読む（機械では確かめない） |
 | C・C++ の意味（出力・変数の状態・エラーの文面） | 本物の gcc・g++・gdb | エンジン | 本物と比べるテスト（`tests/oracle.test.js` ほか） |
 
 ## 2. ADR の写しの「反映済みの印」
