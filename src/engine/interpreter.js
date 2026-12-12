@@ -2183,10 +2183,11 @@ function defaultPromotion(t) {
 function varargsBox(fn, args, callNode, fenv, rt) {
   const np = fn.params.length;
   const extra = args.slice(np);
-  const types = callNode.arguments.slice(np).map(a => defaultPromotion(decay(a.ctype)));
+  const nodes = callNode.arguments.slice(np);
+  const types = nodes.map(a => a.vaPassType ?? defaultPromotion(decay(a.ctype)));   // nullptr は void *（ADR-032）
   const type = array(VA_SLOT, extra.length);
   const box = makeStorage(type, 'zero', rt.alloc.meta(type, 'stack', '...'));
-  extra.forEach((v, i) => { box[i] = v; });
+  extra.forEach((v, i) => { box[i] = nodes[i].vaPassType ? null : v; });
   box.__c.types = types;
   fenv.define('...', box);
   fenv.blocks.push(box);

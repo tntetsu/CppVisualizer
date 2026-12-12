@@ -361,9 +361,20 @@ const MUTATIONS = [
   { name: '可変長引数：va_arg(ap, char) を止めない（gcc は警告し、実行すると止める）', file: 'src/engine/check.js',
     from: '    if (VA_PROMOTED.has(t.kind)) {', to: '    if (false) {', test: 'tests/check.test.js' },
   { name: '可変長引数：lezer に va_arg の型を見せる（宣言の初期化子の va_arg が構文エラーになる）', file: 'src/engine/parse.js',
-    from: "  const masked = lang === 'c' ? maskVaArgTypes(maskCppKeywords(source)) : source;", to: "  const masked = lang === 'c' ? maskCppKeywords(source) : source;", test: 'tests/oracle.test.js' },
+    from: "  const masked = maskVaArgTypes(lang === 'c' ? maskCppKeywords(source) : source);", to: "  const masked = lang === 'c' ? maskCppKeywords(source) : source;", test: 'tests/oracle.test.js' },
   { name: '可変長引数：gdb との比較で ... を比べる（gdb にない変数で、いつも食い違う）', file: 'tests/tools/state-changes.js',
     from: "if (k === '...' || frame.varTypes?.[k] === 'va_list') delete vars[k];", to: "if (frame.varTypes?.[k] === 'va_list') delete vars[k];", test: 'tests/line-state.test.js' },
+  // C++ の可変長引数（ADR-032）
+  { name: 'C++ の可変長引数：nullptr を int のまま ... に渡す（va_arg(ap, const char *) で止まる）', file: 'src/engine/check.js',
+    from: '      if (i >= np && !e.callee.builtin && a.isNullptr) a.vaPassType = ptr(T.void);', to: '', test: 'tests/adr-examples.test.js' },
+  { name: 'C++ の可変長引数：string を ... に渡しても止めない', file: 'src/engine/check.js',
+    from: "      if (i >= np && !e.callee.builtin && !isScalar(decay(isRef(a.ctype) ? a.ctype.to : a.ctype))) {", to: '      if (false) {', test: 'tests/check.test.js' },
+  { name: 'C++ の可変長引数：va_list への代入を gcc（C）の文面で知らせる', file: 'src/engine/check.js',
+    from: "this.ast.lang === 'cpp' ? 'invalid array assignment' : 'assignment to expression with array type'", to: "'assignment to expression with array type'", test: 'tests/compile-errors.test.js' },
+  { name: 'C++ の可変長引数：可変長引数の関数の多重定義を「まだ」と言わない', file: 'src/engine/check.js',
+    from: '    if (!same && info.overloads.length && (node.ctype.variadic || info.overloads.some(ov => ov.type.variadic))) {', to: '    if (false) {', test: 'tests/check.test.js' },
+  { name: 'C++ の可変長引数：メンバー関数の ... を「まだ」と言わない（引数の数の誤りと言う）', file: 'src/engine/parse.js',
+    from: "    if (d.variadic) throw ctx.unsupported('メンバー関数の可変長引数（...）'", to: "    if (false) throw ctx.unsupported('メンバー関数の可変長引数（...）'", test: 'tests/check.test.js' },
   // インタープリター単体（ADR-028。JavaVisualizer の 12 通りに合わせた）
   ...[
     ['エラーメッセージの既定の言語を日本語にする（決定 3）', 'src/lib/interpreter.js', "lang = 'en' } = {}) {", "lang = 'ja' } = {}) {"],

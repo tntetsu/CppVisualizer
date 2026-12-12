@@ -1223,8 +1223,8 @@ test('ADR-030 例 2：auto it = v.begin();・std::out_of_range e("bad");・FILE 
   assert.equal(unsupportedOf(cppError(sbProg('    vector<int> v = {3, 1};\n    auto it = v.begin();'))), 'storing an iterator in a variable is not supported yet');
   assert.equal(unsupportedOf(cppError(sbProg('    std::out_of_range e("bad");', '#include <stdexcept>'))), 'an exception object as a variable is not supported yet');
   assert.equal(unsupportedOf(runError(prog('    FILE *fp = fopen("a.txt", "r");'))), 'file input/output (FILE) is not supported yet');
-  // 可変長引数の関数を書くこと：C は ADR-031 で動くようにした。C++ はまだ
-  assert.equal(unsupportedOf(cppError('#include <cstdio>\nint sum(int n, ...) {\n    return n;\n}\nint main() {\n    return sum(1, 2);\n}\n')), 'defining a variadic function is not supported yet');
+  // 可変長引数の関数を書くこと：C は ADR-031、C++ のふつうの関数は ADR-032 で動くようにした。メンバー関数の ... はまだ
+  assert.equal(unsupportedOf(cppError('struct A {\n    int f(int n, ...) {\n        return n;\n    }\n};\nint main() {\n    A a;\n    return a.f(1, 2);\n}\n')), 'a variadic member function is not supported yet');
   assert.equal(unsupportedOf(cppError(sbProg('', 'template <typename... T>\nvoid f(T... xs) {\n}'))), 'variadic templates are not supported yet');
   // 使える形は変わらない：sort(v.begin(), v.end())・throw out_of_range("…")・catch
   assert.equal(cppOut(sbProg('    vector<int> v = {3, 1};\n    sort(v.begin(), v.end());\n    try {\n        throw out_of_range("bad");\n    } catch (out_of_range &e) {\n        cout << v[0] << e.what() << endl;\n    }', '#include <algorithm>\n#include <stdexcept>')), '1bad\n');
@@ -1314,7 +1314,8 @@ test('ADR-031 例 5：まだ対応していないもの（C++ の可変長引数
   assert.equal(unsupportedOf(runError(vaFn('void', 'const char *fmt, ...', '    va_start(ap, fmt);\n    vprintf(fmt, ap);\n    va_end(ap);', '    f("%d\\n", 1);'))), "the standard library function 'vprintf' is not supported yet");
   assert.equal(unsupportedOf(runError('#include <stdarg.h>\nint first(va_list ap) {\n    return va_arg(ap, int);\n}\nint main(void) {\n    return 0;\n}\n')), 'a function taking or returning a va_list is not supported yet');
   assert.equal(unsupportedOf(runError(vaFn('int', 'int n, ...', '    return n;', '    struct P p = {1};\n    f(1, p);', 'struct P {\n    int x;\n};\n'))), 'passing a struct as a variadic argument is not supported yet');
-  assert.equal(unsupportedOf(cppError('#include <cstdarg>\nint main() {\n    return 0;\n}\n')), 'the header <cstdarg> is not supported yet');
+  // C++ の <cstdarg> は ADR-032 で動くようにした。ラムダ式の ... はまだ
+  assert.equal(unsupportedOf(cppError('#include <cstdarg>\nint main() {\n    auto f = [](int n, ...) {\n        return n;\n    };\n    return f(1, 2);\n}\n')), 'a variadic lambda is not supported yet');
 });
 
 test('ADR-031 例 6：インタープリター単体の JSON では、... は配列、va_list はその要素を指すポインタ（typeName は va_list）', async () => {
@@ -1331,5 +1332,65 @@ test('ADR-031 例 6：インタープリター単体の JSON では、... は配
   assert.equal(j.type, 'array');
   assert.deepEqual(j.items, [10, 20, 30]);
   assert.equal(C.toJSON(v.ap).type, 'pointer');
+});
+
+// ── ADR-032：C++ の可変長引数（<cstdarg>） ──
+/** C++ の可変長引数の関数 f と、それを呼ぶ main */
+const vaCpp = (ret, params, body, call, pre = '') => `#include <iostream>\n#include <cstdarg>\nusing namespace std;\n${pre}${ret} f(${params}) {\n    va_list ap;\n${body}\n}\nint main() {\n${call}\n    return 0;\n}\n`;
+const VA_SUM_CPP = vaCpp('int', 'int n, ...', '    va_start(ap, n);\n    int s = 0;\n    for (int i = 0; i < n; i++) {\n        s += va_arg(ap, int);\n    }\n    va_end(ap);\n    return s;', '    int total = f(3, 10, 20, 30);\n    cout << total << endl;');
+
+test('ADR-032 例 1：C++ でも可変長引数の関数（<cstdarg>）を書いて呼べる（g++ と同じ出力）', () => {
+  assert.equal(cppOut(VA_SUM_CPP), '60\n');
+  // std::va_list・nullptr で終わる文字列の並び（nullptr は void * として渡る）
+  assert.equal(cppOut(vaCpp('string', 'const char *first, ...', '    va_start(ap, first);\n    string r = first;\n    const char *p = va_arg(ap, const char *);\n    while (p != nullptr) {\n        r += p;\n        p = va_arg(ap, const char *);\n    }\n    va_end(ap);\n    return r;',
+    '    cout << f("a", "b", "c", nullptr) << endl;', '#include <string>\n')), 'abc\n');
+  assert.equal(cppOut(vaCpp('double', 'int n, ...', '    std::va_list bp;\n    va_start(bp, n);\n    double d = va_arg(bp, double);\n    va_end(bp);\n    return d;', '    float x = 0.5f;\n    cout << f(1, x) << endl;')), '0.5\n');
+  // bool・char・参照の変数は int として渡る。C++ では int f(...) も書ける
+  assert.equal(cppOut(vaCpp('int', 'int n, ...', '    va_start(ap, n);\n    int a = va_arg(ap, int);\n    int b = va_arg(ap, int);\n    int c = va_arg(ap, int);\n    va_end(ap);\n    return a + b + c;',
+    "    bool t = true;\n    char ch = 'A';\n    int k = 100;\n    int &r = k;\n    cout << f(3, t, ch, r) << endl;")), '166\n');
+  assert.equal(cppOut('#include <iostream>\nusing namespace std;\nint any(...) {\n    return 7;\n}\nint main() {\n    cout << any(1, 2.0) << endl;\n    return 0;\n}\n'), '7\n');
+});
+
+test('ADR-032 例 2：画面の見え方は C と同じ（呼ばれた関数のフレームに ... の箱、va_list はその次に読む要素を指す）', () => {
+  const dbg = new CDebugger(VA_SUM_CPP, { lang: 'cpp' });
+  let ev;
+  while (!dbg.humanStep().done) {
+    ev = dbg.getCurrentEvent();
+    if (ev.callStack.at(-1)?.name === 'f' && ev.frameEnvs.at(-1).ap && vm.literal(ev.frameEnvs.at(-1).ap) === '&...[1]') break;
+  }
+  const v = ev.frameEnvs.at(-1);
+  assert.deepEqual(v['...'].map(x => vm.literal(x)), ['10', '20', '30']);
+  assert.deepEqual(vm.pointer(v.ap), { target: v['...'], key: 1 });
+  assert.equal(ev.callStack.at(-1).varTypes['...'], 'int, int, int');
+  assert.equal(ev.callStack.at(-1).varTypes.ap, 'va_list');
+});
+
+test('ADR-032 例 3：使い方の誤り（未定義動作）は C と同じく止めて説明し、書き方の誤りは g++ と同じ文面で止める', () => {
+  const over = cppError(vaCpp('int', 'int n, ...', '    va_start(ap, n);\n    int a = va_arg(ap, int);\n    int b = va_arg(ap, int);\n    va_end(ap);\n    return a + b;', '    f(1, 5);')).cause;
+  assert.equal(over.english, 'va_arg reads argument 2, but only 1 variadic argument was passed');
+  const np = cppError(vaCpp('int', 'int n, ...', '    va_start(ap, n);\n    int *p = va_arg(ap, int *);\n    va_end(ap);\n    return p == nullptr;', '    f(1, nullptr);')).cause;
+  assert.equal(np.english, "va_arg reads type 'int *', but argument 1 passed through '...' has type 'void *'");
+  assert.equal(cppError(vaCpp('int', 'int n, ...', '    va_list bp;\n    va_start(ap, n);\n    bp = ap;\n    va_end(ap);\n    return n;', '    f(1, 2);')).gcc, 'invalid array assignment');
+  assert.equal(cppError(vaCpp('int', 'int n, ...', '    va_start(ap, n);\n    va_list bp = ap;\n    va_end(ap);\n    return n;', '    f(1, 2);')).gcc, 'array must be initialized with a brace-enclosed initializer');
+  assert.equal(cppError(vaCpp('int', 'int n, ...', '    int x = 0;\n    va_start(x, n);\n    return n;', '    f(1, 2);')).gcc, "invalid conversion from 'int' to '__va_list_tag*' [-fpermissive]");
+  assert.equal(cppError(vaCpp('int', 'int n, ...', '    va_start(ap, n);\n    char c = va_arg(ap, char);\n    va_end(ap);\n    return c;', '    f(1, 2);')).gcc, "'char' is promoted to 'int' when passed through '...'");
+});
+
+test('ADR-032 例 4：まだ対応していないもの（string などを ... に渡す・メンバー関数・ラムダ式・関数テンプレートの ...・同じ名前の関数を並べる）', () => {
+  assert.equal(unsupportedOf(cppError(vaCpp('int', 'int n, ...', '    return n;', '    string s = "a";\n    f(1, s);', '#include <string>\n'))), "passing a 'string' as a variadic argument is not supported yet");
+  assert.equal(unsupportedOf(cppError('template <class T>\nT f(T a, ...) {\n    return a;\n}\nint main() {\n    return f(2, 3);\n}\n')), 'a variadic function template is not supported yet');
+  assert.equal(unsupportedOf(cppError('int f(int n, ...) {\n    return n;\n}\nint f(int a, int b) {\n    return a + b;\n}\nint main() {\n    return f(1, 2);\n}\n')), 'overloading a variadic function is not supported yet');
+});
+
+test('ADR-032 例 5：インタープリター単体（cpp-interpreter）でも、... は配列、va_list はその要素を指すポインタ', async () => {
+  const L = await libCpp();
+  const r = L.run(VA_SUM_CPP);
+  assert.equal(r.status, 'ok');
+  const dbg = new CDebugger(VA_SUM_CPP, { lang: 'cpp' });
+  let ev;
+  while (!dbg.humanStep().done) { ev = dbg.getCurrentEvent(); if (ev.loc.line === 7 && ev.callStack.at(-1)?.name === 'f') break; }
+  const v = ev.frameEnvs.at(-1);
+  assert.equal(L.typeName(v.ap), 'va_list');
+  assert.deepEqual(L.toJSON(v['...']).items, [10, 20, 30]);
 });
 

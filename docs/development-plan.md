@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-031 -->
+<!-- 反映済み: ADR-032 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -87,6 +87,10 @@ PyVisualizer・JavaVisualizer に続けて、エンジンを画面とは別に�
 ### C の可変長引数（2026-12-12）
 
 JS・Python・Go の可変長引数にそろえて（台帳 XR-052）、C の可変長引数の関数（`int sum(int n, ...)` と `<stdarg.h>` の `va_list`・`va_start`・`va_arg`・`va_end`・`va_copy`）を動かした（ADR-031）。呼ばれた関数のフレームに、渡された値の並び `...` を見せ、`va_list` はその次に読む要素を指すポインタとして見せる（画面の部品は変えず、配列の箱とポインタの見せ方をそのまま使う）。渡した数より多く読む・型を違えて読む・`va_start` の前や `va_end` の後に使う・`va_end` を忘れる、を未定義動作として止める。C++ の可変長引数と `vprintf` などは「まだ対応していません」のまま。
+
+### C++ の可変長引数（2026-12-12）
+
+C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と同じ仕組みで動かした（ADR-032）。書き方の誤りは g++ の文面（`va_list` への代入は `invalid array assignment` など）。`nullptr` は `void *` として `...` に渡る。`string` などのオブジェクトを `...` に渡すこと、メンバー関数・ラムダ式・関数テンプレートの `...`、可変長引数の関数の多重定義は「まだ対応していません」。`tests/stricter/`・`tests/unsupported/` に `.cpp` を置いて g++ と比べられるようにした。
 
 ## 5. C の MVP の範囲（Phase 2）
 

@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runC } from '../src/engine/c-debugger.js';
 
-const err = (src) => {
-  try { runC(src); } catch (e) { return e; }
+const err = (src, lang = 'c') => {
+  try { runC(src, { lang }); } catch (e) { return e; }
   assert.fail('エラーにならなかった');
 };
 
@@ -40,29 +40,32 @@ test('中身の定義されていない構造体の変数', () => {
 // エンジンの英語の文面と行が、gcc の警告（-Wall -pedantic）のどれか 1 つと同じことを比べる
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { runGcc, gccWarnings } from './tools/gcc-oracle.js';
+import { runGcc, runGpp, gccWarnings } from './tools/gcc-oracle.js';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-const cFiles = (dir) => readdirSync(join(ROOT, dir)).filter(x => x.endsWith('.c')).sort().map(f => [f, readFileSync(join(ROOT, dir, f), 'utf8')]);
+// C は *.c を gcc と、C++ は *.cpp を g++ と比べる（C++ の可変長引数。ADR-032）
+const cFiles = (dir) => readdirSync(join(ROOT, dir)).filter(x => x.endsWith('.c') || x.endsWith('.cpp')).sort()
+  .map(f => [f, readFileSync(join(ROOT, dir, f), 'utf8'), f.endsWith('.cpp') ? 'cpp' : 'c']);
+const runReal = (src, lang) => (lang === 'cpp' ? runGpp : runGcc)(src);
 
-for (const [f, src] of cFiles('tests/stricter')) {
+for (const [f, src, lang] of cFiles('tests/stricter')) {
   test(`gcc は警告だけで通すが、エンジンは同じ行・文面で止める：${f}`, () => {
-    assert.equal(runGcc(src).compileError, null);
-    const e = err(src);
+    assert.equal(runReal(src, lang).compileError, null);
+    const e = err(src, lang);
     assert.ok(['SyntaxError', 'CompileError'].includes(e.name), e.message);
     // <stdarg.h> の警告（va_start・va_arg）は、目的のファイルまで作ったときだけ出る（ADR-031）
-    const warnings = gccWarnings(src, ['-Wall', '-pedantic'], { compile: /<stdarg\.h>/.test(src) });
+    const warnings = gccWarnings(src, ['-Wall', '-pedantic'], { compile: /<(?:stdarg\.h|cstdarg)>/.test(src), cpp: lang === 'cpp' });
     assert.ok(warnings.some(w => w.line === e.line && w.message === e.gcc),
       `エンジン: ${e.line}行目 ${e.gcc}\ngcc の警告:\n${warnings.map(w => `  ${w.line}行目 ${w.message}`).join('\n')}`);
   });
 }
 
 // tests/unsupported/*.c：gcc は警告も出さずに通すが、エンジンがまだ対応していない構文（「まだ対応していません」と知らせる）
-for (const [f, src] of cFiles('tests/unsupported')) {
+for (const [f, src, lang] of cFiles('tests/unsupported')) {
   test(`まだ対応していない構文：${f}`, () => {
-    assert.equal(runGcc(src).compileError, null);
-    assert.deepEqual(gccWarnings(src, ['-Wall']), []);
-    const e = err(src);
+    assert.equal(runReal(src, lang).compileError, null);
+    assert.deepEqual(gccWarnings(src, ['-Wall'], { cpp: lang === 'cpp' }), []);
+    const e = err(src, lang);
     assert.equal(e.unsupported, true, e.message);
   });
 }

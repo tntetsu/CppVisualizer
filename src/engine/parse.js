@@ -54,8 +54,8 @@ const HEADER_MACROS = {
   'math.h': { M_PI: '3.14159265358979323846', M_E: '2.7182818284590452354', INFINITY: '(1.0 / 0.0)', NAN: '(0.0 / 0.0)' },
 };
 /** 対応している標準のヘッダー */
-/** #include <stdarg.h> の行（ADR-031。structure.js も使う） */
-export const STDARG_INCLUDE = /^[ \t]*#[ \t]*include[ \t]*<stdarg\.h>/m;
+/** #include <stdarg.h>（C++ は <cstdarg> も）の行（ADR-031・ADR-032。structure.js も使う） */
+export const STDARG_INCLUDE = /^[ \t]*#[ \t]*include[ \t]*<(?:stdarg\.h|cstdarg)>/m;
 export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h', 'stdarg.h']);
 /**
  * C++ で対応しているヘッダー（ADR-009）。C のヘッダーの C++ の名前（<cstdio>）は、C のヘッダーと同じ関数・マクロにする。
@@ -64,9 +64,9 @@ export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdboo
 export const CPP_HEADERS = {
   iostream: null, string: null, vector: null, map: null, algorithm: null, utility: null, stdexcept: null, exception: null,
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
-  cctype: 'ctype.h', ctime: 'time.h',
+  cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
-  'stddef.h': 'stddef.h', 'ctype.h': 'ctype.h', 'time.h': 'time.h',
+  'stddef.h': 'stddef.h', 'ctype.h': 'ctype.h', 'time.h': 'time.h', 'stdarg.h': 'stdarg.h',
 };
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
@@ -399,7 +399,7 @@ class ExprParser {
     switch (tk.t) {
       case 'id':
         // va_arg(ap, int)：2 つ目は型（<stdarg.h> のマクロ。ADR-031）。呼び出しの形にして、型を vaType に持たせる
-        if (tk.v === 'va_arg' && this.ctx.lang === 'c' && this.ctx.includes.has('stdarg.h') && this.at('(')) return this.vaArg(tk);
+        if (tk.v === 'va_arg' && this.ctx.includes.has('stdarg.h') && this.at('(')) return this.vaArg(tk);
         // テンプレート（ADR-018）：Stack<int>()・Stack<int>{…}（作る式）、maxOf<double>(…)（型引数を書いた呼び出し）
         if (this.ctx.lang === 'cpp' && this.at('<') && this.ctx.classTemplates.has(tk.v)) {
           const type = this.ctx.converter.instantiateClass(tk.v, this.typeArgList(), tk.from);
@@ -975,12 +975,12 @@ function maskVaArgTypes(src) {
  * @throws {CSyntaxError}
  */
 export function parse(source, { lang = 'c' } = {}) {
-  const masked = lang === 'c' ? maskVaArgTypes(maskCppKeywords(source)) : source;
+  const masked = maskVaArgTypes(lang === 'c' ? maskCppKeywords(source) : source);
   const cppTree = cppParser.parse(masked);
   const pm = positionMapper(source);
   const ctx = new Ctx(source, pm, lang);
   // <stdarg.h>（ADR-031）：lezer は va_arg(ap, int) の型を誤りと読むので、文を読み直す前（下の diagnoseStatement）に va_list と va_arg を知らせる
-  if (lang === 'c' && STDARG_INCLUDE.test(source)) ctx.include('stdarg.h');
+  if (STDARG_INCLUDE.test(source)) ctx.include('stdarg.h');
 
   // 字句の誤り（閉じていない文字列など）を先に見る（`@lezer/cpp` はその先を誤って読むので）
   try { tokenize(source); } catch (e) {
@@ -1104,7 +1104,9 @@ class Converter {
     let params = [], returnType = null;
     if (fd) {
       const plist = kids(fd).find(k => k.name === 'ParameterList');
-      params = this.params(plist).params;
+      const ps = this.params(plist);
+      if (ps.variadic) throw ctx.unsupported('ラムダ式の可変長引数（...）', plist.from, 'a variadic lambda');
+      params = ps.params;
       if (params.some(p => !p.name)) throw ctx.syntaxError('ラムダ式の引数には名前が必要です', fd.from, 'expected identifier');
       const trailing = kids(fd).find(k => k.name === 'TrailingReturnType');
       if (trailing) {
@@ -1233,6 +1235,7 @@ class Converter {
       pattern = ctx.withTypes(generic, () => this.declarator(ks[di], this.baseType(ks.slice(0, di))));
     } finally { this.generic--; }
     const name = pattern.name;
+    if (pattern.variadic) throw ctx.unsupported('関数テンプレートの可変長引数（...）', pattern.plist?.from ?? fdef.from, 'a variadic function template');   // ADR-032
     if (ctx.funcTemplates.has(name)) throw ctx.unsupported(`関数テンプレートの多重定義（同じ名前 ${name} の関数テンプレートを 2 つ書くこと）`, fdef.from, 'overloaded function templates');
     if (!isFunc(pattern.type)) throw ctx.syntaxError('関数の定義が正しくありません', fdef.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
     const instances = new Map();
@@ -1346,6 +1349,7 @@ class Converter {
           if (ctx.lang === 'cpp' && name === 'std::string') { words.push({ t: 'base', type: T.string }); break; }
           if (ctx.lang === 'cpp' && (name === 'std::ostream' || name === 'std::istream')) { words.push({ t: 'base', type: name === 'std::ostream' ? T.ostream : T.istream }); break; }
           if (ctx.lang === 'cpp' && EXCEPTIONS[name.replace(/^std::/, '')] && name.startsWith('std::')) { words.push({ t: 'base', type: EXCEPTIONS[name.slice(5)] }); break; }
+          if (ctx.lang === 'cpp' && name === 'std::va_list' && ctx.includes.has('stdarg.h')) { words.push({ t: 'base', type: T.valist }); break; }   // <cstdarg>（ADR-032）
           throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
         }
         case 'TypeIdentifier': {
@@ -1550,6 +1554,8 @@ class Converter {
     const isStatic = specs.some(k => text(ctx, k) === 'static');   // static のメンバー関数（this がない。ADR-023）
     const ret = specs.length === 0 ? T.void : this.baseType(specs);
     const d = this.declarator(ks[di], ret);
+    // int f(int n, ...) をメンバー関数に書くのはまだ（ふつうの関数は書ける。ADR-032）
+    if (d.variadic) throw ctx.unsupported('メンバー関数の可変長引数（...）', d.plist?.from ?? n.from, 'a variadic member function');
     let name = d.name;
     // クラステンプレートの実体（ADR-018）：コンストラクタ・デストラクタの名前 Stack・~Stack は、実体の名前 Stack<int> と同じに扱う
     if (owner.templateName && (name === owner.templateName || name === `~${owner.templateName}`)) name = name.replace(owner.templateName, owner.tag);
@@ -1784,7 +1790,7 @@ class Converter {
     const ctx = this.ctx;
     const params = [];
     // lezer は C の (int n, ...) の ... を木に入れないことがあるので、( ) の中の字も見る（台帳 XR-052）
-    let variadic = /,\s*\.\.\.\s*\)$/.test(text(ctx, plist));
+    let variadic = /(?:,|\()\s*\.\.\.\s*\)$/.test(text(ctx, plist));
     // int f(...)：C17 では、... の前に名前のある引数が要る（gcc は -pedantic で警告。C23 からは書ける。ADR-031）
     if (ctx.lang === 'c' && /^\(\s*\.\.\.\s*\)$/.test(text(ctx, plist))) {
       throw ctx.syntaxError('... の前には、名前のある引数が 1 つ以上要ります（int f(int n, ...)）', plist.from + text(ctx, plist).indexOf('.'), "ISO C requires a named argument before '...' before C2X");
@@ -1846,8 +1852,6 @@ class Converter {
     const retConst = this.lastConst;   // const char *name(void)（戻り値の指す先が const。ADR-027）
     const d = this.declarator(ks[di], ret);
     if (!isFunc(d.type)) throw ctx.syntaxError('関数の定義が正しくありません', n.from, "expected '=', ',', ';', 'asm' or '__attribute__' before '{' token");
-    // int s(int n, ...) { … }：C は書ける（<stdarg.h>。ADR-031）。C++ はまだ（ADR-030）
-    if (d.variadic && ctx.lang === 'cpp') throw ctx.unsupported('可変長引数の関数（…）を書くこと', d.plist?.from ?? n.from, 'defining a variadic function');
     if (d.params.some(p => !p.name)) {
       const p = d.params.find(q => !q.name);
       // C17 では誤り（gcc は -pedantic で警告。C23 からは書ける）

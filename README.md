@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-031 -->
+<!-- 反映済み: ADR-032 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -58,7 +58,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 まだ使えないもの：関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、`goto`、ファイルの読み書き。
 
-**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`（構造化束縛 `for (auto &[k, v] : m)` も）、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
+**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`（構造化束縛 `for (auto &[k, v] : m)` も）、可変長引数の関数（`<cstdarg>`）、`string`、`vector`、`map`、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
 
 参照を返す関数（`int &first(…)`・`Vec &operator+=`・`operator[]`・`operator=`・`++`）、関数オブジェクト（`operator()` を書いたクラス。`sort` の比べ方にも渡せる）、型変換の演算子（`operator int()`・`explicit operator bool()`）、static のメンバー（`static int count;`・`Counter::total()`）、キャストの `int(x)`・`static_cast<int>(x)` も使えます。
 

@@ -53,3 +53,7 @@
 ## 追記（2026-12-12）：C の `...` は ADR-031 で動くようにした
 
 決定 2 の「可変長引数の関数を書くこと」のうち、C は [ADR-031](ADR-031-variadic-functions.md) で動くようにした（`<stdarg.h>`）。例 2 の `int sum(int n, ...) { … }` が「まだ対応していません」になるのは C++ だけになった（テストも C++ で確かめる）。上の「本物との比べ」の `variadic_function.c` は、C で動くので消し、`tests/cases/26_variadic.c`（gcc・gdb と比べる）にした。
+
+## 追記（2026-12-12）：C++ のふつうの関数の `...` は ADR-032 で動くようにした
+
+C++ のふつうの関数の `...` も、[ADR-032](ADR-032-cpp-variadic-functions.md) で動くようにした（`<cstdarg>`）。例 2 の「まだ対応していません」のテストは、メンバー関数の `...`（`a variadic member function is not supported yet`）で確かめる。可変個のテンプレートは、この ADR のまま「まだ」。

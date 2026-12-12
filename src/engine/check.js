@@ -725,8 +725,12 @@ class Checker {
     if (info?.kind === 'template') throw this.unsupportedError(`関数テンプレートと同じ名前（${name}）の関数・変数`, node, 'overloading a function template with another declaration');
     if (info && info.kind !== 'func') throw this.error(`${name} はすでに宣言されています`, node, `'${name}' redeclared as different kind of entity`);
     if (!info) this.globals.set(name, (info = { kind: 'func', type: node.ctype, defined: false, overloads: [] }));
-    const same = info.overloads.find(ov => ov.type.params.length === node.ctype.params.length
+    const same = info.overloads.find(ov => ov.type.params.length === node.ctype.params.length && ov.type.variadic === node.ctype.variadic
       && ov.type.params.every((p, i) => sameType(p, node.ctype.params[i])));
+    // 可変長引数の関数（f(int n, ...)）と同じ名前の関数を並べるのはまだ（どれを呼ぶかの決まりが込み入る。ADR-032）
+    if (!same && info.overloads.length && (node.ctype.variadic || info.overloads.some(ov => ov.type.variadic))) {
+      throw this.unsupportedError(`可変長引数の関数と同じ名前（${name}）の関数`, node, 'overloading a variadic function');
+    }
     const sig = `${name}(${node.ctype.params.map(p => gccTypeName(p)).join(', ')})`;
     if (same) {
       if (!sameType(same.type.ret, node.ctype.ret)) {
@@ -939,7 +943,7 @@ class Checker {
       return;
     }
     if (isArray(type)) throw this.error(`配列 ${d.id.name} は { … } で初期化します`, init, 'invalid initializer');
-    if (type === T.valist) throw this.error(`va_list の変数 ${d.id.name} は = で初期化できません（va_start か va_copy で始めます）`, init, 'invalid initializer');
+    if (type === T.valist) throw this.error(`va_list の変数 ${d.id.name} は = で初期化できません（va_start か va_copy で始めます）`, init, this.ast.lang === 'cpp' ? 'array must be initialized with a brace-enclosed initializer' : 'invalid initializer');
     this.expr(init);
     this.sequence(init);
     this.convertible(init, type, init, 'init', undefined, toConst);
@@ -1353,7 +1357,7 @@ class Checker {
       throw this.error(`${ro.ja}なので、${ja}はできません`, e,
         ro.member ? `${verb} of member '${ro.name}' in read-only object` : `${verb} of read-only ${ro.what} '${ro.name}'`);
     }
-    if (e.ctype === T.valist) throw this.error('va_list の変数には代入できません（写すには va_copy(写す先, 元) を使います）', e, 'assignment to expression with array type');
+    if (e.ctype === T.valist) throw this.error('va_list の変数には代入できません（写すには va_copy(写す先, 元) を使います）', e, this.ast.lang === 'cpp' ? 'invalid array assignment' : 'assignment to expression with array type');
     if (!e.lvalue || isArray(e.ctype) || isFunc(e.ctype)) {
       const what = isArray(e.ctype) ? '配列そのものには代入できません（要素に 1 つずつ代入するか、strcpy などを使います）' : '左辺には変数・配列の要素など、値を入れられる場所を書きます';
       const gcc = isArray(e.ctype) ? `assignment to expression with array type` : op === '=' ? 'lvalue required as left operand of assignment' : op === '++' || op === '--' ? `lvalue required as ${op === '++' ? 'increment' : 'decrement'} operand` : 'lvalue required as left operand of assignment';
@@ -2347,7 +2351,9 @@ class Checker {
       const t = this.expr(a);
       if (t === T.valist) return;
       if (name === 'va_arg') throw this.error('va_arg の 1 つ目には、va_list の変数を書きます', e, "first argument to 'va_arg' not of type 'va_list'");
-      const en = isInteger(t) ? `passing argument ${i + 1} of '__builtin_${name}' makes pointer from integer without a cast`
+      // g++ は va_list を __va_list_tag * の引数として渡す形で知らせる（ADR-032）
+      const en = this.ast.lang === 'cpp' ? (isInteger(t) ? `invalid conversion from '${gppTypeName(t)}' to '__va_list_tag*' [-fpermissive]` : `cannot convert '${gppTypeName(decay(t))}' to '__va_list_tag*'`)
+        : isInteger(t) ? `passing argument ${i + 1} of '__builtin_${name}' makes pointer from integer without a cast`
         : isPointer(decay(t)) ? `passing argument ${i + 1} of '__builtin_${name}' from incompatible pointer type`
           : `incompatible type for argument ${i + 1} of '__builtin_${name}'`;
       throw this.error(`${name} の ${i + 1} つ目には、va_list の変数を書きます（${typeName(t)} の値が書かれています）`, a, en);
@@ -2416,7 +2422,7 @@ class Checker {
       if (info?.kind === 'method') return this.methodCall(e, info.owner, null, false, info.name);
     }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
-    if (e.vaType || (e.callee.type === 'Identifier' && Object.hasOwn(VA_MACROS, e.callee.name) && this.ast.lang === 'c'
+    if (e.vaType || (e.callee.type === 'Identifier' && Object.hasOwn(VA_MACROS, e.callee.name)
       && this.ast.includes.includes('stdarg.h') && !this.lookup(e.callee.name))) return this.vaCall(e);
     if (e.callee.type === 'Identifier') e.callee.called = true;   // 呼ぶ名前（標準ライブラリの名前なら「まだ対応していません」。ADR-030）
     let ft = this.expr(e.callee);
@@ -2479,6 +2485,12 @@ class Checker {
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;   // 可変長の引数（printf の %s）も、渡るのは先頭のポインタ
       // 自分で書いた可変長引数の関数の ... に、構造体を渡す（va_arg(ap, struct P)）のはまだ（ADR-031）
       if (i >= np && !e.callee.builtin && isStruct(a.ctype)) throw this.unsupportedError('構造体を可変長引数（...）として渡すこと', a, 'passing a struct as a variadic argument');
+      // nullptr を ... に渡すと void * になる（C++ の [expr.call]。並びの終わりの印。ADR-032）
+      if (i >= np && !e.callee.builtin && a.isNullptr) a.vaPassType = ptr(T.void);
+      // C++：string・vector・map・ラムダ式の値などを ... に渡すのもまだ（g++ は通すが、va_arg で読める型が決まらない。ADR-032）
+      if (i >= np && !e.callee.builtin && !isScalar(decay(isRef(a.ctype) ? a.ctype.to : a.ctype))) {
+        throw this.unsupportedError(`${typeName(a.ctype)} の値を可変長引数（...）として渡すこと`, a, `passing a '${typeName(a.ctype)}' as a variadic argument`);
+      }
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: calleeText }, this.paramConst(e, i));
       if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
       if (i < np) this.markCopy(a, ft.params[i]);
