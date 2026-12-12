@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.2.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.3.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.2.js';
+import { run } from './cpp-interpreter-0.1.3.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.2.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.2.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.2.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.3.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.3.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.3.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.2'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.3'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -273,7 +273,7 @@ Trace values are the engine's internal representations, which are not promised. 
 | String literal (box) | A `char` array with `"region": "rodata"` |
 | Pointer | `{"type": "pointer", "to": "int", "target": box, "offset": 4, "path": "[1]", "address": "0x7ffc…"}`. `target` is the box pointed into, `offset` the byte offset from its start, `path` the position inside it in C notation (`"[1]"`, `".next"`, `"[1][0]"`; `null` when pointing outside the box) |
 | Pointer to a variable (`&x`) | `{"type": "pointer", "to": "int", "variable": "x", "frame": 1, "address": "…"}` (`frame` is the `callId` of the call that owns the variable; `null` for globals) |
-| Variadic arguments (C from 0.1.2, C++ from the next version; [ADR-031](adr/ADR-031-variadic-functions.md), [ADR-032](adr/ADR-032-cpp-variadic-functions.md)) | The frame of a variadic function has a variable `...` holding the values passed (`{"type": "array", "elemType": "...", "items": [10, 20]}`; the element types are in `types["..."]` as `"int, double"`). A `va_list` is a pointer to the next element to read (`"to": "..."`; `typeName` gives `'va_list'`, `repr` gives `'&...[1]'`). Before `va_start` and after `va_end` it is `{"type": "uninit"}` |
+| Variadic arguments (C from 0.1.2, C++ from 0.1.3; [ADR-031](adr/ADR-031-variadic-functions.md), [ADR-032](adr/ADR-032-cpp-variadic-functions.md)) | The frame of a variadic function has a variable `...` holding the values passed (`{"type": "array", "elemType": "...", "items": [10, 20]}`; the element types are in `types["..."]` as `"int, double"`). A `va_list` is a pointer to the next element to read (`"to": "..."`; `typeName` gives `'va_list'`, `repr` gives `'&...[1]'`). Before `va_start` and after `va_end` it is `{"type": "uninit"}` |
 | C++ reference (`int &r = x`) | Same as a pointer, with `"type": "reference"` |
 | Function pointer, function called | `{"type": "function", "name": "add"}` (built-in functions such as `printf` too, by name only) |
 | `std::string` | `{"type": "string", "value": "hi"}` |
@@ -305,7 +305,7 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `long double x = 1.0L;` | C, C++ | `long double` | Unsupported |
 | `#include <stdint.h>` | C | Headers: only 10 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h`, `stdarg.h` (`stdarg.h` from 0.1.2; 9 up to 0.1.1) | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
-| `struct A { int f(int n, ...) { return n; } };` | C++ | `...` in member functions, lambdas and function templates. Passing objects such as `string` through `...`. Overloading a variadic function ([ADR-032](adr/ADR-032-cpp-variadic-functions.md)). Plain functions with `...` work in C from 0.1.2 and in C++ from the next version (up to 0.1.2, C++ variadic functions and `<cstdarg>` are Unsupported; 0.1.0 said the number of arguments was wrong) | Unsupported |
+| `struct A { int f(int n, ...) { return n; } };` | C++ | `...` in member functions, lambdas and function templates. Passing objects such as `string` through `...`. Overloading a variadic function ([ADR-032](adr/ADR-032-cpp-variadic-functions.md)). Plain functions with `...` work in C from 0.1.2 and in C++ from 0.1.3 (up to 0.1.2, C++ variadic functions and `<cstdarg>` are Unsupported; 0.1.0 said the number of arguments was wrong) | Unsupported |
 | `#include <stdarg.h>\nvoid f(const char *s, ...) {\n    va_list ap;\n    va_start(ap, s);\n    vprintf(s, ap);\n    va_end(ap);\n}` | C | Functions taking a `va_list` (standard ones such as `vprintf`, and your own). Using a `va_list` other than as a local variable, and passing a struct through `...` (ADR-031) | Unsupported |
 | `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | Reading or writing through a pointer of a different type (`int` through `char *`) | Unsupported at run time |
 | `int x = 1;\n    long n = (long)&x;` | C | Converting between pointers and integers | Unsupported at run time |
@@ -368,7 +368,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next version | — | C++ variadic functions (`...` in plain functions, `<cstdarg>`) work ([ADR-032](adr/ADR-032-cpp-variadic-functions.md); 0.1.2 gives `Unsupported`). The value JSON has the same shapes as in C |
+| 0.1.3 | 2026-12-12 | C++ variadic functions (`...` in plain functions, `<cstdarg>`) work ([ADR-032](adr/ADR-032-cpp-variadic-functions.md); 0.1.2 gives `Unsupported`). The value JSON has the same shapes as in C |
 | 0.1.2 | 2026-12-12 | C variadic functions (`...`, `<stdarg.h>`) work ([ADR-031](adr/ADR-031-variadic-functions.md); 0.1.1 gives `Unsupported`). The value JSON has the variable `...` and `va_list` pointers (same shapes as other pointers and arrays) |
 | 0.1.1 | 2026-12-12 | Engine gaps fixed ([ADR-029](adr/ADR-029-structured-bindings.md), [ADR-030](adr/ADR-030-engine-gaps.md)): structured bindings in range-based `for` (`for (auto& [k, v] : m)`) work (0.1.0 gave an `internal-error`). Standard functions that exist in the real library (`isblank`, `find`, …), `auto it = v.begin();`, exception objects as variables, `FILE`, variadic functions and variadic templates give `Unsupported` instead of "undeclared" or a type error. Writing a map key (`p.first = …`) is a `CompileError` with the g++ wording. The API, trace fields and value JSON shapes are unchanged |
 | 0.1.0 | 2026-12-12 | First release. Shared core `multilang-core-2026.12.08` |

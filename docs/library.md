@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.2.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.3.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.2.js';
+import { run } from './cpp-interpreter-0.1.3.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.2.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.2.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.2.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.3.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.3.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.3.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.2.mjs main.cpp --trace out.json   # トレースを
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.2'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.3'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -273,7 +273,7 @@ int main(void) {
 | 文字列リテラル（箱） | `char` の配列で `"region": "rodata"` |
 | ポインタ | `{"type": "pointer", "to": "int", "target": 箱, "offset": 4, "path": "[1]", "address": "0x7ffc…"}`。`target` は指す箱、`offset` は箱の始めからのバイト数、`path` は箱の中の位置の C の書き方（`"[1]"`・`".next"`・`"[1][0]"`。箱の外を指すときは `null`） |
 | 変数を指すポインタ（`&x`） | `{"type": "pointer", "to": "int", "variable": "x", "frame": 1, "address": "…"}`（`frame` はその変数のある呼び出しの `callId`。グローバル変数は `null`） |
-| 可変長引数（C は 0.1.2、C++ は次の版から。[ADR-031](adr/ADR-031-variadic-functions.md)・[ADR-032](adr/ADR-032-cpp-variadic-functions.md)） | 可変長引数の関数のフレームに、変数 `...`（渡された値の並び。`{"type": "array", "elemType": "...", "items": [10, 20]}`。要素の型は `types` の `"..."` に `"int, double"` の形）がある。`va_list` の値は、その次に読む要素を指すポインタ（`"to": "..."`。`typeName` は `'va_list'`、`repr` は `'&...[1]'`）。`va_start` の前と `va_end` の後は `{"type": "uninit"}` |
+| 可変長引数（C は 0.1.2、C++ は 0.1.3 から。[ADR-031](adr/ADR-031-variadic-functions.md)・[ADR-032](adr/ADR-032-cpp-variadic-functions.md)） | 可変長引数の関数のフレームに、変数 `...`（渡された値の並び。`{"type": "array", "elemType": "...", "items": [10, 20]}`。要素の型は `types` の `"..."` に `"int, double"` の形）がある。`va_list` の値は、その次に読む要素を指すポインタ（`"to": "..."`。`typeName` は `'va_list'`、`repr` は `'&...[1]'`）。`va_start` の前と `va_end` の後は `{"type": "uninit"}` |
 | 参照（C++ の `int &r = x`） | ポインタと同じ形で `"type": "reference"` |
 | 関数へのポインタ・呼び出す関数 | `{"type": "function", "name": "add"}`（`printf` などの組み込みの関数も名前だけ） |
 | `std::string` | `{"type": "string", "value": "hi"}` |
@@ -305,7 +305,7 @@ int main(void) {
 | `long double x = 1.0L;` | C・C++ | `long double` | Unsupported |
 | `#include <stdint.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h`・`stdarg.h` の 10 個だけ（`stdarg.h` は 0.1.2 から。0.1.1 までは 9 個） | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
-| `struct A { int f(int n, ...) { return n; } };` | C++ | メンバー関数・ラムダ式・関数テンプレートに `...` を書くこと。`string` などのオブジェクトを `...` に渡すこと。可変長引数の関数と同じ名前の関数を並べること（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)）。ふつうの関数の `...` は、C は 0.1.2、C++ は次の版から書ける（0.1.2 までは C++ の `...` の関数と `<cstdarg>` は Unsupported、0.1.0 では「引数の数が合いません」と言った） | Unsupported |
+| `struct A { int f(int n, ...) { return n; } };` | C++ | メンバー関数・ラムダ式・関数テンプレートに `...` を書くこと。`string` などのオブジェクトを `...` に渡すこと。可変長引数の関数と同じ名前の関数を並べること（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)）。ふつうの関数の `...` は、C は 0.1.2、C++ は 0.1.3 から書ける（0.1.2 までは C++ の `...` の関数と `<cstdarg>` は Unsupported、0.1.0 では「引数の数が合いません」と言った） | Unsupported |
 | `#include <stdarg.h>\nvoid f(const char *s, ...) {\n    va_list ap;\n    va_start(ap, s);\n    vprintf(s, ap);\n    va_end(ap);\n}` | C | `va_list` を受け取る関数（`vprintf` などの標準の関数・自分で書く関数）。`va_list` をローカル変数のほかに使うこと・構造体を `...` に渡すこと（ADR-031） | Unsupported |
 | `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | 型の違うポインタを通した読み書き（`char *` で `int` を読む） | 実行時に Unsupported |
 | `int x = 1;\n    long n = (long)&x;` | C | ポインタと整数の変換 | 実行時に Unsupported |
@@ -368,7 +368,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | C++ の可変長引数の関数（ふつうの関数の `...`・`<cstdarg>`）が動く（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)。0.1.2 は `Unsupported`）。値の JSON の形は C と同じ |
+| 0.1.3 | 2026-12-12 | C++ の可変長引数の関数（ふつうの関数の `...`・`<cstdarg>`）が動く（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)。0.1.2 は `Unsupported`）。値の JSON の形は C と同じ |
 | 0.1.2 | 2026-12-12 | C の可変長引数の関数（`...`・`<stdarg.h>`）が動く（[ADR-031](adr/ADR-031-variadic-functions.md)。0.1.1 は `Unsupported`）。値の JSON に、変数 `...` と `va_list` のポインタが出る（形は今のポインタ・配列と同じ） |
 | 0.1.1 | 2026-12-12 | エンジンの抜けを直した（[ADR-029](adr/ADR-029-structured-bindings.md)・[ADR-030](adr/ADR-030-engine-gaps.md)）：範囲 `for` の構造化束縛 `for (auto& [k, v] : m)` が動く（0.1.0 は `internal-error`）。本物にある標準の関数（`isblank`・`find` など）・`auto it = v.begin();`・例外の変数・`FILE`・`...` の関数・可変個のテンプレートは、「宣言されていません」・型の誤りでなく `Unsupported`。map のキーの書き換え（`p.first = …`）は g++ と同じ `CompileError`。API・トレースの欄・値の JSON の形は同じ |
 | 0.1.0 | 2026-12-12 | 最初の版。共通コア `multilang-core-2026.12.08` |

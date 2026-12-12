@@ -76,5 +76,5 @@ int main() {
   - `src/engine/interpreter.js`：`nullptr` を `void *` として `...` の箱に入れる
 - 比べる道具：`tests/tools/gcc-oracle.js` の `gccWarnings` に g++ で比べる形を足した。`tests/check.test.js` が `tests/stricter/`・`tests/unsupported/` の `.cpp` を g++ と比べる
 - 画面の部品（JSVisualizer）は変えていない。サンプルは足していないので、test:dom の表示は変わらない
-- インタープリター単体：C++ のヘッダーに `<cstdarg>` が増えた。Known Limitations の「可変長引数の関数」の行を、C++ でまだのもの（メンバー関数・ラムダ式・関数テンプレートの `...`、`string` などを `...` に渡す、多重定義）に書き換えた
+- インタープリター単体：C++ のヘッダーに `<cstdarg>` が増えた。Known Limitations の「可変長引数の関数」の行を、C++ でまだのもの（メンバー関数・ラムダ式・関数テンプレートの `...`、`string` などを `...` に渡す、多重定義）に書き換えた。0.1.3 として出す（田中さんが「push して 0.1.3 も出してください」と決めた）
 - ADR-030 の決定 2 のうち、C++ のふつうの関数の `...` は、この ADR で置き換えた（可変個のテンプレートは ADR-030 のまま）
