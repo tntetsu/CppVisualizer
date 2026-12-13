@@ -583,6 +583,7 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'VariableDeclaration': {
       for (const decl of node.declarations) {
+        if (decl.bindNames) { yield bindingDeclaration(decl, env, rt, d, callDepth); continue; }   // auto [a, b] = p;（ADR-035）
         const name = decl.id.name;
         const type = decl.ctype;
         // 初期化子を評価してから変数を作る（初期化の途中の値を見せない。gdb でも、戻り値の構造体は変数に直接書かれる）
@@ -1013,6 +1014,34 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
     case 'end': return { __type__: 'CIter', vec: v, at: v.length };
   }
   throw new CRuntimeError('unsupported', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);
+}
+
+/**
+ * 構造化束縛の宣言（auto [a, b] = p;・auto &[a, b] = p;・const auto &[a, b] = f();。ADR-035）。
+ * 初期化子を求めてから名前を作る（宣言の行の途中で名前を見せない）。auto & なら初期化子のオブジェクトの部分を指す参照、
+ * auto なら部分の写し。一時的な値を const auto & で受け取ったときは、隠れた箱に写して、その部分を指す
+ */
+function* bindingDeclaration(decl, env, rt, d, cd) {
+  const et = decl.elemType;
+  let p;
+  if (decl.init.lvalue) p = yield addrOf(decl.init, env, rt, d, cd);
+  else {
+    const v = yield rv(decl.init, env, rt, d, cd);
+    const boxType = array(et, 1);
+    const box = makeStorage(boxType, 'zero', rt.alloc.meta(boxType, 'stack', null));
+    if (isStruct(et) || isArray(et)) assignAggregate(box[0], v); else box[0] = v;
+    p = makePtr(box, 0, et);
+  }
+  decl.bindParts.forEach((part, j) => {
+    const mp = part.field ? makePtr(p.base, p.offset + part.field.offset, part.type) : makePtr(p.base, p.offset + part.index * Math.max(part.type.size, 1), part.type);
+    const b = decl.bindings[j], vname = decl.bindNames[j].name;
+    declareVar(env, vname, b.type, rt, 'uninit');
+    if (isRef(b.type)) { env.bindings.set(vname, { __type__: 'CRef', ptr: mp, to: part.type }); return; }
+    const v = load(mp, part.type, decl.bindNames[j].loc);
+    if (isArray(part.type) || isStruct(part.type) || isVector(part.type) || isMap(part.type)) assignAggregate(env.bindings.get(vname), v);
+    else env.bindings.set(vname, isCppString(v) ? v.copy() : v);
+  });
+  yield destroyTemps(rt, d, cd);
 }
 
 /** priority_queue・set の要素の比べ方（less・greater。数・文字・文字列・pair。ADR-034）：a が先なら真 */

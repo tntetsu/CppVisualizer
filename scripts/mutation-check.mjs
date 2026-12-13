@@ -345,6 +345,17 @@ const MUTATIONS = [
     from: "isRef(b.type) ? { __type__: 'CRef', ptr: mp, to: part.type } : load(mp, part.type, node.bindNames[j].loc)", to: 'load(mp, part.type, node.bindNames[j].loc)', test: 'tests/adr-examples.test.js' },
   { name: '構造化束縛：for の行に戻った所で名前を消す（gdb と変数の状態がずれる）', file: 'src/engine/interpreter.js',
     from: '      if (isMap(t) && !parts) lenv.bindings.delete(name);', to: '      if (isMap(t)) for (const n of parts ? node.bindNames.map(b => b.name) : [name]) lenv.bindings.delete(n);', test: 'tests/line-state.test.js' },
+  // 範囲 for の外の構造化束縛の宣言（ADR-035）
+  { name: '構造化束縛の宣言：auto & の名前を参照にせず写しにする（元の値を書き換えられない）', file: 'src/engine/interpreter.js',
+    from: "    if (isRef(b.type)) { env.bindings.set(vname, { __type__: 'CRef', ptr: mp, to: part.type }); return; }", to: '', test: 'tests/adr-examples.test.js' },
+  { name: '構造化束縛の宣言：auto & に一時的な値を渡しても止めない', file: 'src/engine/check.js',
+    from: '    if (d.bindRef && !d.bindConst && !d.init.lvalue) {', to: '    if (false) {', test: 'tests/compile-errors.test.js' },
+  { name: '構造化束縛の宣言：string などの写しでも「使っていません」と言う（g++ は言わない）', file: 'src/engine/notices.js',
+    from: '      if (!d.bindRef && nonTrivial(d.elemType)) continue;', to: '', test: 'tests/notices.test.js' },
+  { name: '構造化束縛の宣言：注意を写しでも unused と書く（set but not used と書かない）', file: 'src/engine/notices.js',
+    from: "      if (d.bindRef || d.elemType?.kind === 'array') this.add(", to: '      if (true) this.add(', test: 'tests/adr-examples.test.js' },
+  { name: '構造化束縛の宣言：3 重のテンプレートの宣言を読み直さない（式と読んで誤りと言う）', file: 'src/engine/parse.js',
+    from: "      case 'ExpressionStatement': return this.templateDeclStatement(n) ?? this.exprStatementFrom(n.from, n.to);", to: "      case 'ExpressionStatement': return this.exprStatementFrom(n.from, n.to);", test: 'tests/oracle.test.js' },
   // C の可変長引数（ADR-031。台帳 XR-052）
   { name: '可変長引数：渡した数より多く va_arg で読んでも止めない', file: 'src/engine/interpreter.js',
     from: '      if (i >= box.length) {', to: '      if (false) {', test: 'tests/ub.test.js' },

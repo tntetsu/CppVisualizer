@@ -817,6 +817,7 @@ class Checker {
 
   varDecl(decl) {
     for (const d of decl.declarations) {
+      if (d.bindNames) { this.bindingDecl(d); continue; }   // auto [a, b] = p;（ADR-035）
       if (isVoid(d.ctype)) throw this.error(`変数 ${d.id.name} の型を void にはできません`, d, `variable or field '${d.id.name}' declared void`);
       if (isStruct(d.ctype) && !d.ctype.fields) {
         throw this.error(`struct ${d.ctype.tag} の中身（フィールド）が定義されていません`, d, `storage size of '${d.id.name}' isn't known`);
@@ -1130,6 +1131,56 @@ class Checker {
   forOfBinding(s, elem) {
     const names = s.bindNames;
     const at = { loc: s.left.loc };
+    const parts = this.decomposeParts(names, elem, at);
+    const byRef = isRef(s.varType);
+    const ro = byRef && !!this.readOnly(s.right);   // const の vector・map：参照で受け取っても書き換えられない（ADR-025）
+    s.elemType = elem;
+    s.bindParts = parts;
+    this.scopes.push(new Map());
+    s.bindings = this.declareParts(names, parts, byRef, s.bindConst, ro, true);
+    this.stmt(s.body);
+    this.scopes.pop();
+  }
+
+  /** 構造化束縛の名前を、分けた部分ごとに宣言する（ADR-029・ADR-035）。byRef なら部分を指す参照、でなければ写し */
+  declareParts(names, parts, byRef, bindConst, ro, loopVar) {
+    return names.map((n, i) => {
+      const p = parts[i];
+      const isConst = bindConst || p.keyConst || ro;
+      const type = byRef ? ref(p.type, isConst) : p.type;
+      this.copyUnsupported(p.type, n, '構造化束縛で値として受け取ること');
+      const b = { kind: 'var', type, name: n.name, loc: n.loc, local: true, isConst: !byRef && isConst, bindPart: true };
+      if (loopVar) b.loopVar = true;
+      if (loopVar) n.binding = b;   // 宣言の名前（ADR-035）には付けない（使わない名前の注意で、名前を並べた所を「読んだ」と数えない）
+      this.declare(n.name, b, n);
+      return b;
+    });
+  }
+
+  /**
+   * 構造化束縛の宣言（auto [a, b] = p;・auto &[a, b] = p;・const auto &[a, b] = f();。ADR-035）。
+   * auto なら値を写した隠れたオブジェクトの部分（名前は写し）、auto & なら初期化子のオブジェクトの部分を指す参照。
+   * const auto & に一時的な値を渡すと、隠れたオブジェクトに写して、その部分を指す
+   */
+  bindingDecl(d) {
+    const names = d.bindNames;
+    const at = { loc: d.id.loc };
+    let t = this.expr(d.init);
+    if (isRef(t)) t = t.to;
+    if (d.bindRef && !d.bindConst && !d.init.lvalue) {
+      throw this.error(`${this.sourceOf(d.init)} は一時的な値なので、auto & の構造化束縛では受け取れません（auto か const auto & にします）`, d.init,
+        `cannot bind non-const lvalue reference of type '${gppFull(t)}&' to an rvalue of type '${gppFull(t)}'`);
+    }
+    const parts = this.decomposeParts(names, t, at);
+    const ro = d.bindRef && d.init.lvalue && !!this.readOnly(d.init);
+    d.elemType = t;
+    d.bindParts = parts;
+    d.bindInPlace = d.bindRef && !!d.init.lvalue;   // 初期化子のオブジェクトそのものの部分を指す（でなければ写した隠れたオブジェクト）
+    d.bindings = this.declareParts(names, parts, d.bindRef, d.bindConst, ro, false);
+  }
+
+  /** 構造化束縛で分ける部分（map の pair・構造体のフィールド・配列の要素）。名前の数が合わなければ g++ と同じ誤り（ADR-029） */
+  decomposeParts(names, elem, at) {
     const notDecomposable = () => this.error(`${typeName(elem)} の要素は [ ] で分けられません（分けられるのは構造体・map の要素・配列です）`, at,
       `cannot decompose non-array non-class type '${gppTypeName(elem)}'`);
     let parts;
@@ -1145,23 +1196,7 @@ class Checker {
       throw this.error(`[ ] の名前は ${parts.length} 個にします（${typeName(elem)} の要素は ${parts.length} 個に分かれます）`, at,
         names.length < parts.length ? `only ${names.length} name${names.length === 1 ? '' : 's'} provided for structured binding` : `${names.length} names provided for structured binding`);
     }
-    const byRef = isRef(s.varType);
-    const ro = byRef && !!this.readOnly(s.right);   // const の vector・map：参照で受け取っても書き換えられない（ADR-025）
-    s.elemType = elem;
-    s.bindParts = parts;
-    this.scopes.push(new Map());
-    s.bindings = names.map((n, i) => {
-      const p = parts[i];
-      const isConst = s.bindConst || p.keyConst || ro;
-      const type = byRef ? ref(p.type, isConst) : p.type;
-      this.copyUnsupported(p.type, n, '構造化束縛で値として受け取ること');
-      const b = { kind: 'var', type, name: n.name, loc: n.loc, local: true, loopVar: true, isConst: !byRef && isConst };
-      n.binding = b;
-      this.declare(n.name, b, n);
-      return b;
-    });
-    this.stmt(s.body);
-    this.scopes.pop();
+    return parts;
   }
 
   cond(e) {
@@ -1545,6 +1580,8 @@ class Checker {
       if (isRef(b.type)) return b.type.isConst ? { what: 'reference', name: e.name, ja: `${e.name} は const の参照` } : null;
       let t = b.type;
       while (isArray(t)) t = t.of;   // const char *names[3]：要素はポインタで、const はその指す先
+      // const auto [a, b] = p; の名前：g++ は隠れたオブジェクトを指す参照として書く（ADR-035）
+      if (b.bindPart && b.isConst) return { what: 'reference', name: e.name, ja: `${e.name} は const の構造化束縛の名前` };
       if (b.selfConst) return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };   // int *const p（ADR-026）
       if (!b.isConst || isPointer(t)) return null;
       return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };

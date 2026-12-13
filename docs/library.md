@@ -320,7 +320,7 @@ int main(void) {
 | `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は 0.1.4 から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
-| `struct P { int x; int y; };\nint main() { P p = {1, 2}; auto [a, b] = p; return a; }` | C++ | 構造化束縛の宣言（範囲 `for` の `for (auto& [k, v] : m)` は使える。[ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
+| `struct P { int x; int y; };\nP p = {1, 2};\nauto [a, b] = p;\nint main() { return a; }` | C++ | 関数の外・`static` の構造化束縛の宣言と、`auto [a, b](p);`・`auto [a, b]{p};`（関数の中の `auto [a, b] = p;`・`auto &[a, b] = p;` は使える。[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 までは関数の中でも `Unsupported`。範囲 `for` は [ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
 | `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | イテレーターを変数に入れること（`sort(v.begin(), v.end())` の引数としては使える。0.1.0 では `auto` で書くと型の誤りと言った） | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える。0.1.0 では型の誤りと言った） | Unsupported |
 | `vector<int> v;\n    v.reserve(4);` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」。`emplace_back` は 0.1.4 から使える） | Unsupported |
@@ -370,6 +370,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
+| 次の版 | | 範囲 `for` の外の構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`・`auto &[a, b] = p;`・`const auto &[k, v] = f();`。関数の中）が動く（[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 は `Unsupported`）。`vector<vector<pair<int, int>>>` のような 3 重のテンプレートの宣言を、式と読んで誤りと言っていたのを直した |
 | 0.1.5 | 2026-12-13 | `queue`・`stack`・`priority_queue`（`less`・`greater`）・`set` が動く（`<queue>`・`<stack>`・`<set>`・`<functional>`。[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 は `Unsupported`）。値の JSON は `vector` と同じ形（`{"type": "list", …}`）。範囲 `for` の `{ … }`（`for (int x : {1, 2})`）を、構文の誤りでなく `Unsupported` と言う |
 | 0.1.4 | 2026-12-13 | `pair`（`make_pair`・比べる演算・比べ方の関数を渡さない `sort`）、式の中の `{ }`（`return {a, b};`・`v.push_back({x, y})`・`p = {1, 2}`・`f({1, 2})`）、`v.emplace_back(…)` が動く（[ADR-033](adr/ADR-033-pair.md)。0.1.3 は `Unsupported`、式の中の `{ }` は構文の誤り）。`pair` の値の JSON は構造体と同じ形（`{"type": "struct", …}`。型の名前は `pair<int, int>`） |
 | 0.1.3 | 2026-12-12 | C++ の可変長引数の関数（ふつうの関数の `...`・`<cstdarg>`）が動く（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)。0.1.2 は `Unsupported`）。値の JSON の形は C と同じ |

@@ -1369,7 +1369,7 @@ class Converter {
 
   isDeclarator(k) {
     return ['Identifier', 'PointerDeclarator', 'ArrayDeclarator', 'FunctionDeclarator', 'InitDeclarator', 'ParenthesizedDeclarator',
-      'FieldIdentifier', 'ReferenceDeclarator', 'ScopedIdentifier'].includes(k.name);
+      'FieldIdentifier', 'ReferenceDeclarator', 'ScopedIdentifier', 'StructuredBindingDeclarator'].includes(k.name);   // auto [a, b];（ADR-035）
   }
 
   /** 型の指定のノードの列 → 型 */
@@ -1939,9 +1939,9 @@ class Converter {
     const decls = [];
     for (const d of ks.slice(di).filter(k => k.name !== ',' && k.name !== ';')) {
       if (!this.isDeclarator(d)) throw ctx.syntaxError(`宣言が正しくありません（${text(ctx, d)}）`, d.from, `expected ';' before '${text(ctx, d)}'`);
-      // auto [a, b] = p;（構造化束縛の宣言）はまだ。範囲 for の構造化束縛は動く（ADR-029）
+      // auto [a, b] = p;（構造化束縛の宣言。ADR-035。範囲 for の構造化束縛は ADR-029）
       const sb = ctx.lang === 'cpp' && this.structuredBinding([d]);
-      if (sb) throw ctx.unsupported('構造化束縛の宣言（auto [a, b] = …;）', sb.node.from, 'structured binding declarations');
+      if (sb) { decls.push(this.bindingDeclarator(d, sb, specs, isConst, global || isStatic)); continue; }
       // Tracer t(n);（関数の中）：lezer は関数の宣言と読むが、( ) の中が型でなければ、コンストラクタの引数を付けたオブジェクトの定義（C++）
       if (!global && ctx.lang === 'cpp' && d.name === 'FunctionDeclarator' && kids(d)[0]?.name === 'Identifier') {
         const plist = kids(d).find(k => k.name === 'ParameterList');
@@ -2016,6 +2016,45 @@ class Converter {
     return ctx.node('VariableDeclaration', n.from, n.to, { kind: isConst ? 'const' : 'let', declarations: vars, static: isStatic, global });
   }
 
+  /**
+   * vector<vector<pair<int, int>>> adj = …;（3 段に入れ子の型の宣言）：lezer は式の文と読み違える（vector < … > adj）。
+   * 標準ライブラリのテンプレートの名前と < で始まり、型のあとに名前が続く文は、自前の解析器で宣言として読み直す（ADR-035 で見つけた）
+   */
+  templateDeclStatement(n) {
+    const ctx = this.ctx;
+    const toks = ctx.tokens(n.from, n.to);
+    const k = toks[0]?.v === 'const' ? 1 : 0;
+    if (ctx.lang !== 'cpp' || !ctx.usingStd || toks[k]?.t !== 'id' || !TEMPLATES.has(toks[k].v) || toks[k + 1]?.v !== '<' || ctx.typedefs.has(toks[k].v)) return null;
+    const semi = toks.at(-1)?.v === ';' ? toks.pop() : null;
+    if (!semi) return null;
+    const p = new ExprParser(ctx, toks, n.to, semi);
+    const isConst = !!k;
+    if (isConst) p.next();
+    let type;
+    try { type = p.parseTypeName({ noArray: true }); } catch { return null; }
+    if (p.peek()?.t !== 'id') return null;
+    const decls = [];
+    for (;;) {
+      const nameTk = p.next();
+      if (nameTk?.t !== 'id') throw ctx.syntaxError('宣言が正しくありません', nameTk?.from ?? n.to, `expected unqualified-id before ${nameTk ? quoteTok(nameTk) : "';' token"}`);
+      const id = ctx.node('Identifier', nameTk.from, nameTk.to, { name: nameTk.v });
+      let init = null, ctorArgs, brace = false;
+      if (p.at('=')) { p.next(); init = p.parseInitializer(); }
+      else if (p.at('(') || p.at('{')) {
+        const open = p.next(), close = open.v === '(' ? ')' : '}';
+        ctorArgs = [];
+        if (!p.at(close)) do ctorArgs.push(p.parseExpr(2)); while (p.at(',') && p.next());
+        p.expect(close);
+        brace = open.v === '{';
+      }
+      decls.push(ctx.node('VariableDeclarator', nameTk.from, p.posHere(), { id, ctype: type, init, isConst, ...(ctorArgs ? { ctorArgs, brace } : {}) }));
+      if (!p.at(',')) break;
+      p.next();
+    }
+    if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「;」が必要です`, p.peek().from, `expected ',' or ';' before ${quoteTok(p.peek())}`);
+    return ctx.node('VariableDeclaration', n.from, n.to, { kind: isConst ? 'const' : 'let', declarations: decls, static: false, global: false });
+  }
+
   exprStatementFrom(from, to) {
     const ctx = this.ctx;
     const toks = ctx.tokens(from, to);
@@ -2066,7 +2105,7 @@ class Converter {
       case 'TypeDefinition': this.typedef(n); return null;
       case 'StructSpecifier': case 'EnumSpecifier': this.baseType([n]); return null;
       case 'PrimitiveType': case 'SizedTypeSpecifier': return null;   // int;（変数のない宣言。lezer は型の名前だけを置く）
-      case 'ExpressionStatement': return this.exprStatementFrom(n.from, n.to);
+      case 'ExpressionStatement': return this.templateDeclStatement(n) ?? this.exprStatementFrom(n.from, n.to);
       case 'IfStatement': {
         const test = parenInner(child('ConditionClause'));
         const stmts = ks.filter(k => k.name !== 'if' && k.name !== 'else' && k.name !== 'ConditionClause');
@@ -2200,8 +2239,39 @@ class Converter {
         const r = this.structuredBinding(kids(k));
         if (r) return r;
       }
+      if (k.name === 'FunctionDeclarator') {   // auto [a, b](p);（lezer は関数の宣言子と読む。ADR-035）
+        const s = kids(k).find(x => x.name === 'StructuredBindingDeclarator');
+        if (s) return { node: s, ref: false, paren: true };
+      }
     }
     return null;
+  }
+
+  /**
+   * 構造化束縛の宣言（auto [a, b] = p;・auto &[a, b] = p;・const auto &[a, b] = f();。ADR-035）。
+   * VariableDeclarator に名前の並び（bindNames）と受け取り方（bindRef・bindConst）を付ける。id は [a, b] の全体
+   */
+  bindingDeclarator(d, sb, specs, isConst, outside) {
+    const ctx = this.ctx;
+    const typeSpecs = specs.filter(k => !['const', 'static'].includes(text(ctx, k)));
+    if (typeSpecs.length !== 1 || typeSpecs[0].name !== 'auto') {
+      throw ctx.syntaxError('構造化束縛（[ ] で名前を並べる受け取り方）の型は auto で書きます', sb.node.from,
+        `structured binding declaration cannot have type '${text(ctx, typeSpecs.at(-1) ?? sb.node)}'`);
+    }
+    if (outside) throw ctx.unsupported('関数の外・static の構造化束縛の宣言', sb.node.from, 'structured binding declarations outside functions or with static');
+    if (sb.paren) throw ctx.unsupported('構造化束縛の宣言の ( ) の初期化（= で書きます）', sb.node.to, 'structured binding declarations initialized with ( ) or { }');
+    const names = kids(sb.node).filter(k => k.name === 'Identifier').map(k => ctx.node('Identifier', k.from, k.to, { name: text(ctx, k) }));
+    const end = d.name === 'InitDeclarator' ? kids(d)[0].to : sb.node.to;
+    const toks = ctx.tokens(end, d.to);
+    if (!toks.length || toks[0].v === ';') throw ctx.syntaxError('構造化束縛の宣言には「= 値」が要ります', toks[0]?.from ?? sb.node.to, `expected initializer before ${toks[0] ? quoteTok(toks[0]) : "';' token"}`);
+    if (toks[0].v !== '=') throw ctx.unsupported(`構造化束縛の宣言の ${toks[0].v} … ${toks[0].v === '(' ? ')' : '}'} の初期化（= で書きます）`, toks[0].from, 'structured binding declarations initialized with ( ) or { }');
+    const p = new ExprParser(ctx, toks.slice(1), d.to);
+    const init = p.parseInitializer();
+    if (p.peek()) throw ctx.syntaxError(`「${p.peek().v}」の前に「;」が必要です`, p.peek().from, `expected ',' or ';' before ${quoteTok(p.peek())}`);
+    return ctx.node('VariableDeclarator', d.from, d.to, {
+      id: ctx.node('Identifier', sb.node.from, sb.node.to, { name: text(ctx, sb.node).replace(/\s+/g, ' ') }),
+      ctype: T.auto, init, isConst, bindNames: names, bindRef: sb.ref, bindConst: isConst,
+    });
   }
 
   /**

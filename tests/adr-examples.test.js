@@ -1197,10 +1197,10 @@ test('ADR-029 例 3：const auto &[k, v] の v に代入するとコンパイル
   assert.equal(cppError(sbProg('    vector<int> v;\n    for (auto [a, b] : v) {\n    }')).gcc, "cannot decompose non-array non-class type 'int'");
 });
 
-test('ADR-029 例 4：範囲 for の外の構造化束縛の宣言 auto [a, b] = p; は「まだ対応していません」（構文エラーでもエンジンの誤りでもない）', () => {
-  const e = cppError(sbProg('    Point p = {1, 2};\n    auto [a, b] = p;', 'struct Point {\n    int x;\n    int y;\n};'));
-  assert.equal(e.gcc ?? e.english, 'structured binding declarations are not supported yet');
-  assert.match(e.message, /構造化束縛の宣言（auto \[a, b\] = …;） はまだ対応していません/);
+test('ADR-029 例 4（ADR-035 で変えた）：範囲 for の外の構造化束縛の宣言 auto [a, b] = p; は動く。関数の外の宣言は「まだ対応していません」', () => {
+  assert.equal(cppOut(sbProg('    Point p = {1, 2};\n    auto [a, b] = p;\n    cout << a << b << endl;', 'struct Point {\n    int x;\n    int y;\n};')), '12\n');
+  const e = cppError(sbProg('    cout << a << endl;', 'struct Point {\n    int x;\n    int y;\n};\nPoint p = {1, 2};\nauto [a, b] = p;'));
+  assert.equal(unsupportedOf(e), 'structured binding declarations outside functions or with static is not supported yet');
   // private のフィールド・基底クラスのあるクラスを範囲 for で分けることもまだ
   const pre = 'class Box {\n    int w;\npublic:\n    int h;\n};';
   assert.equal(unsupportedOf(cppError(sbProg('    vector<Box> v;\n    for (auto &[w, h] : v) {\n    }', pre))), 'structured bindings of classes with base classes or non-public members are not supported yet');
@@ -1544,5 +1544,90 @@ test('ADR-034 例 5：まだ対応していないもの（s.find・q.swap・oper
   assert.equal(unsupportedOf(cppError(adapterMain('    queue<int> q, r;\n    q.swap(r);'))), "the std::queue member function 'swap' is not supported yet");
   assert.equal(unsupportedOf(cppError(adapterMain('    struct Node {\n        int d;\n        bool operator<(const Node &o) const { return d < o.d; }\n    };\n    priority_queue<Node> pq;'))), "std::priority_queue of 'Node' is not supported yet");
   assert.equal(unsupportedOf(cppError(adapterMain('    struct Cmp {\n        bool operator()(int a, int b) const { return a > b; }\n    };\n    priority_queue<int, vector<int>, Cmp> pq;'))), "the comparison type 'Cmp' of std::priority_queue is not supported yet");
-  assert.equal(unsupportedOf(cppError(adapterMain('    priority_queue<pair<int, int>> pq;\n    pq.push({1, 2});\n    auto [d, u] = pq.top();'))), 'structured binding declarations are not supported yet');
+  // auto [d, u] = pq.top(); は ADR-035 で動くようにした
+  assert.equal(cppOut(adapterMain('    priority_queue<pair<int, int>> pq;\n    pq.push({1, 2});\n    auto [d, u] = pq.top();\n    cout << d << u << endl;')), '12\n');
+});
+
+// ADR-035：範囲 for の外の構造化束縛の宣言
+const sbDeclEx1 = `#include <iostream>
+#include <queue>
+#include <string>
+#include <utility>
+#include <functional>
+using namespace std;
+struct Point {
+    int x;
+    int y;
+};
+pair<int, int> divmod(int a, int b) {
+    return {a / b, a % b};
+}
+pair<int, string> lookup(int id) {
+    return {id * 10, "item"};
+}
+int main() {
+    auto [q, r] = divmod(17, 5);
+    cout << q << " " << r << endl;
+    pair<int, string> p(1, "a");
+    auto [n, s] = p;
+    n = 5;
+    s += "b";
+    auto &[first, second] = p;
+    first = 7;
+    cout << n << s << " " << p.first << endl;
+    const auto &[price, name] = lookup(3);
+    cout << price << name << endl;
+    Point pt = {3, 4};
+    auto &[x, y] = pt;
+    x = 9;
+    cout << pt.x << " " << y << endl;
+    return 0;
+}
+`;
+
+test('ADR-035 例 1：auto [q, r] = f();・auto [n, s] = p;（写し）・auto &[first, second] = p;（参照）・const auto &[price, name] = f();・構造体を分けられる', () => {
+  assert.equal(cppOut(sbDeclEx1), '3 2\n5ab 7\n30item\n9 4\n');
+});
+
+test('ADR-035 例 2：名前は宣言の行を実行した後に main のフレームに現れる。写しは元の型、auto & の名前は参照（int &）', () => {
+  const dbg = new CDebugger(sbDeclEx1, { lang: 'cpp' });
+  let ev;
+  while (!dbg.humanStep().done) ev = dbg.getCurrentEvent();
+  const env = ev.frameEnvs.at(-1), types = ev.callStack.at(-1).varTypes;
+  assert.equal(vm.literal(env.n), '5');
+  assert.equal(types.n, 'int');
+  assert.equal(types.s, 'string');
+  assert.equal(vm.literal(env.s), '"ab"');
+  assert.equal(types.first, 'int &');
+  const pq = adapterMain('    priority_queue<pair<int, int>> pq;\n    pq.push({1, 2});\n    auto [d, u] = pq.top();\n    cout << d << u << endl;');
+  const d2 = new CDebugger(pq, { lang: 'cpp' });
+  const seen = [];
+  for (let r = d2.humanStep(); !r.done; r = d2.humanStep()) {
+    const e = d2.getCurrentEvent();
+    seen.push([e.loc.line, 'd' in (e.frameEnvs.at(-1) ?? {})]);
+  }
+  // 止まるのは文を実行した後（ふつうの変数と同じ）：10 行目の後ではまだなく、11 行目（宣言）の後に現れる
+  assert.ok(seen.some(([line, has]) => line === 10 && !has), JSON.stringify(seen));
+  assert.ok(seen.filter(([line]) => line < 11).every(([, has]) => !has), JSON.stringify(seen));
+  assert.ok(seen.some(([line, has]) => line === 11 && has), JSON.stringify(seen));
+});
+
+test('ADR-035 例 3：構造化束縛の宣言の書き方の誤りは g++ と同じ文面で止める', () => {
+  const pre = 'pair<int, int> f() {\n    return {1, 2};\n}';
+  assert.equal(cppError(sbProg('    auto &[a, b] = f();\n    cout << a << b;', '#include <utility>\n' + pre)).gcc, "cannot bind non-const lvalue reference of type 'std::pair<int, int>&' to an rvalue of type 'std::pair<int, int>'");
+  assert.equal(cppError(sbProg('    auto [a, b];')).gcc, "expected initializer before ';' token");
+  assert.equal(cppError(sbProg('    pair<int, int> p(1, 2);\n    const auto [a, b] = p;\n    b = 3;')).gcc, "assignment of read-only reference 'b'");
+});
+
+test('ADR-035 例 4：構造化束縛の名前をどれも使わないと、g++ と同じく注意する', () => {
+  const src = sbProg('    pair<int, int> p(1, 2);\n    auto [a, b] = p;', '#include <utility>');
+  const lines = (lang) => new CDebugger(src, { lang: 'cpp', noticeLang: lang }).consoleLogs.filter(l => l.level === 'warn').map(l => l.text);
+  assert.deepEqual(lines('en'), ['warning (line 9): structured binding declaration set but not used']);
+  assert.match(lines('ja')[0], /構造化束縛 \[a, b\] の名前を、どれもどこでも使っていません/);
+});
+
+test('ADR-035 例 5：auto [a, b](p);・auto [a, b]{p};・関数の外の構造化束縛の宣言は「まだ対応していません」', () => {
+  const body = (decl) => sbProg(`    pair<int, int> p(1, 2);\n    ${decl}\n    cout << a << b;`, '#include <utility>');
+  for (const decl of ['auto [a, b](p);', 'auto [a, b]{p};']) assert.ok(unsupportedOf(cppError(body(decl))), decl);
+  assert.ok(unsupportedOf(cppError(sbProg('    cout << a << b;', '#include <utility>\npair<int, int> p(1, 2);\nauto [a, b] = p;'))));
 });

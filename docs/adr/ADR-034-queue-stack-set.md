@@ -32,7 +32,7 @@
    - `swap`、`stack<int, vector<int>>` などの 2 つ目の型引数（中の入れ物）、`queue<int> q({1, 2, 3})`
    - 自分で書いた比べ方の型（`struct Cmp { bool operator()(…) const; }`）と、`operator<` を書いた構造体を要素にすること（`priority_queue<Node>`）。数・文字列・pair の比べ方の決まり（`less`・`greater`）だけを本物どおりに作り、利用者の関数をヒープの手順の途中で呼ぶ形は、次の段階で決める
    - `deque`・`multiset`・`unordered_set`・`unordered_map`（ヘッダー・テンプレートとして「まだ対応していません」）
-   - 範囲 for の外の構造化束縛の宣言 `auto [d, u] = pq.top();`（ADR-029 の決定 6 のまま。続けるかは田中さんに尋ねる）
+   - 範囲 for の外の構造化束縛の宣言 `auto [d, u] = pq.top();`（ADR-029 の決定 6 のまま。→ ADR-035 で動くようにした）
    - 範囲 for の `{ … }`（`for (int x : {5, 1, 4})`）。g++ は通すが、エンジンはこれまで誤りと言っていた（このとき見つけた。「まだ対応していません」に直した。`tests/unsupported/range_for_brace.cpp`）
 7. **気づいている違い**：`queue` の `pop` で消えた要素を指す参照（`int &r = q.front(); q.pop();` のあとの `r`）は、本物では未定義動作だが、エンジンは次の先頭の要素を読んでしまい、止めない。`vector` の `pop_back` のあとの参照は、範囲の外として止める
 
@@ -85,7 +85,7 @@ int main() {
 
 例 4：空の `queue` の `pop()`・空の `stack` の `top()`・空の `priority_queue` の `top()` は、未定義動作として止め、「空の queue の pop を使おうとしました（使う前に empty() で確かめます）」のように説明する。
 
-例 5：`s.find(1)`・`q.swap(r)`・`priority_queue<Node>`（`operator<` を書いた構造体）・自分で書いた比べ方の型・`auto [d, u] = pq.top();` は「まだ対応していません」と言う（誤りとは言わない）。
+例 5：`s.find(1)`・`q.swap(r)`・`priority_queue<Node>`（`operator<` を書いた構造体）・自分で書いた比べ方の型は「まだ対応していません」と言う（誤りとは言わない）。
 
 ## テスト
 
@@ -94,3 +94,7 @@ int main() {
 - まだ対応していないもの：`tests/unsupported/adapter_*.cpp`（9 本）
 - 未定義動作：`tests/ub.test.js` の「ADR-034」の 8 つ
 - 例 1〜5：`tests/adr-examples.test.js`（直す前のコードで失敗することを確かめた）
+
+## 追記（2026-12-13、ADR-035）
+
+`auto [d, u] = pq.top();`（範囲 for の外の構造化束縛の宣言）は ADR-035 で動くようにした。例 5 のテストでは、この書き方を「まだ」から外し、動くことを確かめる形にした（`tests/adr-examples.test.js` の ADR-034 例 5）。

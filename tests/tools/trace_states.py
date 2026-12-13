@@ -61,7 +61,7 @@ STD_EXCEPTIONS = {f'std::{n}' for n in ('exception', 'logic_error', 'runtime_err
 def srepr(v, depth=0):
     t = v.type.strip_typedefs()
     code = t.code
-    if code == gdb.TYPE_CODE_REF:   # C++ の参照：参照先の値（ADR-009）
+    if code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):   # C++ の参照：参照先の値（ADR-009）。構造化束縛の宣言で pair を分けた名前は && の参照（ADR-035）
         return srepr(v.referenced_value(), depth)
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::vector<'):   # std::vector：要素を [1, 2]（ADR-009 の追記 5c）
         if is_pattern(v):

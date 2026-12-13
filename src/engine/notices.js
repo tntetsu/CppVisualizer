@@ -39,6 +39,15 @@ function hasSideEffect(e) {
   return children(e).some(hasSideEffect);
 }
 
+/** 後始末の要る中身（string・vector・map・デストラクタを書いたクラス）を持つ型か（構造化束縛の使わない名前の注意。ADR-035） */
+function nonTrivial(t, seen = new Set()) {
+  if (!t || seen.has(t)) return false;
+  seen.add(t);
+  if (['string', 'vector', 'map'].includes(t.kind) || t.cls?.ovs?.has(`~${t.tag}`)) return true;   // デストラクタを書いたクラス
+  if (t.kind === 'array') return nonTrivial(t.of, seen);
+  return t.kind === 'struct' && (t.fields ?? []).some(f => nonTrivial(f.type, seen));
+}
+
 class NoticeCollector {
   constructor(ast) {
     this.ast = ast;
@@ -67,6 +76,7 @@ class NoticeCollector {
     for (const item of this.ast.body) {
       if (item.type !== 'FunctionDeclaration') continue;
       this.uses = new Map();
+      this.bindGroups = [];
       this.fnName = item.id.name;
       this.walk(item.body);
       this.unused(item.body);
@@ -99,6 +109,7 @@ class NoticeCollector {
       case 'VariableDeclaration':
         // 宣言した変数を数え始める（一度も名前が出てこなければ「使われていません」）
         for (const d of node.declarations) if (d.binding) this.use(d.binding);
+        for (const d of node.declarations) if (d.bindNames) this.bindGroups.push(d);   // auto [a, b] = p;（ADR-035）
         break;
       case 'AssignmentExpression':
         if (node.operator === '=') { this.store(node.left); this.walk(node.right); return; }
@@ -165,8 +176,18 @@ class NoticeCollector {
   // ── 使わない変数 ──
 
   unused() {
+    // 構造化束縛の宣言：どの名前も読まなければ、宣言の全体に 1 つ（g++ と同じ。名前ごとには言わない。ADR-035）
+    // g++ の決まり：名前に代入しても「使った」。写した値に後始末の要る中身（string・vector・クラス）があれば言わない。
+    // 参照（auto &）と配列は unused、構造体・pair の写しは set but not used と書く
+    for (const d of this.bindGroups ?? []) {
+      if (d.bindings.some(b => this.uses.get(b)?.reads > 0 || this.uses.get(b)?.sets > 0)) continue;
+      if (!d.bindRef && nonTrivial(d.elemType)) continue;
+      const ja = `構造化束縛 ${d.id.name} の名前を、どれもどこでも使っていません`;
+      if (d.bindRef || d.elemType?.kind === 'array') this.add(notice({ line: d.id.loc.line }, 'unused-variable', 'unused structured binding declaration', ja));
+      else this.add(notice({ line: d.id.loc.line }, 'unused-but-set-variable', 'structured binding declaration set but not used', ja));
+    }
     for (const [info, u] of this.uses) {
-      if (!info.local || info.param || u.reads > 0) continue;
+      if (!info.local || info.param || u.reads > 0 || info.bindPart) continue;
       // 参照（int &e = a[1];）への代入は、結び付けた先を書き換えるので「使った」（g++ も警告しない。ADR-009）
       if (info.type?.kind === 'ref' && u.sets > 0) continue;
       let et = info.type;

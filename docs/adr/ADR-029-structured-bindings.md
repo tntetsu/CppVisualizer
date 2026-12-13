@@ -52,3 +52,7 @@ cout << score["alice"] << " " << score["bob"] << endl;
 - サンプルは変えない（test:dom の表示は変わらない）
 - マニュアル（C++ 版の日英）・README の使える範囲に足した。インタープリター単体の Known Limitations は、構造化束縛の行を宣言の形の行に替えた（次の版の変更の記録に書く）
 - 前からある抜け（今回は直さない）：`for (auto &p : m)` の `p.first = "x"`（map のキーの書き換え）を止めていない。g++ はエラーにする
+
+## 追記（2026-12-13、ADR-035）
+
+決定 6 を変えた：範囲 for の外の構造化束縛の宣言（`auto [a, b] = p;`・`auto &[a, b] = p;`・`const auto &[a, b] = f();`）は、関数の中なら動く（[ADR-035](ADR-035-structured-binding-declarations.md)）。関数の外・`static`・`( )`・`{ }` の初期化は「まだ対応していません」。例 4 は「動く・関数の外はまだ」を確かめる形に直した。あわせて、`const auto [a, b]`（範囲 for でも）の名前への代入の文面を、g++ と同じ `assignment of read-only reference` にした（前は `read-only variable`）。
