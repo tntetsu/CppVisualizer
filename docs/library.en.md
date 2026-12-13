@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.12.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.13.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.12.js';
+import { run } from './cpp-interpreter-0.1.13.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.12.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.12.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.12.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.13.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.13.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.13.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.12'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.13'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -372,7 +372,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next release | — | `multiset` works ([ADR-042](adr/ADR-042-multiset.md); `Unsupported` up to 0.1.12). Equal values are inserted after the existing equal values as in libstdc++ (user comparisons are called in the same order as the real library). `count(x)` gives the number of equal values, `erase(x)` removes all of them, and `insert` returns an iterator to the inserted element. The value JSON has the same form as `set`, with `class` such as `multiset<int>`. Iterators tell equal elements apart (only an iterator to the element removed with `erase(it)` gives `UndefinedBehavior`). `auto r = s.insert(x);` for `set` is now `Unsupported` instead of a misleading `CompileError` |
+| 0.1.13 | 2026-12-14 | `multiset` works ([ADR-042](adr/ADR-042-multiset.md); `Unsupported` up to 0.1.12). Equal values are inserted after the existing equal values as in libstdc++ (user comparisons are called in the same order as the real library). `count(x)` gives the number of equal values, `erase(x)` removes all of them, and `insert` returns an iterator to the inserted element. The value JSON has the same form as `set`, with `class` such as `multiset<int>`. Iterators tell equal elements apart (only an iterator to the element removed with `erase(it)` gives `UndefinedBehavior`). `auto r = s.insert(x);` for `set` is now `Unsupported` instead of a misleading `CompileError` |
 | 0.1.12 | 2026-12-14 | `size_t`, `ptrdiff_t` and the `<stdint.h>` types (`<cstdint>` too in C++) such as `int32_t`, `uint8_t` and `int64_t`, with macros such as `INT32_MAX` and `SIZE_MAX`, work ([ADR-041](adr/ADR-041-standard-typedefs.md); up to 0.1.11, `size_t` was a `SyntaxError` `two or more data types in declaration specifiers` and `<stdint.h>` was `Unsupported`). Which header makes which name available matches gcc and g++ (in C++, `<iostream>` alone gives `size_t` and `int32_t`, while `std::int32_t` needs `<cstdint>`). The `type` in the value JSON is the underlying type (`unsigned long` for `size_t`). C++ `string::npos` and `std::string::npos` work too (a misleading `SyntaxError` up to 0.1.11) |
 | 0.1.11 | 2026-12-14 | `unordered_map` and `unordered_set` work ([ADR-040](adr/ADR-040-unordered-containers.md); `Unsupported` up to 0.1.10). The order of a range-based `for` and `bucket_count()` match libstdc++ (its hashes, bucket growth and insertion positions are reproduced). The value JSON has the same form as `map` and `set`, with `class` such as `unordered_map<string, int>` and the elements in the real order. The member functions are those of `map` and `set` plus `bucket_count`, `load_factor`, `reserve` and `rehash`. Iterators only go forward (`--it` is a `CompileError`, `prev` an `UndefinedBehavior`). Using an iterator taken before the bucket count grew (rehash) is an `UndefinedBehavior` with the `-D_GLIBCXX_DEBUG` wording. The English `CompileError` for receiving a `map` element as a wrong type now names it `'std::pair<const int, int>'` as g++ does |
 | 0.1.10 | 2026-12-13 | Your own classes with member functions `begin()` and `end()` can be used in range-based `for` (the iterator can be an iterator class written inside the class, a pointer or a `vector` iterator; `begin()`, `end()`, `operator!=`, `operator*` and `operator++` are called in the same order as g++ and appear in the trace; [ADR-039](adr/ADR-039-user-iterable.md); 0.1.9 gives `CompileError`). Unary `operator*` and `operator->`, nested classes (type names such as `Range::Iter`), `using` and `typedef` inside a class, and `auto` return types work too. Assigning to the result of a function returning a `const` reference is now a `CompileError` (0.1.9 accepted it). The English `CompileError` messages for C++ conversions between pointers and integers and for using a `void` value now use the g++ wording. `enum` inside a class gives `Unsupported` instead of a wrong syntax error |
