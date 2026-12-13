@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.9.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.10.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.9.js';
+import { run } from './cpp-interpreter-0.1.10.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.9.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.9.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.9.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.10.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.10.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.10.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.9.mjs main.cpp --trace out.json   # トレースを
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.9'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.10'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -321,8 +321,8 @@ int main(void) {
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は 0.1.4 から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
 | `struct P { int x; int y; };\nP p = {1, 2};\nauto [a, b] = p;\nint main() { return a; }` | C++ | 関数の外・`static` の構造化束縛の宣言と、`auto [a, b](p);`・`auto [a, b]{p};`（関数の中の `auto [a, b] = p;`・`auto &[a, b] = p;` は使える。[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 までは関数の中でも `Unsupported`。範囲 `for` は [ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
-| `struct Bag { int d[2]; };\nint *begin(Bag &b) { return b.d; }\nint *end(Bag &b) { return b.d + 2; }\nint main() { Bag b{}; for (int x : b) { } return 0; }` | C++ | ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`（メンバー関数の `begin()`・`end()` を書いたクラスは次の版から回せる。[ADR-039](adr/ADR-039-user-iterable.md)） | Unsupported |
-| `struct A { enum Color { RED, GREEN }; };\nint main() { return 0; }` | C++ | クラスの中の `enum`（クラスの中のクラス・`using`・`typedef` は次の版から書ける。[ADR-039](adr/ADR-039-user-iterable.md)） | Unsupported |
+| `struct Bag { int d[2]; };\nint *begin(Bag &b) { return b.d; }\nint *end(Bag &b) { return b.d + 2; }\nint main() { Bag b{}; for (int x : b) { } return 0; }` | C++ | ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`（メンバー関数の `begin()`・`end()` を書いたクラスは0.1.10 から回せる。[ADR-039](adr/ADR-039-user-iterable.md)） | Unsupported |
+| `struct A { enum Color { RED, GREEN }; };\nint main() { return 0; }` | C++ | クラスの中の `enum`（クラスの中のクラス・`using`・`typedef` は0.1.10 から書ける。[ADR-039](adr/ADR-039-user-iterable.md)） | Unsupported |
 | `vector<int> v = {3, 1};\n    auto it = v.rbegin();` | C++ | 逆向きのイテレーター（`rbegin`・`rend`・`reverse_iterator`）・範囲や `{ … }` を入れる `insert`。`vector`・`string`・`map`・`set` のイテレーターを変数に入れることは0.1.9 から（[ADR-038](adr/ADR-038-iterators.md)。0.1.8 までは `Unsupported`、0.1.0 では `auto` で書くと型の誤りと言った）。`string` のイテレーターは、文字を足したあとに使えなくなることを見つけない | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える。0.1.0 では型の誤りと言った） | Unsupported |
 | `vector<int> v;\n    v.shrink_to_fit();` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」。`emplace_back` は 0.1.4 から、`reserve`・`capacity`・`erase`・`insert`・`begin`・`end` などは0.1.9 から使える） | Unsupported |
@@ -372,7 +372,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | 自分のクラスにメンバー関数 `begin()`・`end()` を書いて範囲 `for` で回せる（イテレーターはクラスの中に書いたイテレーターのクラス・ポインタ・`vector` のイテレーター。`begin()`・`end()`・`operator!=`・`operator*`・`operator++` は g++ と同じ順に呼ばれ、トレースに現れる。[ADR-039](adr/ADR-039-user-iterable.md)。0.1.9 は `CompileError`）。単項の `operator*`・`operator->`、クラスの中のクラス（型の名前は `Range::Iter`）・`using`・`typedef`、戻り値の `auto` も使える。`const` の参照を返す関数の結果への代入を `CompileError` にした（0.1.9 は通していた）。C++ のポインタと整数の変換・`void` の値の `CompileError` の英語を g++ の文面にした。クラスの中の `enum` は、誤った構文エラーでなく `Unsupported` |
+| 0.1.10 | 2026-12-13 | 自分のクラスにメンバー関数 `begin()`・`end()` を書いて範囲 `for` で回せる（イテレーターはクラスの中に書いたイテレーターのクラス・ポインタ・`vector` のイテレーター。`begin()`・`end()`・`operator!=`・`operator*`・`operator++` は g++ と同じ順に呼ばれ、トレースに現れる。[ADR-039](adr/ADR-039-user-iterable.md)。0.1.9 は `CompileError`）。単項の `operator*`・`operator->`、クラスの中のクラス（型の名前は `Range::Iter`）・`using`・`typedef`、戻り値の `auto` も使える。`const` の参照を返す関数の結果への代入を `CompileError` にした（0.1.9 は通していた）。C++ のポインタと整数の変換・`void` の値の `CompileError` の英語を g++ の文面にした。クラスの中の `enum` は、誤った構文エラーでなく `Unsupported` |
 | 0.1.9 | 2026-12-13 | `vector`・`string`・`map`・`set` のイテレーターを変数に入れて使える（`*it`・`it->first`・`++it`・`it + n`・`it2 - it1`・`v.erase(it)`・`v.insert(it, x)`・`m.find(k)`・`s.lower_bound(x)`・`v.reserve(n)`・`v.capacity()`・`<algorithm>` の `find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`・`<iterator>` の `distance`・`next`・`prev`・`advance`。[ADR-038](adr/ADR-038-iterators.md)。0.1.8 は `Unsupported`）。`end()` の要素を使う・`push_back` などで使えなくなったイテレーターを使う・別々のコンテナのイテレーターを比べるのは、`-D_GLIBCXX_DEBUG` と同じ文面の `UndefinedBehavior`（容量は libstdc++ と同じ増え方）。値の JSON の `iterator` に指すコンテナ（`target`）を足した。`std::find_if` などを「`std` にない」と言っていたのを、`Unsupported` に直した。トレースでは、`v.begin()` などが値として評価されるので（範囲から作る `priority_queue`・`set` もイベントが増える）、`vector` の要素を指すポインタ・参照の `target`・`key` が要素になるので、0.1.8 と違う題材がある（出力・止まる所の数は同じ） |
 | 0.1.8 | 2026-12-13 | `priority_queue`・`set` の比べ方に、ラムダ式（`auto cmp = [](…) { … };` の `decltype(cmp)`）が使える。`pq(cmp)`・`s(cmp)` とラムダ式を渡して作る（[ADR-037](adr/ADR-037-lambda-comparators.md)。0.1.7 は `Unsupported`）。比べ方のラムダ式は本物と同じ回数・同じ順に呼ばれ、トレースに現れる。値の JSON の `class` は `priority_queue<int, vector<int>, decltype(cmp)>` と書く。ラムダ式を渡さずに作ると、g++ と同じ文面の `CompileError` |
 | 0.1.7 | 2026-12-13 | `priority_queue`・`set` に、`operator<` を書いた構造体の要素（`greater` なら `operator>`）と、`operator()` を書いた比べ方の型が使える（[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 は `Unsupported`）。比べ方の関数は本物と同じ回数・同じ順に呼ばれ、トレースに現れる（`set` は libstdc++ と同じ赤黒木の形で比べる）。値の JSON の `class` は `set<string, ByLen>` のように比べ方の型の名前を書く。コンストラクタのない構造体の `emplace` に同じ型の値を 1 つ渡す書き方（`pq.emplace(Node{3, 5})`）を `CompileError` にしていたのを直した。`decltype`・添字の `{ }`（`m[{1, 2}]`）は `CompileError`（構文エラー）でなく `Unsupported` にした |

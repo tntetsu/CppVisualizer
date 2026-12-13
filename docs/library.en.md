@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.9.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.10.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.9.js';
+import { run } from './cpp-interpreter-0.1.10.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.9.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.9.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.9.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.10.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.10.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.10.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.9'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.10'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -321,8 +321,8 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `#include <thread>` | C++ | Threads | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | The member function `swap` of `pair`, `get<0>(p)`, `tuple`, and `pair p(1, 2);` without `< >` ([ADR-033](adr/ADR-033-pair.md); `pair` and `make_pair` work from 0.1.4; up to 0.1.3, using `pair` on its own is `Unsupported`) | Unsupported |
 | `struct P { int x; int y; };\nP p = {1, 2};\nauto [a, b] = p;\nint main() { return a; }` | C++ | Structured binding declarations outside functions or with `static`, and `auto [a, b](p);` / `auto [a, b]{p};` (`auto [a, b] = p;` and `auto& [a, b] = p;` inside a function work; [ADR-035](adr/ADR-035-structured-binding-declarations.md). Up to 0.1.5 they are `Unsupported` inside functions too. For range-based `for`, see [ADR-029](adr/ADR-029-structured-bindings.md); in 0.1.0 they crash with an engine bug even there) | Unsupported |
-| `struct Bag { int d[2]; };\nint *begin(Bag &b) { return b.d; }\nint *end(Bag &b) { return b.d + 2; }\nint main() { Bag b{}; for (int x : b) { } return 0; }` | C++ | Range-based `for` with non-member `begin(r)` and `end(r)` (classes with member functions `begin()` and `end()` work from the next release; [ADR-039](adr/ADR-039-user-iterable.md)) | Unsupported |
-| `struct A { enum Color { RED, GREEN }; };\nint main() { return 0; }` | C++ | `enum` inside a class (nested classes, `using` and `typedef` inside a class work from the next release; [ADR-039](adr/ADR-039-user-iterable.md)) | Unsupported |
+| `struct Bag { int d[2]; };\nint *begin(Bag &b) { return b.d; }\nint *end(Bag &b) { return b.d + 2; }\nint main() { Bag b{}; for (int x : b) { } return 0; }` | C++ | Range-based `for` with non-member `begin(r)` and `end(r)` (classes with member functions `begin()` and `end()` work from 0.1.10; [ADR-039](adr/ADR-039-user-iterable.md)) | Unsupported |
+| `struct A { enum Color { RED, GREEN }; };\nint main() { return 0; }` | C++ | `enum` inside a class (nested classes, `using` and `typedef` inside a class work from 0.1.10; [ADR-039](adr/ADR-039-user-iterable.md)) | Unsupported |
 | `vector<int> v = {3, 1};\n    auto it = v.rbegin();` | C++ | Reverse iterators (`rbegin`, `rend`, `reverse_iterator`) and `insert` of a range or of `{ … }`. Storing `vector`, `string`, `map` and `set` iterators in variables works from 0.1.9 ([ADR-038](adr/ADR-038-iterators.md); `Unsupported` up to 0.1.8; with `auto`, 0.1.0 reported a type error). A `string` iterator used after characters are added is not detected as invalid | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | Making an exception object as a variable (`throw out_of_range("…")` and `catch` work; 0.1.0 reported a type error) | Unsupported |
 | `vector<int> v;\n    v.shrink_to_fit();` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below; `emplace_back` works from 0.1.4; `reserve`, `capacity`, `erase`, `insert`, `begin`, `end` and others from 0.1.9) | Unsupported |
@@ -372,7 +372,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next release | — | Your own classes with member functions `begin()` and `end()` can be used in range-based `for` (the iterator can be an iterator class written inside the class, a pointer or a `vector` iterator; `begin()`, `end()`, `operator!=`, `operator*` and `operator++` are called in the same order as g++ and appear in the trace; [ADR-039](adr/ADR-039-user-iterable.md); 0.1.9 gives `CompileError`). Unary `operator*` and `operator->`, nested classes (type names such as `Range::Iter`), `using` and `typedef` inside a class, and `auto` return types work too. Assigning to the result of a function returning a `const` reference is now a `CompileError` (0.1.9 accepted it). The English `CompileError` messages for C++ conversions between pointers and integers and for using a `void` value now use the g++ wording. `enum` inside a class gives `Unsupported` instead of a wrong syntax error |
+| 0.1.10 | 2026-12-13 | Your own classes with member functions `begin()` and `end()` can be used in range-based `for` (the iterator can be an iterator class written inside the class, a pointer or a `vector` iterator; `begin()`, `end()`, `operator!=`, `operator*` and `operator++` are called in the same order as g++ and appear in the trace; [ADR-039](adr/ADR-039-user-iterable.md); 0.1.9 gives `CompileError`). Unary `operator*` and `operator->`, nested classes (type names such as `Range::Iter`), `using` and `typedef` inside a class, and `auto` return types work too. Assigning to the result of a function returning a `const` reference is now a `CompileError` (0.1.9 accepted it). The English `CompileError` messages for C++ conversions between pointers and integers and for using a `void` value now use the g++ wording. `enum` inside a class gives `Unsupported` instead of a wrong syntax error |
 | 0.1.9 | 2026-12-13 | Iterators of `vector`, `string`, `map` and `set` can be stored in variables and used (`*it`, `it->first`, `++it`, `it + n`, `it2 - it1`, `v.erase(it)`, `v.insert(it, x)`, `m.find(k)`, `s.lower_bound(x)`, `v.reserve(n)`, `v.capacity()`, `find`, `count`, `max_element`, `min_element`, `lower_bound`, `upper_bound` and `binary_search` of `<algorithm>`, and `distance`, `next`, `prev` and `advance` of `<iterator>`; [ADR-038](adr/ADR-038-iterators.md); 0.1.8 gives `Unsupported`). Dereferencing `end()`, using an iterator invalidated by `push_back` and the like, and comparing iterators of different containers give an `UndefinedBehavior` with the `-D_GLIBCXX_DEBUG` wording (capacity grows as in libstdc++). The `iterator` value JSON gains the container it points into (`target`). `std::find_if` and the like, which were reported as not a member of `std`, now give `Unsupported`. Some traces differ from 0.1.8 (outputs and the number of stops do not): `v.begin()` and the like are evaluated as values (so building a `priority_queue` or `set` from a range adds events), and pointers and references to a `vector` element now have the element as `target` and `key` |
 | 0.1.8 | 2026-12-13 | Lambdas work as the comparison of `priority_queue` and `set` (`decltype(cmp)` of `auto cmp = [](…) { … };`), constructed by passing the lambda, as in `pq(cmp)` and `s(cmp)` ([ADR-037](adr/ADR-037-lambda-comparators.md); 0.1.7 gives `Unsupported`). The lambda is called the same number of times and in the same order as the real library, and appears in the trace. The `class` of the value JSON is written as `priority_queue<int, vector<int>, decltype(cmp)>`. Constructing one without passing the lambda gives a `CompileError` with the same message as g++ |
 | 0.1.7 | 2026-12-13 | `priority_queue` and `set` accept structs with `operator<` as elements (`operator>` for `greater`) and comparison types with `operator()` ([ADR-036](adr/ADR-036-user-comparators.md); 0.1.6 gives `Unsupported`). The comparison is called the same number of times and in the same order as the real library, and appears in the trace (`set` compares along the same red-black tree as libstdc++). The `class` of the value JSON names the comparison type, as in `set<string, ByLen>`. `pq.emplace(Node{3, 5})` (one value of the same type for a struct without constructors) was a `CompileError`; fixed. `decltype` and a braced subscript (`m[{1, 2}]`) are now `Unsupported` instead of a `CompileError` (syntax error) |
