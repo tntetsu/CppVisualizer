@@ -83,6 +83,41 @@ export function vector(of) {
   return v;
 }
 export const isVector = (t) => t?.kind === 'vector';
+/**
+ * C++ の queue・stack・priority_queue・set（ADR-034）。値の持ち方は vector と同じ（要素の並び。写す・代入する・画面に見せるのは
+ * vector の仕組みのまま）で、型に種類（adapter）の印を付ける。使えるメソッド・[ ]・範囲 for は静的な検査が種類で分ける。
+ * 並び：queue は先頭から、stack は下から上（右端が上）、priority_queue はヒープの配列の順（libstdc++ の push_heap・pop_heap）、
+ * set は比べ方の順。cmp は比べ方（priority_queue・set の less・greater）。大きさは libstdc++ と同じ
+ */
+export const ADAPTERS = { queue: 80, stack: 80, priority_queue: 32, set: 48 };
+const adapterCache = new Map();
+export function adapterType(adapter, of, cmp = 'less') {
+  const key = `${adapter} ${cmp}`;
+  let m = adapterCache.get(key);
+  if (!m) adapterCache.set(key, (m = new Map()));
+  let t = m.get(of);
+  if (!t) m.set(of, (t = Object.freeze(new CType('vector', { of, adapter, cmp: adapter === 'priority_queue' || adapter === 'set' ? cmp : null, size: ADAPTERS[adapter], align: 8 }))));
+  return t;
+}
+/** queue・stack・priority_queue・set か（ADR-034） */
+export const isAdapter = (t) => t?.kind === 'vector' && !!t.adapter;
+/** vector そのもの（queue などでない） */
+export const isPlainVector = (t) => t?.kind === 'vector' && !t.adapter;
+/** 比べ方の関数オブジェクトの型 less<T>・greater<T>（<functional>。priority_queue・set の型引数。ADR-034） */
+const cmpCache = new Map();
+export function comparatorType(name, of) {
+  const key = `${name} ${typeName(of)}`;
+  let t = cmpCache.get(key);
+  if (!t) cmpCache.set(key, (t = Object.freeze(new CType('cmp', { cmpName: name, of, name: `${name}<${typeName(of)}>`, size: 1, align: 1 }))));
+  return t;
+}
+/** 型の書き方：priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>（比べ方が less なら書かない） */
+function adapterName(t) {
+  const of = typeName(t.of);
+  if (t.adapter === 'priority_queue') return t.cmp === 'less' ? `priority_queue<${of}>` : `priority_queue<${of}, vector<${of}>, ${t.cmp}<${of}>>`;
+  if (t.adapter === 'set') return t.cmp === 'less' ? `set<${of}>` : `set<${of}, ${t.cmp}<${of}>>`;
+  return `${t.adapter}<${of}>`;
+}
 const mapCache = new Map();
 /**
  * C++ の std::map<K, V>（ADR-009 の追記 5c）。値の型。要素は pair<K, V>（first・second の構造体）を、キーの順に並べたもの。
@@ -315,7 +350,7 @@ export function sameType(a, b) {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'ptr') return sameType(a.to, b.to);
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
-  if (a.kind === 'vector') return sameType(a.of, b.of);
+  if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null);
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val);
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
   if (a.kind === 'func') return sameType(a.ret, b.ret) && a.variadic === b.variadic && a.params.length === b.params.length && a.params.every((p, i) => sameType(p, b.params[i]));
@@ -337,7 +372,7 @@ export function typeName(t, name = '') {
     case 'func': return typeName(t.ret, `${name}(${t.params.map(p => typeName(p)).join(', ')}${t.variadic ? ', ...' : ''})`);
     case 'struct': return `${t.alias ?? (t.tag ? `struct ${t.tag}` : 'struct {...}')}${inner(name)}`;
     case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
-    case 'vector': return `vector<${typeName(t.of)}>${inner(name)}`;
+    case 'vector': return `${t.adapter ? adapterName(t) : `vector<${typeName(t.of)}>`}${inner(name)}`;
     case 'closure': return `lambda${inner(name)}`;
     case 'map': return `map<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     default: return `${t.name}${inner(name)}`;

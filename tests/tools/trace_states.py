@@ -74,6 +74,14 @@ def srepr(v, depth=0):
             return '[' + ', '.join(srepr((start + i).dereference(), depth + 1) for i in range(n)) + ']'
         except gdb.error:
             return '?'
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(queue|stack|priority_queue|set)<', str(t.unqualified())):   # queue など：要素を [1, 2]（ADR-034。libstdc++ の表示の仕組みで読む）
+        if is_pattern(v):
+            return '?'
+        try:
+            pp = gdb.default_visualizer(v)
+            return '[' + ', '.join(srepr(x, depth + 1) for _, x in pp.children()) + ']'
+        except (gdb.error, AttributeError, gdb.MemoryError):
+            return '?'
     if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(basic_)?[io]stream', str(t.unqualified())):   # ostream &os（Phase 7c）
         return '<stream>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない
@@ -249,7 +257,7 @@ def visible_vars(frame, line, visited):
             except gdb.error:   # まだ読めない（関数の入口で準備の前の this・optimized out）：まだ見えない変数とする
                 continue
             # 作りかけの std::string（宣言の行の途中で止まった。コンストラクタがまだ）：まだ見えない変数とする（ADR-009 の追記 5a）
-            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<')):
+            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<', 'std::queue<', 'std::stack<', 'std::priority_queue<', 'std::set<')):
                 continue
             # C++：宣言の行の途中で、まだコンストラクタが済んでいないオブジェクト（フィールドが 0xFE の並び）も、まだ見えない変数とする
             # （new の式の途中で止まった Account *c = new …; の c も同じ。値のない変数は、宣言が済むまで見えない変数とする）

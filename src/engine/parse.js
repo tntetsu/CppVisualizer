@@ -17,7 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -63,6 +63,7 @@ export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdboo
  */
 export const CPP_HEADERS = {
   iostream: null, string: null, vector: null, map: null, algorithm: null, utility: null, stdexcept: null, exception: null,
+  queue: null, stack: null, set: null, functional: null,   // ADR-034
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -71,7 +72,44 @@ export const CPP_HEADERS = {
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 /** C++ の標準ライブラリのテンプレート（vector<int>。ADR-009 の追記 5c） */
-const TEMPLATES = new Set(['vector', 'map', 'pair']);   // pair<A, B>（ADR-033）
+const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set']);   // pair<A, B>（ADR-033）・queue など（ADR-034）
+/** 型引数の中だけで使える比べ方の型（priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>。ADR-034） */
+const CMP_TEMPLATES = new Set(['less', 'greater']);
+
+/**
+ * 標準ライブラリのテンプレートの型を、読んだ型引数から作る（宣言の型と式の中の型で同じ。ADR-033・ADR-034）。
+ * err(日本語, 英語, 対応していないか)：誤りを作る。constFirst：pair<const K, V>（map の要素の型）
+ */
+function stdTemplate(name, args, err, constFirst = false) {
+  const count = (want) => {
+    if (args.length !== want) throw err(`${name} の < > の中には型を ${want} つ書きます`, `wrong number of template arguments (${args.length}, should be ${want})`);
+  };
+  const cmpOf = (t, i) => {   // 比べ方の型引数：less<要素の型>・greater<要素の型>
+    if (t?.kind !== 'cmp') throw err(`${name} の比べ方の型 ${typeName(t)}（less<…>・greater<…> が使えます）`, `the comparison type '${typeName(t)}' of std::${name}`, true);
+    if (!sameType(t.of, args[0])) throw err(`要素の型（${typeName(args[0])}）と違う型の比べ方 ${typeName(t)}`, `the comparison type '${typeName(t)}' of std::${name}`, true);
+    return t.cmpName;
+  };
+  switch (name) {
+    case 'map': count(2); return mapType(args[0], args[1]);
+    case 'pair': count(2); return constFirst ? mapType(args[0], args[1]).pair : pairType(args[0], args[1]);
+    case 'less': case 'greater': count(1); return comparatorType(name, args[0]);
+    case 'queue': case 'stack':
+      if (args.length > 1) throw err(`${name} の 2 つ目の型引数（中の入れ物の型）`, `the container type of std::${name}`, true);
+      count(1);
+      return adapterType(name, args[0]);
+    case 'set':
+      if (args.length > 2) throw err('set の 3 つ目の型引数', 'the allocator type of std::set', true);
+      if (!args.length) count(1);
+      return adapterType('set', args[0], args[1] ? cmpOf(args[1], 1) : 'less');
+    case 'priority_queue':
+      if (args.length > 3 || !args.length) throw err('priority_queue の < > の中には型を 1 つから 3 つ書きます', `wrong number of template arguments (${args.length}, should be at least 1)`);
+      if (args[1] && !(args[1].kind === 'vector' && !args[1].adapter && sameType(args[1].of, args[0]))) {
+        throw err(`priority_queue の 2 つ目の型引数 ${typeName(args[1])}（vector<${typeName(args[0])}> が使えます）`, `the container type of std::priority_queue`, true);
+      }
+      return adapterType('priority_queue', args[0], args[2] ? cmpOf(args[2], 2) : 'less');
+    default: count(1); return vector(args[0]);
+  }
+}
 
 const TYPE_WORDS = new Set(['void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned', '_Bool', 'const', 'volatile', 'struct', 'union', 'enum']);
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|=']);
@@ -564,15 +602,11 @@ class ExprParser {
   templateArgs(name) {
     this.expect('<');
     const constFirst = name === 'pair' && this.peek()?.v === 'const';   // pair<const string, int>（map の要素の型。ADR-033）
-    const t = this.parseTypeName({ noArray: true });
-    if (name === 'map' || name === 'pair') {
-      this.expect(',');
-      const v = this.parseTypeName({ noArray: true });
-      this.closeAngle();
-      return name === 'map' ? mapType(t, v) : constFirst ? mapType(t, v).pair : pairType(t, v);
-    }
+    const at = this.posHere();
+    const args = [];
+    do args.push(this.parseTypeName({ noArray: true })); while (this.at(',') && this.next());
     this.closeAngle();
-    return vector(t);
+    return stdTemplate(name, args, (ja, en, unsupported) => (unsupported ? this.ctx.unsupported(ja, at, en) : this.ctx.syntaxError(ja, at, en)), constFirst);
   }
 
   closeAngle() {
@@ -671,7 +705,7 @@ class ExprParser {
       while (this.at('*')) { this.next(); type = ptr(type); }
       return type;
     }
-    if (this.ctx.lang === 'cpp' && tk0?.t === 'id' && (TEMPLATES.has(tk0.v) || (tk0.v === 'string' && this.ctx.usingStd))) {
+    if (this.ctx.lang === 'cpp' && tk0?.t === 'id' && (TEMPLATES.has(tk0.v) || (CMP_TEMPLATES.has(tk0.v) && this.peek(1)?.v === '<') || (tk0.v === 'string' && this.ctx.usingStd))) {
       this.next();
       let type = tk0.v === 'string' ? T.string : this.templateArgs(tk0.v);
       while (this.at('*')) { this.next(); type = ptr(type); }
@@ -1635,13 +1669,12 @@ class Converter {
       if (targs.some(k => k.name !== 'TypeDescriptor')) throw ctx.unsupported(`型でないテンプレートの引数（${text(ctx, s)}）`, s.from, 'non-type template arguments');
       return this.instantiateClass(text(ctx, ks[0]), targs.map(td => this.typeDescriptor(td)), s.from);
     }
-    if (ctx.lang !== 'cpp' || !TEMPLATES.has(name)) throw ctx.unsupported(`テンプレート ${text(ctx, s)}`, s.from, `the template ${text(ctx, s)}`);
-    const args = kids(ks.find(k => k.name === 'TemplateArgumentList')).filter(k => k.name === 'TypeDescriptor').map(td => this.typeDescriptor(td));
-    const want = name === 'map' || name === 'pair' ? 2 : 1;
-    if (args.length !== want) throw ctx.syntaxError(`${name} の < > の中には型を ${want} つ書きます`, s.from, `wrong number of template arguments (${args.length}, should be ${want})`);
+    if (ctx.lang !== 'cpp' || !(TEMPLATES.has(name) || CMP_TEMPLATES.has(name))) throw ctx.unsupported(`テンプレート ${text(ctx, s)}`, s.from, `the template ${text(ctx, s)}`);
+    const tal = ks.find(k => k.name === 'TemplateArgumentList');
+    const args = kids(tal).filter(k => k.name === 'TypeDescriptor').map(td => this.typeDescriptor(td));
     // pair<const string, int> は map の要素の型（first は const。ADR-033）
-    const constFirst = name === 'pair' && /^const\b/.test(text(ctx, kids(ks.find(k => k.name === 'TemplateArgumentList')).find(k => k.name === 'TypeDescriptor')));
-    return name === 'map' ? mapType(args[0], args[1]) : name === 'pair' ? (constFirst ? mapType(args[0], args[1]).pair : pairType(args[0], args[1])) : vector(args[0]);
+    const constFirst = name === 'pair' && /^const\b/.test(text(ctx, kids(tal).find(k => k.name === 'TypeDescriptor')));
+    return stdTemplate(name, args, (ja, en, unsupported) => (unsupported ? ctx.unsupported(ja, s.from, en) : ctx.syntaxError(ja, s.from, en)), constFirst);
   }
 
   /** テンプレートの引数の型（int・string・vector<int>・int *） */

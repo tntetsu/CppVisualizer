@@ -278,6 +278,7 @@ int main(void) {
 | 関数へのポインタ・呼び出す関数 | `{"type": "function", "name": "add"}`（`printf` などの組み込みの関数も名前だけ） |
 | `std::string` | `{"type": "string", "value": "hi"}` |
 | `std::vector`（箱） | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
+| `queue`・`stack`・`priority_queue`・`set`（箱。次の版から） | `vector` と同じ形（`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`）。`items` の並びは画面と同じ（`queue` は先頭から、`stack` は下から、`priority_queue` はヒープの配列の順、`set` は比べ方の順。[ADR-034](adr/ADR-034-queue-stack-set.md)） |
 | `std::map`（箱） | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}`（キーの順） |
 | イテレーター（`v.begin()` の値） | `{"type": "iterator", "class": "vector<int>::iterator", "index": 0}` |
 | ラムダ式 | `{"type": "lambda", "name": "lambda#1"}` |
@@ -313,8 +314,9 @@ int main(void) {
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など。下の「標準ライブラリの数え上げ」） | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | 使える関数の一覧にない標準の関数（下の「標準ライブラリの数え上げ」。0.1.0 では `isblank` などが「宣言されていません」と言った） | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
-| `#include <set>` | C++ | ヘッダー：`<set>`・`<queue>`・`<stack>`・`<unordered_map>`・`<deque>`・`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>` と C のヘッダーの C++ の名前（`<cstdio>` など） | Unsupported |
-| `#include <queue>` | C++ | `queue`・`priority_queue`（台帳 XR-049） | Unsupported |
+| `#include <deque>` | C++ | ヘッダー：`<unordered_map>`・`<unordered_set>`・`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（あとの 4 つは 次の版から） と C のヘッダーの C++ の名前（`<cstdio>` など） | Unsupported |
+| `set<int> s = {1, 2};\n    auto it = s.find(1);` | C++ | `set` の `find`・`begin`・`lower_bound` など、イテレーターを使うもの・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 次の版から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`） | Unsupported |
+| `struct Cmp { bool operator()(int a, int b) const { return a > b; } };\nint main() { priority_queue<int, vector<int>, Cmp> pq; return 0; }` | C++ | 自分で書いた比べ方の型と、`operator<` を書いた構造体を `priority_queue`・`set` の要素にすること（`less<T>`・`greater<T>` は使える。[ADR-034](adr/ADR-034-queue-stack-set.md)） | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は 0.1.4 から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
@@ -368,6 +370,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
+| 次の版 | — | `queue`・`stack`・`priority_queue`（`less`・`greater`）・`set` が動く（`<queue>`・`<stack>`・`<set>`・`<functional>`。[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 は `Unsupported`）。値の JSON は `vector` と同じ形（`{"type": "list", …}`）。範囲 `for` の `{ … }`（`for (int x : {1, 2})`）を、構文の誤りでなく `Unsupported` と言う |
 | 0.1.4 | 2026-12-13 | `pair`（`make_pair`・比べる演算・比べ方の関数を渡さない `sort`）、式の中の `{ }`（`return {a, b};`・`v.push_back({x, y})`・`p = {1, 2}`・`f({1, 2})`）、`v.emplace_back(…)` が動く（[ADR-033](adr/ADR-033-pair.md)。0.1.3 は `Unsupported`、式の中の `{ }` は構文の誤り）。`pair` の値の JSON は構造体と同じ形（`{"type": "struct", …}`。型の名前は `pair<int, int>`） |
 | 0.1.3 | 2026-12-12 | C++ の可変長引数の関数（ふつうの関数の `...`・`<cstdarg>`）が動く（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)。0.1.2 は `Unsupported`）。値の JSON の形は C と同じ |
 | 0.1.2 | 2026-12-12 | C の可変長引数の関数（`...`・`<stdarg.h>`）が動く（[ADR-031](adr/ADR-031-variadic-functions.md)。0.1.1 は `Unsupported`）。値の JSON に、変数 `...` と `va_list` のポインタが出る（形は今のポインタ・配列と同じ） |

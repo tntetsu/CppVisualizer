@@ -278,6 +278,7 @@ Trace values are the engine's internal representations, which are not promised. 
 | Function pointer, function called | `{"type": "function", "name": "add"}` (built-in functions such as `printf` too, by name only) |
 | `std::string` | `{"type": "string", "value": "hi"}` |
 | `std::vector` (box) | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
+| `queue`, `stack`, `priority_queue`, `set` (box; from the next release) | Same shape as `vector` (`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`). `items` are in the same order as on screen (`queue` from the front, `stack` from the bottom, `priority_queue` in heap-array order, `set` in comparison order; [ADR-034](adr/ADR-034-queue-stack-set.md)) |
 | `std::map` (box) | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}` (in key order) |
 | Iterator (the value of `v.begin()`) | `{"type": "iterator", "class": "vector<int>::iterator", "index": 0}` |
 | Lambda | `{"type": "lambda", "name": "lambda#1"}` |
@@ -313,8 +314,9 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | Standard functions not on the supported list (`strtok`, `sscanf`, `strtol` and others; see "Counting the standard library" below) | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions not on the supported list (see "Counting the standard library" below; 0.1.0 reported `isblank` and others as undeclared) | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …), `acosh`, `erf` and others | Unsupported |
-| `#include <set>` | C++ | Headers: `<set>`, `<queue>`, `<stack>`, `<unordered_map>`, `<deque>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>` and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
-| `#include <queue>` | C++ | `queue`, `priority_queue` | Unsupported |
+| `#include <deque>` | C++ | Headers: `<unordered_map>`, `<unordered_set>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (the last four from the next release) and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
+| `set<int> s = {1, 2};\n    auto it = s.find(1);` | C++ | Members of `set` that use iterators (`find`, `begin`, `lower_bound` and others), the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from the next release ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4) | Unsupported |
+| `struct Cmp { bool operator()(int a, int b) const { return a > b; } };\nint main() { priority_queue<int, vector<int>, Cmp> pq; return 0; }` | C++ | User-written comparison types, and structs with `operator<` as elements of `priority_queue` and `set` (`less<T>` and `greater<T>` work; [ADR-034](adr/ADR-034-queue-stack-set.md)) | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map` | Unsupported |
 | `#include <thread>` | C++ | Threads | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | The member function `swap` of `pair`, `get<0>(p)`, `tuple`, and `pair p(1, 2);` without `< >` ([ADR-033](adr/ADR-033-pair.md); `pair` and `make_pair` work from 0.1.4; up to 0.1.3, using `pair` on its own is `Unsupported`) | Unsupported |
@@ -368,6 +370,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
+| Next release | — | `queue`, `stack`, `priority_queue` (`less`, `greater`) and `set` work (`<queue>`, `<stack>`, `<set>`, `<functional>`; [ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` in 0.1.4). Their value JSON has the same shape as `vector` (`{"type": "list", …}`). A braced list in a range-based `for` (`for (int x : {1, 2})`) is reported as `Unsupported` instead of a syntax error |
 | 0.1.4 | 2026-12-13 | `pair` (`make_pair`, comparisons, `sort` without a comparison function), `{ }` inside expressions (`return {a, b};`, `v.push_back({x, y})`, `p = {1, 2}`, `f({1, 2})`) and `v.emplace_back(…)` work ([ADR-033](adr/ADR-033-pair.md); 0.1.3 gives `Unsupported`, and a syntax error for `{ }` inside expressions). The value JSON of a `pair` has the same shape as a struct (`{"type": "struct", …}`, type name `pair<int, int>`) |
 | 0.1.3 | 2026-12-12 | C++ variadic functions (`...` in plain functions, `<cstdarg>`) work ([ADR-032](adr/ADR-032-cpp-variadic-functions.md); 0.1.2 gives `Unsupported`). The value JSON has the same shapes as in C |
 | 0.1.2 | 2026-12-12 | C variadic functions (`...`, `<stdarg.h>`) work ([ADR-031](adr/ADR-031-variadic-functions.md); 0.1.1 gives `Unsupported`). The value JSON has the variable `...` and `va_list` pointers (same shapes as other pointers and arrays) |

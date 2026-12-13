@@ -18,7 +18,7 @@ import {
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay } from './check.js';
 import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
-import { stdSort } from './stdsort.js';
+import { stdSort, makeHeap, pushHeap, popHeap } from './stdsort.js';
 import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
 
 // 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間とメモリで決める。
@@ -522,6 +522,11 @@ function* addrOf(node, env, rt, d, cd) {
     yield vectorCall(node, env, rt, d, cd, (q) => { p = q; });
     return p;
   }
+  if (node.type === 'CallExpression' && node.adapterMethod) {   // q.front() = 5・s.top()++（ADR-034）
+    let p;
+    yield adapterCall(node, env, rt, d, cd, (q) => { p = q; });
+    return p;
+  }
   if (node.type === 'CallExpression' && node.stringMethod) {
     let p;
     yield stringCall(node, env, rt, d, cd, (q) => { p = q; });
@@ -926,7 +931,7 @@ function* deleteExpr(node, p, rt, d = 0, cd = 0) {
 function* valueOf(init, t, env, rt, d, cd) {
   if (isMap(t)) return init ? copyMap((yield rv(init, env, rt, d, cd))) : makeStorage(t, 'zero');
   if (isVector(t)) {
-    if (init?.initList) return (yield buildVector({ kind: 'list', items: init.elements }, t, env, rt, d, cd));
+    if (init?.initList) return (yield buildVector(init.adapterInit ?? { kind: 'list', items: init.elements }, t, env, rt, d, cd));
     if (init) return copyAggregate((yield rv(init, env, rt, d, cd)));
     return makeStorage(t, 'zero');
   }
@@ -943,7 +948,18 @@ function* buildVector(vi, vt, env, rt, d, cd) {
   const v = makeStorage(vt, 'zero');
   switch (vi.kind) {
     case 'empty': break;
-    case 'list': for (const e of vi.items) v.push((yield valueOf(e, vt.of, env, rt, d, cd))); break;
+    case 'list':
+      for (const e of vi.items) {
+        const x = yield valueOf(e, vt.of, env, rt, d, cd);
+        if (vt.adapter === 'set') setInsert(v, x, vt, e.loc); else v.push(x);   // set<int> s = {3, 1, 3}：順に入れる（ADR-034）
+      }
+      break;
+    case 'range': {   // set<int> s(v.begin(), v.end())・priority_queue<int> pq(v.begin(), v.end())（ADR-034）
+      const src = yield rv(vi.from, env, rt, d, cd);
+      for (const x of src) { const c = copyValue(x); if (vt.adapter === 'set') setInsert(v, c, vt, vi.from.loc); else v.push(c); }
+      if (vt.adapter === 'priority_queue') makeHeap(0, v.length, heapOps(v, elemLess(vt, vi.from.loc)));   // libstdc++ のコンストラクタは make_heap
+      break;
+    }
     case 'copy': return copyAggregate((yield rv(vi.from, env, rt, d, cd)));
     case 'count': {
       const n = Number((yield rv(vi.count, env, rt, d, cd)));
@@ -997,6 +1013,94 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
     case 'end': return { __type__: 'CIter', vec: v, at: v.length };
   }
   throw new CRuntimeError('unsupported', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);
+}
+
+/** priority_queue・set の要素の比べ方（less・greater。数・文字・文字列・pair。ADR-034）：a が先なら真 */
+function elemLess(t, loc) {
+  const x = t.of;
+  const lt = isPair(x) ? (a, b) => pairCompare('<', a, b, x, loc) : (a, b) => keyCompare(a, b) < 0;
+  return t.cmp === 'greater' ? (a, b) => lt(b, a) : lt;
+}
+
+/** stdsort.js のヒープの手順に渡す、並び v の操作（比べ方は利用者の関数でないので、途中は見せない。ADR-034） */
+function heapOps(v, lt) {
+  const val = (x) => (typeof x === 'number' ? v[x] : x.v);
+  return {
+    less: (a, b) => lt(val(a), val(b)),
+    take: (i) => ({ v: v[i] }),
+    put: (i, t) => { v[i] = t.v; },
+    move: (f, t) => { v[t] = v[f]; },
+  };
+}
+
+/** set に x を入れる（比べ方の順の位置。同じ値がもうあれば入れない）。入れたら真 */
+function setInsert(v, x, t, loc) {
+  const lt = elemLess(t, loc);
+  let lo = 0, hi = v.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }
+  if (lo < v.length && !lt(x, v[lo])) return false;
+  v.splice(lo, 0, x);
+  return true;
+}
+
+/** set の中の x の位置（なければ -1） */
+function setFind(v, x, t, loc) {
+  const lt = elemLess(t, loc);
+  let lo = 0, hi = v.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }
+  return lo < v.length && !lt(x, v[lo]) ? lo : -1;
+}
+
+/**
+ * queue・stack・priority_queue・set のメソッド（ADR-034）。place：q.front()・s.top() を左辺に書いたとき、その要素の場所を受け取る。
+ * priority_queue の push・pop は libstdc++ と同じく push_heap・pop_heap（stdsort.js）で並べ替える（画面にはヒープの配列の順で見える）
+ */
+function* adapterCall(node, env, rt, d, cd, place = null) {
+  const name = node.adapterMethod;
+  const obj = node.callee.object;
+  const t = obj.ctype, A = t.adapter;
+  const v = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), t, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name: node.emplace ? 'emplace' : name, params: [] }));
+  const es = Math.max(t.of.size, 1);
+  const elemAt = (i) => { const p = makePtr(v, i * es, t.of); return place ? (place(p), undefined) : locate(p, t.of, node.loc).get(); };
+  // 空の queue・stack・priority_queue の pop・front・back・top は未定義動作（本物は結果が決まらない）
+  const empty = () => new CRuntimeError('out-of-bounds', `空の ${A} の ${name} を使おうとしました（使う前に empty() で確かめます）`, node.loc, `${name}() called on empty std::${A}`);
+  switch (name) {
+    case 'size': return BigInt(v.length);
+    case 'empty': return v.length === 0;
+    case 'push': {
+      const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
+      v.push(x);
+      if (A === 'priority_queue') { const ops = heapOps(v, elemLess(t, node.loc)); pushHeap(0, v.length - 1, 0, ops.take(v.length - 1), ops); }   // std::push_heap
+      noteHeapWrite();
+      return undefined;
+    }
+    case 'pop':
+      if (!v.length) throw empty();
+      if (A === 'queue') v.shift();
+      else {
+        if (A === 'priority_queue' && v.length > 1) { const ops = heapOps(v, elemLess(t, node.loc)); popHeap(0, v.length - 1, v.length - 1, ops); }   // std::pop_heap
+        v.pop();
+      }
+      noteHeapWrite();
+      return undefined;
+    case 'front': case 'back': case 'top':
+      if (!v.length) throw empty();
+      return elemAt(name === 'front' || A === 'priority_queue' ? 0 : v.length - 1);   // priority_queue の top は先頭（const。静的な検査が書き換えを止める）
+    case 'insert': {
+      const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
+      if (setInsert(v, x, t, node.loc)) noteHeapWrite();
+      return undefined;
+    }
+    case 'erase': case 'count': {
+      const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
+      const i = setFind(v, x, t, node.loc);
+      if (name === 'erase' && i >= 0) { v.splice(i, 1); noteHeapWrite(); }
+      return i >= 0 ? 1n : 0n;
+    }
+    case 'clear': v.length = 0; noteHeapWrite(); return undefined;
+  }
+  throw new CRuntimeError('unsupported', `${A} のメソッド ${name} は、まだ対応していません`, node.loc, `std::${A}::${name} is not supported yet`);
 }
 
 /** 範囲の要素を並べ替える・逆にする（sort・reverse。ADR-009 の追記 5c）。要素の箱の中身を入れ替える */
@@ -2351,6 +2455,7 @@ function* call(node, env, rt, d, cd) {
   if (node.vaOp) return (yield vaCall(node, env, rt, d, cd));   // va_start・va_arg・va_end・va_copy（ADR-031）
   if (node.mapMethod) return (yield mapCall(node, env, rt, d, cd));
   if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
+  if (node.adapterMethod) return (yield adapterCall(node, env, rt, d, cd));   // ADR-034
   if (node.method) return (yield methodCallRt(node, env, rt, d, cd));
   if (node.stringMethod) return (yield stringCall(node, env, rt, d, cd));
   if (node.callee.cppFunc) return (yield cppFuncCall(node, env, rt, d, cd));

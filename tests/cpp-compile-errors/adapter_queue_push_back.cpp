@@ -1,0 +1,14 @@
+// queue・stack・priority_queue・set（ADR-034）：queue に push_back はない
+#include <iostream>
+#include <queue>
+#include <stack>
+#include <set>
+#include <vector>
+#include <string>
+#include <functional>
+using namespace std;
+int main() {
+    queue<int> q;
+    q.push_back(1);
+    return 0;
+}

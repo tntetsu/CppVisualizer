@@ -114,7 +114,7 @@ function heapSelect(first, middle, last, ops) {
   for (let i = middle; i < last; ++i) if (ops.less(i, first)) popHeap(first, middle, i, ops);
 }
 
-function makeHeap(first, last, ops) {
+export function makeHeap(first, last, ops) {
   if (last - first < 2) return;
   const len = last - first;
   let parent = Math.floor((len - 2) / 2);
@@ -126,7 +126,7 @@ function makeHeap(first, last, ops) {
   }
 }
 
-function adjustHeap(first, holeIndex, len, value, ops) {
+export function adjustHeap(first, holeIndex, len, value, ops) {
   const topIndex = holeIndex;
   let secondChild = holeIndex;
   while (secondChild < Math.floor((len - 1) / 2)) {
@@ -143,7 +143,7 @@ function adjustHeap(first, holeIndex, len, value, ops) {
   pushHeap(first, holeIndex, topIndex, value, ops);
 }
 
-function pushHeap(first, holeIndex, topIndex, value, ops) {
+export function pushHeap(first, holeIndex, topIndex, value, ops) {
   let parent = Math.floor((holeIndex - 1) / 2);
   while (holeIndex > topIndex && ops.less(first + parent, value)) {
     ops.move(first + parent, first + holeIndex);
@@ -160,7 +160,7 @@ function sortHeap(first, last, ops) {
   }
 }
 
-function popHeap(first, last, result, ops) {
+export function popHeap(first, last, result, ops) {
   const value = ops.take(result);
   ops.move(first, result);
   adjustHeap(first, 0, last - first, value, ops);

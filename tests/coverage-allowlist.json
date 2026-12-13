@@ -51,6 +51,10 @@
     {
       "code": "throw new CRuntimeError('unsupported', `map のメソッド ${name} は、まだ対応していません`, node.loc, `std::map::${name} is not supported yet`);",
       "why": "対応していないメソッドは、静的な検査（mapMethod）が先に止める（守りの行）"
+    },
+    {
+      "code": "throw new CRuntimeError('unsupported', `${A} のメソッド ${name} は、まだ対応していません`, node.loc, `std::${A}::${name} is not supported yet`);",
+      "why": "静的な検査（adapterMethod）が通したメソッドは、上の case ですべて扱っている（守りの行。ADR-034）"
     }
   ],
   "src/engine/memory.js": [

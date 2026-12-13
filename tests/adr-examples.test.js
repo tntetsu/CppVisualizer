@@ -1459,3 +1459,90 @@ test('ADR-033 例 4：まだ対応していないもの（p.swap(q)・get<0>(p)�
   assert.equal(unsupportedOf(cppError(pairMain('    pair p(1, 2);'))), "class template argument deduction for 'pair' is not supported yet");
   assert.equal(unsupportedOf(cppError(pairMain('    pair<int, vector<int>> p, q;\n    cout << (p < q) << endl;'))), "comparison of 'std::pair<int, std::vector<int> >' is not supported yet");
 });
+
+// ── ADR-034：queue・stack・priority_queue・set ──
+const ADAPTER_CPP = `#include <iostream>
+#include <queue>
+#include <stack>
+#include <set>
+#include <vector>
+#include <functional>
+using namespace std;
+int main() {
+    queue<int> q;
+    q.push(1);
+    q.push(2);
+    q.push(3);
+    while (!q.empty()) {
+        cout << q.front() << " ";
+        q.pop();
+    }
+    cout << endl;
+    stack<char> s;
+    for (char c : string("(())")) {
+        if (c == '(') s.push(c); else s.pop();
+    }
+    cout << s.empty() << endl;
+    priority_queue<int> pq;
+    int xs[] = {5, 1, 4};
+    for (int x : xs) pq.push(x);
+    while (!pq.empty()) {
+        cout << pq.top() << " ";
+        pq.pop();
+    }
+    cout << endl;
+    set<int> seen = {5, 3, 5, 1};
+    seen.insert(4);
+    for (int x : seen) cout << x << " ";
+    cout << endl;
+    return 0;
+}
+`;
+const adapterMain = (body) => `#include <iostream>\n#include <queue>\n#include <stack>\n#include <set>\n#include <vector>\n#include <functional>\nusing namespace std;\nint main() {\n${body}\n    return 0;\n}\n`;
+
+test('ADR-034 例 1：queue・stack・priority_queue・set が動く（g++ と同じ出力）', () => {
+  assert.equal(cppOut(ADAPTER_CPP), '1 2 3 \n1\n5 4 1 \n1 3 4 5 \n');
+});
+
+test('ADR-034 例 2：並びは本物の中身の順（priority_queue はヒープの配列の順、stack は右端が上、set は比べ方の順）。型の欄は宣言の型', () => {
+  const src = adapterMain([
+    '    priority_queue<int> pq;', '    int xs[] = {5, 1, 4, 2, 3};', '    for (int x : xs) pq.push(x);',
+    '    queue<int> q;', '    q.push(1);', '    q.push(2);', '    q.push(3);', '    q.pop();',
+    '    stack<int> st;', '    st.push(1);', '    st.push(2);', '    st.push(3);',
+    '    set<int> s = {5, 3, 5, 1};', '    priority_queue<int, vector<int>, greater<int>> mq;', '    mq.push(2);', '    mq.push(1);',
+  ].join('\n'));
+  const dbg = new CDebugger(src, { lang: 'cpp' });
+  let ev;
+  while (!dbg.humanStep().done) ev = dbg.getCurrentEvent();
+  const env = ev.frameEnvs.at(-1), types = ev.callStack.at(-1).varTypes;
+  const items = (v) => vm.entries(v).map(([, x]) => vm.literal(x));
+  assert.deepEqual(items(env.pq), ['5', '3', '4', '1', '2']);
+  assert.deepEqual(items(env.q), ['2', '3']);
+  assert.deepEqual(items(env.st), ['1', '2', '3']);
+  assert.deepEqual(items(env.s), ['1', '3', '5']);
+  assert.deepEqual(items(env.mq), ['1', '2']);
+  assert.equal(vm.kind(env.pq), 'sequence');
+  assert.deepEqual([types.pq, types.q, types.st, types.s, types.mq], ['priority_queue<int>', 'queue<int>', 'stack<int>', 'set<int>', 'priority_queue<int, vector<int>, greater<int>>']);
+});
+
+test('ADR-034 例 3：queue などの書き方の誤りは g++ と同じ文面で止める', () => {
+  assert.equal(cppError(adapterMain('    queue<int> q;\n    cout << q[0] << endl;')).gcc, "no match for 'operator[]' (operand types are 'std::queue<int>' and 'int')");
+  assert.equal(cppError(adapterMain('    queue<int> q;\n    for (int x : q) {\n        cout << x;\n    }')).gcc, "no matching function for call to 'begin(std::queue<int>&)'");
+  assert.equal(cppError(adapterMain('    queue<int> q;\n    cout << q.top() << endl;')).gcc, "'class std::queue<int>' has no member named 'top'");
+});
+
+test('ADR-034 例 4：空の queue の pop・空の stack の top・空の priority_queue の top は、未定義動作として止めて説明する', () => {
+  const e = cppError(adapterMain('    queue<int> q;\n    q.pop();'));
+  assert.equal(e.cause?.kind, 'out-of-bounds');
+  assert.match(e.message, /空の queue の pop を使おうとしました（使う前に empty\(\) で確かめます）/);
+  assert.match(cppError(adapterMain('    stack<int> s;\n    cout << s.top() << endl;')).message, /空の stack の top/);
+  assert.match(cppError(adapterMain('    priority_queue<int> pq;\n    cout << pq.top() << endl;')).message, /空の priority_queue の top/);
+});
+
+test('ADR-034 例 5：まだ対応していないもの（s.find・q.swap・operator< を書いた構造体・自分で書いた比べ方の型・構造化束縛の宣言）', () => {
+  assert.equal(unsupportedOf(cppError(adapterMain('    set<int> s;\n    if (s.find(1) != s.end()) {\n        cout << 1;\n    }'))), "the std::set member function 'find' is not supported yet");
+  assert.equal(unsupportedOf(cppError(adapterMain('    queue<int> q, r;\n    q.swap(r);'))), "the std::queue member function 'swap' is not supported yet");
+  assert.equal(unsupportedOf(cppError(adapterMain('    struct Node {\n        int d;\n        bool operator<(const Node &o) const { return d < o.d; }\n    };\n    priority_queue<Node> pq;'))), "std::priority_queue of 'Node' is not supported yet");
+  assert.equal(unsupportedOf(cppError(adapterMain('    struct Cmp {\n        bool operator()(int a, int b) const { return a > b; }\n    };\n    priority_queue<int, vector<int>, Cmp> pq;'))), "the comparison type 'Cmp' of std::priority_queue is not supported yet");
+  assert.equal(unsupportedOf(cppError(adapterMain('    priority_queue<pair<int, int>> pq;\n    pq.push({1, 2});\n    auto [d, u] = pq.top();'))), 'structured binding declarations are not supported yet');
+});

@@ -143,6 +143,10 @@
           "map"
         ],
         [
+          "44_queue_bfs",
+          "queue / stack (BFS, DFS)"
+        ],
+        [
           "37_exceptions",
           "Exceptions"
         ],

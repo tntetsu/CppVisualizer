@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-033 -->
+<!-- 反映済み: ADR-034 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -95,6 +95,10 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 ### pair と、式の中の { }・emplace_back（2026-12-13）
 
 ほかの言語とそろえる残り（台帳 XR-049・XR-048・XR-053 など）を、田中さんが決めた順（`pair` → `queue`・`stack`・`priority_queue`・`set` → イテレーター → `<numeric>`・`<functional>` → スマートポインタ → スレッド → ラベル・`goto`）で進める。扱う範囲は、授業でよく使うものに加えて、開発でよく（ときどき）使うもの（田中さんの方針、2026-12-12）。最初の `pair`（`make_pair`・比べる演算・`sort`）と、一緒に使う式の中の `{ }`（`return {a, b};`・`v.push_back({x, y})`）・`v.emplace_back(…)` を動かした（ADR-033）。見せ方は構造体と同じ（画面の部品は変えない）。`p.swap(q)`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);` はまだ。範囲 `for` の外の構造化束縛の宣言（`auto [d, u] = pq.top();`）は XR-049 で決める
+
+### queue・stack・priority_queue・set（2026-12-13）
+
+表の次の `queue`・`stack`・`priority_queue`（`less`・`greater`）・`set` を動かした（ADR-034。台帳 XR-049）。値は `vector` と同じ要素の並びで持ち、並びは本物の中身の順（`priority_queue` は libstdc++ と同じ `push_heap`・`pop_heap` で、ヒープの配列の順が gdb と同じに見える。JavaVisualizer の ADR-019 と同じ見せ方。画面の部品は変えない）。空のときの `pop`・`top` は未定義動作として止める。イテレーターを使うもの（`s.find`）・自分で書いた比べ方・`operator<` の構造体の要素・`swap` はまだ。範囲 `for` の外の構造化束縛の宣言はまだのまま（続けるかは田中さんに尋ねる）
 
 ## 5. C の MVP の範囲（Phase 2）
 
