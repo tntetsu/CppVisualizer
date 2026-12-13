@@ -102,3 +102,7 @@ int main() {
 ## 追記（2026-12-13、ADR-036）
 
 決定 6 の残りのうち、`operator<` を書いた構造体の要素と、自分で書いた比べ方の型（`operator()` を書いた構造体）は ADR-036 で動くようにした（比べ方は本物と同じ回数・同じ順に呼ぶ。`set` は libstdc++ と同じ赤黒木の形を持つ）。例 5 のテストはこの 2 つを「まだ」から外し、動くことを確かめる形にした。「まだ」のテストの adapter_custom_cmp・adapter_struct_elem は消した。
+
+## 追記（2026-12-13、ADR-038）
+
+決定 6 の残りのうち、`set` の `find`・`begin`・`end`・`lower_bound`・`upper_bound`・`erase(it)` と、どの `vector` のイテレーターの範囲からでも `set`・`priority_queue` を作ることは、[ADR-038](ADR-038-iterators.md)（イテレーター）で動くようにした。例 5 のテストは「まだ」の例を `s.equal_range` に替え、`s.find` が動くことを確かめる形にした。「まだ」のテストの adapter_set_begin・adapter_set_find・adapter_range_other は消した。

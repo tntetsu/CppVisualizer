@@ -9,8 +9,9 @@ import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSigna
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
   T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
-  isPair, userOrdered,
+  isPair, userOrdered, isIter, isRandomIter,
 } from './types.js';
+import { makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex } from './iterators.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -30,7 +31,8 @@ export const MAX_CALL_DEPTH = 3000;
 
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {
-  if (isCppString(val)) return val.copy();   // std::string（ADR-009 の追記 5a）：その時点の中身
+  // std::string（ADR-009 の追記 5a）：その時点の中身。同じ string を指す値（set<string> のイテレーターの要素。ADR-038）は同じ写しに
+  if (isCppString(val)) { const c = val.copy(); seen.set(val, c); return c; }
   if (isCppMap(val)) {   // std::map：要素（pair）を写す。同じ map を指す値は同じ写しに
     const c = { __type__: 'CppMap', __c: { ...val.__c }, items: [] };
     seen.set(val, c);
@@ -54,6 +56,23 @@ function cCloneHook(val, clone, seen) {
   return undefined;
 }
 export const cloneValue = createCloner(cCloneHook);
+
+/**
+ * swap(v, w) の前に呼び、入れ替えたあとに返した関数を呼ぶ（ADR-038）。本物では、前に取ったイテレーターは相手のコンテナの要素へ
+ * 移って使えるままだが、エンジンは中身を写して入れ替えるので、それをまねない。vector は入れ替えの出来事（代入）を swap の印 1 つに、
+ * map・set は swap の数を増やし、前に取ったイテレーターを使うと「まだ対応していません」と言う
+ */
+function swapMark(v) {
+  const c = v?.__c;
+  if (!c || !(Array.isArray(v) || isCppMap(v))) return () => {};
+  const n = c.hist?.length ?? 0;
+  return () => {
+    const hist = c.hist ?? (c.hist = []);
+    hist.length = Math.min(hist.length, n);
+    hist.push({ swap: true });
+    c.swaps = (c.swaps ?? 0) + 1;
+  };
+}
 
 /**
  * C の記録：共通コアの Recorder に、式の値を画面に見せるための印を足す（ADR-006）。
@@ -480,6 +499,7 @@ function* addrOf(node, env, rt, d, cd) {
       if (node.isString) return makePtr(stringBlock(node, rt), 0, node.ctype);
       break;
     case 'UnaryExpression':
+      if (node.iterDeref) return iterPlace((yield ev(node.argument)), decay(node.argument.ctype), node.ctype, node.loc);   // *it（ADR-038）
       if (node.operator === '*') {
         const p = yield ev(node.argument);
         if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);   // ヌル・未初期化のポインタの説明
@@ -492,12 +512,17 @@ function* addrOf(node, env, rt, d, cd) {
         let a = (yield ev(node.object)), i = (yield ev(node.property));
         if (node.stringIndex) return makePtr(a, Number(i), T.char);   // s[i]：文字列の中の文字（memory.js の stringElement）
         if (node.vecIndex) return makePtr(a, Number(i) * Math.max(node.ctype.size, 1), node.ctype);   // v[i]（memory.js の descend）
+        if (node.iterIndex) { const q = iterMove(a, Number(numeric(i)), node.loc, 'subscript'); return makePtr(q.base, q.offset, node.ctype); }   // it[n]（ADR-038）
         if (node.swapped) [a, i] = [i, a];
         const p = ptrAdd(a, i, node.loc);
         if (p === null) locate(p, node.ctype, node.loc);
         return makePtr(p.base, p.offset, node.ctype);
       }
       const f = node.field;
+      if (node.iterArrow) {   // it->first・it->x（ADR-038）
+        const p = iterPlace((yield ev(node.object)), decay(node.object.ctype), f.owner ?? decay(node.object.ctype).to, node.loc);
+        return makePtr(p.base, p.offset + f.offset, f.type);
+      }
       if (node.arrow) {
         const p = yield ev(node.object);
         if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);
@@ -534,6 +559,13 @@ function* addrOf(node, env, rt, d, cd) {
     return p;
   }
   throw new CCompileError('ここには変数・配列の要素など、値を入れる場所を書きます', node.loc, 'lvalue required');
+}
+
+/** イテレーターが指す要素の場所（*it・it->x。ADR-038）：使えるか・end() でないかを確かめる */
+function iterPlace(it, t, elemType, loc) {
+  if (isNodeIter(it)) return nodePlace(it, t.to, loc);
+  const p = derefIter(it, loc);
+  return makePtr(p.base, p.offset, elemType);
 }
 
 const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal;
@@ -801,6 +833,8 @@ function* _eval(node, env, rt, depth, callDepth) {
       const delta = node.operator === '++' ? 1 : -1;
       let nv;
       if (isPointer(t)) nv = ptrAdd(old, delta, node.loc);
+      else if (isRandomIter(t)) nv = iterMove(old, delta, node.loc, delta > 0 ? 'increment' : 'decrement');   // ++it（ADR-038）
+      else if (isIter(t)) nv = nodeStep(old, delta, node.loc);
       else if (isFloating(t)) nv = convert(old + delta, T.double, t, node.loc);
       else if (t === T.bool) nv = node.operator === '++' ? true : !old;
       else {
@@ -967,16 +1001,20 @@ function* buildVector(vi, vt, env, rt, d, cd) {
         if (vt.adapter === 'set') setInsert(v, x, vt, e.loc); else v.push(x);   // set<int> s = {3, 1, 3}：順に入れる（ADR-034）
       }
       break;
-    case 'range': {   // set<int> s(v.begin(), v.end())・priority_queue<int> pq(v.begin(), v.end())（ADR-034）
-      const src = yield rv(vi.from, env, rt, d, cd);
-      const lt = vi.compare ? userLess(vi.compare, vt, rt, d, cd, vi.from.loc, v) : null;   // 自分で書いた比べ方（ADR-036）
+    case 'range': {   // set<int> s(v.begin(), v.end())・priority_queue<int> pq(v.begin() + 1, v.end())（ADR-034。イテレーターの範囲は ADR-038）
+      const first = yield rv(vi.first, env, rt, d, cd), last = yield rv(vi.last, env, rt, d, cd);
+      const n = iterDistance(last, first, vi.first.loc);
+      if (n < 0) throw new CRuntimeError('out-of-bounds', '範囲の始めが終わりより後ろにあります', vi.first.loc, 'function requires a valid iterator range [first, last).');
+      const es = Math.max(vt.of.size, 1);
+      const src = first.base.slice(first.offset / es, first.offset / es + n);
+      const lt = vi.compare ? userLess(vi.compare, vt, rt, d, cd, vi.first.loc, v) : null;   // 自分で書いた比べ方（ADR-036）
       for (const x of src) {
         const c = copyValue(x);
         if (vt.adapter !== 'set') v.push(c);
         else if (lt) setInsertUser(v, vt, c, lt, rt, true);
-        else setInsert(v, c, vt, vi.from.loc);
+        else setInsert(v, c, vt, vi.first.loc);
       }
-      if (vt.adapter === 'priority_queue') makeHeap(0, v.length, lt ? userHeapOps(v, vt, lt, rt) : heapOps(v, elemLess(vt, vi.from.loc)));   // libstdc++ のコンストラクタは make_heap
+      if (vt.adapter === 'priority_queue') makeHeap(0, v.length, lt ? userHeapOps(v, vt, lt, rt) : heapOps(v, elemLess(vt, vi.first.loc)));   // libstdc++ のコンストラクタは make_heap
       break;
     }
     case 'copy': return copyAggregate((yield rv(vi.from, env, rt, d, cd)));
@@ -1005,13 +1043,14 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
   switch (name) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
-    case 'push_back': { const x = (yield arg(0)); v.push(x); noteHeapWrite(); return undefined; }
+    case 'push_back': { const x = (yield arg(0)); vecChange(v, v.length, v.length + 1, node.emplace ? 'emplace_back' : 'push_back'); v.push(x); noteHeapWrite(); return undefined; }
     case 'pop_back':
       if (!v.length) throw new CRuntimeError('out-of-bounds', '空の vector に pop_back しようとしました', node.loc, 'pop_back() called on empty std::vector');
+      vecChange(v, v.length - 1, v.length - 1, 'pop_back');
       v.pop();
       noteHeapWrite();
       return undefined;
-    case 'clear': v.length = 0; noteHeapWrite(); return undefined;
+    case 'clear': vecChange(v, 0, 0, 'clear'); v.length = 0; noteHeapWrite(); return undefined;
     case 'front': case 'back':
       if (!v.length) throw new CRuntimeError('out-of-bounds', `空の vector の ${name} を使おうとしました`, node.loc, `${name}() called on empty std::vector`);
       return elemAt(elemPtr(name === 'front' ? 0 : v.length - 1));
@@ -1023,15 +1062,57 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
     case 'resize': {
       const n = Number((yield rv(node.arguments[0], env, rt, d, cd)));
       const fill = node.arguments[1] ? (yield arg(1)) : (yield valueOf(null, vt.of, env, rt, d, cd));
+      if (n !== v.length) vecChange(v, Math.min(n, v.length), n, 'resize');
       while (v.length > n) v.pop();
       while (v.length < n) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
       noteHeapWrite();
       return undefined;
     }
-    case 'begin': return { __type__: 'CIter', vec: v, at: 0 };
-    case 'end': return { __type__: 'CIter', vec: v, at: v.length };
+    case 'erase': case 'insert': return (yield vectorEdit(node, v, vt, env, rt, d, cd));   // v.erase(it)・v.insert(it, x)（ADR-038）
+    case 'reserve': vecReserve(v, Number((yield rv(node.arguments[0], env, rt, d, cd))), 'reserve'); noteHeapWrite(); return undefined;   // ADR-038
+    case 'capacity': return BigInt(vecCapacity(v));
+    case 'begin': case 'cbegin': return makeIter(v, 0, vt.of);   // イテレーター（ADR-038）：ポインタと同じ値（画面の矢印）
+    case 'end': case 'cend': return makeIter(v, v.length, vt.of);
   }
   throw new CRuntimeError('unsupported', `vector のメソッド ${name} は、まだ対応していません`, node.loc, `std::vector::${name} is not supported yet`);
+}
+
+/**
+ * v.erase(it)・v.erase(first, last)・v.insert(it, x)・v.insert(it, n, x)（ADR-038）：位置のイテレーターがこの vector のもので
+ * 使えるかを確かめ、要素を動かす。その位置から後ろを指すイテレーターは使えなくなる（足して容量を超えれば、すべて）。
+ * 戻り値は、消した所・入れた所を指す新しいイテレーター
+ */
+function* vectorEdit(node, v, vt, env, rt, d, cd) {
+  const name = node.vectorMethod;
+  const pos = yield rv(node.arguments[0], env, rt, d, cd);
+  const foreign = (p) => new CRuntimeError('pointer', `別の vector のイテレーターで ${name} しようとしました（${name} には、この vector の begin() などから取ったイテレーターを渡します）`, node.loc,
+    `attempt to ${name === 'erase' ? 'erase from' : 'insert into'} container with an iterator from a different container.`);
+  checkIter(pos, node.loc, name === 'erase' ? 'erase' : 'insert');
+  if (pos.base !== v) throw foreign(pos);
+  const i = iterIndex(pos);
+  if (name === 'erase') {
+    let j = i + 1;
+    if (node.arguments.length === 2) {
+      const last = yield rv(node.arguments[1], env, rt, d, cd);
+      checkIter(last, node.loc, 'erase');
+      if (last.base !== v) throw foreign(last);
+      j = iterIndex(last);
+      if (j < i) throw new CRuntimeError('out-of-bounds', 'erase の範囲の始めが終わりより後ろにあります', node.loc, 'function requires a valid iterator range [first, last).');
+    } else if (i === v.length) {
+      throw new CRuntimeError('out-of-bounds', 'end() の位置を erase しようとしました（end() は最後の要素の次の位置で、消す要素はありません）', node.loc,
+        'attempt to erase from container with a past-the-end iterator.');
+    }
+    if (j > i) vecChange(v, i, v.length - (j - i), 'erase');
+    v.splice(i, j - i);
+    noteHeapWrite();
+    return makeIter(v, i, vt.of);
+  }
+  const n = node.arguments.length === 3 ? Number(numeric((yield rv(node.arguments[1], env, rt, d, cd)))) : 1;
+  const x = yield valueOf(node.arguments[node.arguments.length - 1], vt.of, env, rt, d, cd);
+  if (n > 0) vecChange(v, i, v.length + n, 'insert');
+  v.splice(i, 0, ...Array.from({ length: n }, () => copyValue(x)));
+  noteHeapWrite();
+  return makeIter(v, i, vt.of);
 }
 
 /**
@@ -1291,8 +1372,73 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
       return i >= 0 ? 1n : 0n;
     }
     case 'clear': v.length = 0; if (v.__rb) v.__rb = newTree(); noteHeapWrite(); return undefined;
+    // set のイテレーター（ADR-038）
+    case 'begin': case 'cbegin': return makeNodeIter(v, 0);
+    case 'end': case 'cend': return makeNodeIter(v, v.length);
+    case 'find': case 'lower_bound': case 'upper_bound': {
+      const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
+      return makeNodeIter(v, lt ? setBoundUser(v, t, x, lt, rt, name) : setBound(v, x, t, name, node.loc));
+    }
+    case 'eraseIter': {
+      const it = yield rv(node.arguments[0], env, rt, d, cd);
+      if (v.__rb) {   // 自分で書いた比べ方の set：木から外す（比べ方は呼ばない。libstdc++ の erase(iterator) と同じ）
+        const k = nodeEraseCheck(v, it, node.loc);
+        const tree = setTree(v);
+        eraseAndRebalance(tree, inorder(tree)[k]);
+        setSync(v, tree);
+        noteHeapWrite();
+        return makeNodeIter(v, k);
+      }
+      return eraseNode(v, v, it, node.loc);
+    }
   }
   throw new CRuntimeError('unsupported', `${A} のメソッド ${name} は、まだ対応していません`, node.loc, `std::${A}::${name} is not supported yet`);
+}
+
+/** set の find・lower_bound・upper_bound（数・文字列・pair の less・greater。比べ方は利用者に見えない）：要素の番号（なければ要素の数） */
+function setBound(v, x, t, name, loc) {
+  const lt = elemLess(t, loc);
+  let lo = 0, hi = v.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (name === 'upper_bound' ? !lt(x, v[mid]) : lt(v[mid], x)) lo = mid + 1; else hi = mid; }
+  if (name === 'find' && (lo === v.length || lt(x, v[lo]))) return v.length;
+  return lo;
+}
+
+/**
+ * 自分で書いた比べ方の set の find・lower_bound・upper_bound（ADR-038）：libstdc++ と同じ木の手順で比べ方を呼ぶ
+ * （_M_lower_bound・_M_upper_bound。find は _M_lower_bound のあと、もう 1 度比べる）
+ */
+function setBoundUser(v, t, x, lt, rt, name) {
+  const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
+  const at = (n) => makePtr(v, n.idx * es, et);
+  const k = boxPlace(x, et, rt);
+  let n = tree.root, j = null;
+  if (name === 'upper_bound') while (n) { if (lt(k, at(n))) { j = n; n = n.left; } else n = n.right; }
+  else while (n) { if (!lt(at(n), k)) { j = n; n = n.left; } else n = n.right; }
+  if (j === null || (name === 'find' && lt(k, at(j)))) return v.length;
+  return j.idx;
+}
+
+/** map・set の erase(it) の前：使えるか・このコンテナのものか・end() でないか。要素の番号を返す */
+function nodeEraseCheck(cont, it, loc) {
+  if (it.cont !== cont) {
+    throw new CRuntimeError('pointer', '別のコンテナのイテレーターで erase しようとしました（erase には、このコンテナの begin()・find() などから取ったイテレーターを渡します）', loc,
+      'attempt to erase from container with an iterator from a different container.');
+  }
+  const k = nodeIndex(it, loc, 'erase');
+  if (k === (isCppMap(cont) ? cont.items : cont).length) {
+    throw new CRuntimeError('out-of-bounds', 'end() の位置を erase しようとしました（end() は最後の要素の次の位置で、消す要素はありません）', loc,
+      'attempt to erase from container with a past-the-end iterator.');
+  }
+  return k;
+}
+
+/** map・set の erase(it)（ADR-038）：指す要素を外し、次の要素のイテレーターを返す（ほかの要素を指すイテレーターはそのまま使える） */
+function eraseNode(cont, items, it, loc) {
+  const k = nodeEraseCheck(cont, it, loc);
+  items.splice(k, 1);
+  noteHeapWrite();
+  return makeNodeIter(cont, k);
 }
 
 /** 範囲の要素を並べ替える・逆にする（sort・reverse。ADR-009 の追記 5c）。要素の箱の中身を入れ替える */
@@ -1303,8 +1449,12 @@ function* rangeOp(node, env, rt, d, cd) {
   const [x, y, cmp] = vals;
   const elem = node.elemType;
   let holder, from, to;
-  if (node.rangeKind === 'vector') { holder = x.vec; from = 0; to = holder.length; }
-  else {
+  if (isRandomIter(decay(node.arguments[0].ctype))) {   // イテレーターの範囲（ADR-038）：使えるか・同じコンテナか・順が正しいか
+    const n = iterDistance(y, x, node.loc);
+    if (n < 0) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, node.loc, 'function requires a valid iterator range [first, last).');
+  }
+  if (isCppString(x?.base)) return stringRange(name, x, y, node);   // sort(s.begin(), s.end())・reverse（ADR-038）
+  {
     if (x === null || y === null || x.base !== y.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
     const es = Math.max(elem.size, 1);
     from = x.offset / es; to = y.offset / es;
@@ -1328,6 +1478,17 @@ function* rangeOp(node, env, rt, d, cd) {
     });
   }
   items.forEach((v, i) => { holder[from + i] = v; });
+  noteHeapWrite();
+  return undefined;
+}
+
+/** 文字列の範囲の sort・reverse（ADR-038）：文字のバイト（char は符号付き）の順に並べる */
+function stringRange(name, x, y, node) {
+  const s = x.base, from = x.offset, to = y.offset;
+  const part = s.bytes.slice(from, to);
+  if (name === 'reverse') part.reverse();
+  else part.sort((a, b) => ((a << 24) >> 24) - ((b << 24) >> 24));
+  part.forEach((c, i) => { s.bytes[from + i] = c; });
   noteHeapWrite();
   return undefined;
 }
@@ -1457,7 +1618,15 @@ function* mapCall(node, env, rt, d, cd, place = null) {
   const m = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), mt, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const key = () => valueOf(node.arguments[0], mt.key, env, rt, d, cd);
+  // キー k で分ける境目（lower_bound：k より小さくない最初、upper_bound：k より大きい最初）
+  const bound = (k, upper) => { let lo = 0, hi = m.items.length; while (lo < hi) { const mid = (lo + hi) >> 1; const c = keyCompare(m.items[mid].fields.first, k); if (upper ? c <= 0 : c < 0) lo = mid + 1; else hi = mid; } return lo; };
   switch (name) {
+    // イテレーター（ADR-038）
+    case 'begin': case 'cbegin': return makeNodeIter(m, 0);
+    case 'end': case 'cend': return makeNodeIter(m, m.items.length);
+    case 'find': { const k = yield key(); const j = bound(k, false); return makeNodeIter(m, j < m.items.length && keyCompare(m.items[j].fields.first, k) === 0 ? j : m.items.length); }
+    case 'lower_bound': case 'upper_bound': return makeNodeIter(m, bound((yield key()), name === 'upper_bound'));
+    case 'eraseIter': return eraseNode(m, m.items, (yield rv(node.arguments[0], env, rt, d, cd)), node.loc);
     case 'size': return BigInt(m.items.length);
     case 'empty': return m.items.length === 0;
     case 'clear': m.items.length = 0; noteHeapWrite(); return undefined;
@@ -1506,6 +1675,8 @@ function* stringCall(node, env, rt, d, cd, place = null) {
   };
   const charAt = (p) => (place ? (place(p), undefined) : locate(p, T.char, node.loc).get());
   switch (name) {
+    case 'begin': case 'cbegin': return makeIter(s, 0, T.char);   // ADR-038
+    case 'end': case 'cend': return makeIter(s, len, T.char);
     case 'size': case 'length': return BigInt(len);
     case 'empty': return len === 0;
     case 'at': return charAt(at(Number(args[0])));
@@ -1544,11 +1715,99 @@ function* stringCall(node, env, rt, d, cd, place = null) {
   throw new CRuntimeError('unsupported', `文字列のメソッド ${name} は、まだ対応していません`, node.loc, `std::string::${name} is not supported yet`);
 }
 
+const ALGOS = new Set(['find', 'count', 'binary_search', 'lower_bound', 'upper_bound', 'max_element', 'min_element']);
+const ITER_FNS = new Set(['distance', 'next', 'prev', 'advance']);
+
+/**
+ * 範囲を調べる <algorithm> の関数（ADR-038）。範囲は vector・string のイテレーターか配列のポインタ。libstdc++ と同じ答え
+ * （max_element・min_element は最初の最大・最小、lower_bound・upper_bound は二分探索の境目）。lower_bound・upper_bound・
+ * binary_search は、範囲が値で分かれていなければ未定義動作として止める（-D_GLIBCXX_DEBUG と同じ）
+ */
+function* algoCall(node, env, rt, d, cd) {
+  const name = node.callee.cppFunc;
+  const first = yield rv(node.arguments[0], env, rt, d, cd), last = yield rv(node.arguments[1], env, rt, d, cd);
+  const val = node.arguments[2] ? (yield rv(node.arguments[2], env, rt, d, cd)) : undefined;
+  const it = decay(node.arguments[0].ctype), et = node.elemType, vt = node.arguments[2] ? decay(node.arguments[2].ctype) : null;
+  let base, from, to;
+  if (isRandomIter(it)) {
+    const n = iterDistance(last, first, node.loc);
+    if (n < 0) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, node.loc, 'function requires a valid iterator range [first, last).');
+    base = first.base; from = iterIndex(first); to = from + n;
+  } else {
+    if (first === null || last === null || first === UNINIT || last === UNINIT || first.base !== last.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
+    const es = Math.max(et.size, 1);
+    base = first.base; from = first.offset / es; to = last.offset / es;
+    if (to < from) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, node.loc, 'function requires a valid iterator range [first, last).');
+  }
+  const at = (i) => {
+    const x = isCppString(base) ? new CChar((base.bytes[i] << 24) >> 24) : locate(makePtr(base, i * Math.max(et.size, 1), et), et, node.loc).get();
+    if (x === UNINIT) throw uninitError(null, node.loc);
+    return x;
+  };
+  const cmp = (op, x, xt, y, yt) => (isPair(xt) && isPair(yt) ? pairCompare(op, x, y, xt, node.loc) : binaryOp(op, x, xt, y, yt, node.cmpType ?? (isArithType(xt) ? xt : null), node.loc) === 1);
+  const result = (i) => (isRandomIter(it) ? makeIter(base, i, et) : makePtr(base, i * Math.max(et.size, 1), et));
+  const notPartitioned = () => new CRuntimeError('other', `${name} の範囲が、小さい順に並んでいません（${name} は小さい順に並べた範囲に使います。先に sort します）`, node.loc,
+    'elements in iterator range [first, last) are not partitioned by the value __val.');
+  const partitioned = (pred) => {   // pred が真の要素がすべて前にあるか
+    let seenFalse = false;
+    for (let i = from; i < to; i++) {
+      if (pred(at(i))) { if (seenFalse) throw notPartitioned(); } else seenFalse = true;
+    }
+  };
+  const lessVal = (x) => cmp('<', x, et, val, vt);   // *it < val
+  const valLess = (x) => cmp('<', val, vt, x, et);   // val < *it
+  switch (name) {
+    case 'find': { for (let i = from; i < to; i++) if (cmp('==', at(i), et, val, vt)) return result(i); return result(to); }
+    case 'count': { let c = 0; for (let i = from; i < to; i++) if (cmp('==', at(i), et, val, vt)) c++; return BigInt(c); }
+    case 'max_element': case 'min_element': {
+      if (from === to) return result(to);
+      let k = from;
+      for (let i = from + 1; i < to; i++) if (name === 'max_element' ? cmp('<', at(k), et, at(i), et) : cmp('<', at(i), et, at(k), et)) k = i;
+      return result(k);
+    }
+    case 'lower_bound': { partitioned(lessVal); let i = from; while (i < to && lessVal(at(i))) i++; return result(i); }
+    case 'upper_bound': { partitioned((x) => !valLess(x)); let i = from; while (i < to && !valLess(at(i))) i++; return result(i); }
+    default: {   // binary_search
+      partitioned(lessVal);
+      partitioned((x) => !valLess(x));
+      let i = from;
+      while (i < to && lessVal(at(i))) i++;
+      return i < to && !valLess(at(i));
+    }
+  }
+}
+
+/** <iterator> の distance・next・prev・advance（ADR-038）。map・set のイテレーターは 1 つずつ動かす */
+function* iterFnCall(node, env, rt, d, cd) {
+  const name = node.callee.cppFunc;
+  const t = decay(node.arguments[0].ctype);
+  if (name === 'distance') {
+    const a = yield rv(node.arguments[0], env, rt, d, cd), b = yield rv(node.arguments[1], env, rt, d, cd);
+    if (isRandomIter(t)) return BigInt(iterDistance(b, a, node.loc));
+    if (isPointer(t)) return binaryOp('-', b, t, a, t, null, node.loc);
+    let n = 0;   // map・set：first から last まで 1 つずつ進める（last に着かなければ end() を越えて止まる）
+    for (let x = a; !nodeEqual(x, b, node.loc); x = nodeStep(x, 1, node.loc)) n++;
+    return BigInt(n);
+  }
+  const place = name === 'advance' ? (yield addrOf(node.arguments[0], env, rt, d, cd)) : null;
+  const x = place ? load(place, t, node.loc) : (yield rv(node.arguments[0], env, rt, d, cd));
+  let k = node.arguments[1] ? Number(numeric((yield rv(node.arguments[1], env, rt, d, cd)))) : 1;
+  if (name === 'prev') k = -k;
+  let r;
+  if (isRandomIter(t)) r = iterMove(x, k, node.loc);
+  else if (isPointer(t)) r = ptrAdd(x, k, node.loc);
+  else { r = x; for (let i = 0; i < Math.abs(k); i++) r = nodeStep(r, Math.sign(k), node.loc); }
+  if (place) { store(place, t, r, node.loc); return undefined; }
+  return r;
+}
+
 /** getline・to_string・stoi・stod（ADR-009 の追記 5a） */
 function* cppFuncCall(node, env, rt, d, cd) {
   const name = node.callee.cppFunc;
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   if (name === 'sort' || name === 'reverse') return (yield rangeOp(node, env, rt, d, cd));
+  if (ALGOS.has(name)) return (yield algoCall(node, env, rt, d, cd));   // ADR-038
+  if (ITER_FNS.has(name)) return (yield iterFnCall(node, env, rt, d, cd));
   if (name === 'max' || name === 'min') {
     const [a, b] = node.arguments;
     const x = (yield rv(a, env, rt, d, cd)), y = (yield rv(b, env, rt, d, cd));
@@ -1562,8 +1821,11 @@ function* cppFuncCall(node, env, rt, d, cd) {
     const pa = (yield addrOf(a, env, rt, d, cd)), pb = (yield addrOf(b, env, rt, d, cd));
     const va = locate(pa, t, a.loc).get(), vb = locate(pb, t, b.loc).get();
     const ca = isContainer(va) ? copyAggregate(va) : va, cb = isContainer(vb) ? copyAggregate(vb) : vb;
+    const marks = [va, vb].map(swapMark);
     store(pa, t, cb, node.loc);
     store(pb, t, ca, node.loc);
+    marks.forEach(m => m());
+    noteHeapWrite();
     return undefined;
   }
   if (name === 'getline') {
@@ -2229,6 +2491,19 @@ function binaryOp(op, a, at, b, bt, t, loc) {
     if (c === 0) c = x.length - y.length;
     return { '==': c === 0, '!=': c !== 0, '<': c < 0, '>': c > 0, '<=': c <= 0, '>=': c >= 0 }[op] ? 1 : 0;
   }
+  // イテレーターの演算（ADR-038）：vector・string はポインタと同じ値で、使えるか・範囲の中かを確かめる。map・set は == と != だけ
+  if (isRandomIter(at) || isRandomIter(bt)) {
+    switch (op) {
+      case '+': return isRandomIter(at) ? iterMove(a, Number(numeric(b)), loc) : iterMove(b, Number(numeric(a)), loc);
+      case '-': return isRandomIter(bt) ? BigInt(iterDistance(a, b, loc)) : iterMove(a, -Number(numeric(b)), loc);
+      default: {
+        compareIters(a, b, loc);
+        const x = a.offset, y = b.offset;
+        return { '==': x === y, '!=': x !== y, '<': x < y, '>': x > y, '<=': x <= y, '>=': x >= y }[op] ? 1 : 0;
+      }
+    }
+  }
+  if (isIter(at)) return (op === '==') === nodeEqual(a, b, loc) ? 1 : 0;
   // ポインタの演算
   if (isPointer(at) || isPointer(bt)) {
     // ポインタと比べる整数の 0（C++ の nullptr・NULL は 0）は、ヌルポインタ

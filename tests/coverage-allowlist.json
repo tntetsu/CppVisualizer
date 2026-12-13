@@ -65,6 +65,10 @@
     {
       "code": "outOfRange(block, off, want, loc, writing);",
       "why": "構造体のパディングを指すポインタ。型の付いたポインタの演算では作れない（char * で作ると、型の違うポインタとして先に止まる。守りの行）"
+    },
+    {
+      "code": "return { target: base, key: null, path };",
+      "why": "ポインタが指す箱は、配列（malloc・new の領域も）・vector・構造体のどれかで、上の分かれ道で返る（string・map は先に返る）。ADR-038 の前は vector がここに来ていた（守りの行）"
     }
   ],
   "src/engine/parse.js": [
@@ -145,6 +149,12 @@
     {
       "code": "return y;",
       "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
+    }
+  ],
+  "src/engine/iterators.js": [
+    {
+      "code": "throw new CRuntimeError('out-of-bounds', `範囲の外を指すイテレーターが指す要素を使おうとしました（要素は ${n} 個です）`, loc, 'attempt to dereference a singular iterator.');",
+      "why": "vector の要素の数を変える操作（push_back・erase・insert・pop_back・clear・resize・代入・swap）はすべて出来事を残し、前に取ったイテレーターは checkIter が先に止める。イテレーターを動かす操作も advanceIter が範囲の外へ出さない。なので、範囲の外を指すイテレーターはできない（守りの行。ADR-038）"
     }
   ]
 }

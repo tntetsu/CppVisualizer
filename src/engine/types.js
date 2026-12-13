@@ -184,8 +184,32 @@ export function excDerives(t, want) {
   return false;
 }
 
-/** v.begin()・v.end()（sort・reverse の範囲としてだけ使える。ADR-009 の追記 5c） */
-T.iter = Object.freeze(new CType('iter', { size: 8, align: 8, name: 'iterator' }));
+/**
+ * C++ のイテレーター（ADR-038）：cont はコンテナの型（vector・string・map・set）、to は指す要素の型
+ * （map は pair<const K, V>、string は char）。isConst は const_iterator（cbegin・const のコンテナの begin）。
+ * set の要素はいつも const（libstdc++ の set の iterator は const_iterator）。random は足し算・引き算・< で比べられるもの
+ * （vector・string）。値は、vector・string はポインタと同じ（指す箱と位置。画面の矢印になる）、map・set は指す要素（interpreter.js）
+ */
+const iterCache = new Map();
+/**
+ * named：vector<int>::iterator と名前で書いた型・begin() などの戻り値（g++ の文面では 'std::vector<int>::iterator' と書く）。
+ * auto で受けた変数・it + 1 の結果は名前のない型（__gnu_cxx::__normal_iterator<int*, std::vector<int> >）。値と使い方は同じ
+ */
+export function iterType(cont, isConst = false, named = false) {
+  let m = iterCache.get(cont);
+  if (!m) iterCache.set(cont, (m = new Map()));
+  const key = `${isConst}|${named}`;
+  let t = m.get(key);
+  if (!t) {
+    const to = cont === T.string ? T.char : cont.kind === 'map' ? cont.pair : cont.of;
+    const random = cont === T.string || (cont.kind === 'vector' && !cont.adapter);
+    m.set(key, (t = Object.freeze(new CType('iter', { cont, to, isConst, named, random, elemConst: isConst || cont.adapter === 'set', size: 8, align: 8 }))));
+  }
+  return t;
+}
+export const isIter = (t) => t?.kind === 'iter';
+/** vector・string のイテレーター（値がポインタと同じもの。足し算・引き算・< が使える） */
+export const isRandomIter = (t) => t?.kind === 'iter' && t.random;
 
 /** ラムダ式の値（クロージャ。Phase 6b）：fn は呼び出しの型、lambda は式の節。ラムダ式ごとに別の型 */
 export function closure(fn, lambda) {
@@ -369,6 +393,7 @@ export function sameType(a, b) {
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
   if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null);
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val);
+  if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
   if (a.kind === 'func') return sameType(a.ret, b.ret) && a.variadic === b.variadic && a.params.length === b.params.length && a.params.every((p, i) => sameType(p, b.params[i]));
   return false;
@@ -392,6 +417,7 @@ export function typeName(t, name = '') {
     case 'vector': return `${t.adapter ? adapterName(t) : `vector<${typeName(t.of)}>`}${inner(name)}`;
     case 'closure': return `lambda${inner(name)}`;
     case 'map': return `map<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
+    case 'iter': return `${typeName(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}${inner(name)}`;
     default: return `${t.name}${inner(name)}`;
   }
 }

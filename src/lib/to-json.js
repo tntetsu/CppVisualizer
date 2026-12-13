@@ -13,6 +13,7 @@
 import { CChar, UNINIT, isPtr, isCppString, isCppMap, decodeBytes, pointee } from '../engine/memory.js';
 import { typeName as engineTypeName, ptr, VA_SLOT } from '../engine/types.js';
 import { charLiteral, pointerText } from '../engine/show.js';
+import { iterInfo } from '../engine/iterators.js';
 
 const isBox = (v) => (Array.isArray(v) && !!v.__c) || v?.__type__ === 'CStruct' || isCppMap(v);
 const isStructVal = (v) => v?.__type__ === 'CStruct';
@@ -24,6 +25,18 @@ const nonFinite = (x) => ({ type: 'double', value: Number.isNaN(x) ? 'NaN' : x >
 
 /** 構造体・クラスの名前（C は struct のタグ、C++ はクラスの名前。typedef だけの構造体と pair は別名） */
 const className = (t) => t.tag ?? t.alias ?? engineTypeName(t);
+
+/** イテレーターの型の名前（vector<int>::iterator。値からは const_iterator と区別できないので、いつも iterator。ADR-038） */
+const iterClass = (it) => `${isCppString(it.cont) ? 'string' : engineTypeName(it.cont.__c.ctype)}::iterator`;
+
+/** イテレーターの C++ の書き方（画面と同じ：→v[1]・→m["b"]・→s{4}・v.end()・消した要素を指すときは v.?。ADR-038） */
+function iterRepr(it, v, show) {
+  const name = isCppString(it.cont) ? show(it.cont) : it.cont.__c?.name ?? '';
+  if (it.end) return `${name}.end()`;
+  if (it.erased) return `${name}.?`;
+  if (!it.node) return `→${name}[${it.index}]`;
+  return isCppMap(it.cont) ? `→${name}[${show(v.item.fields.first)}]` : `→${name}{${show(v.item)}}`;
+}
 
 /** 見せかけのアドレス（ADR-002。本物のアドレスとは違うが、実行のたびに同じ） */
 const hex = (n) => `0x${n.toString(16)}`;
@@ -50,6 +63,8 @@ export function createEncoder() {
       return c >= 32 && c < 127 ? { type: 'char', code: v.code, value: String.fromCharCode(c) } : { type: 'char', code: v.code };
     }
     if (isCppString(v)) return { type: 'string', value: decodeBytes(v.bytes) };
+    const it = iterInfo(v);   // イテレーター（ADR-038）：指すコンテナ（target）と位置（index。end() は要素の数、消した要素を指すときは null）
+    if (it) return { type: 'iterator', class: iterClass(it), target: encode(it.cont), index: it.index, ...(it.erased ? { erased: true } : {}) };
     if (isPtr(v)) return pointer(v, 'pointer', v.to);
     switch (kindOf(v)) {
       case 'CRef': return isPtr(v.ptr) ? pointer(v.ptr, 'reference', v.to) : encode(v.value);
@@ -58,7 +73,6 @@ export function createEncoder() {
       case 'CClosure': return { type: 'lambda', name: v.name };
       case 'CStream': return { type: 'stream', name: v.name };
       case 'CManip': return { type: 'manipulator', name: v.name };
-      case 'CIter': return { type: 'iterator', class: v.vec?.__c?.ctype ? `${engineTypeName(v.vec.__c.ctype)}::iterator` : 'iterator', index: v.at };
       case 'CppException': return { type: 'exception', class: exceptionClass(v.__c?.ctype), message: decodeBytes(v.msg ?? []) };
     }
     if (isBox(v)) return box(v);
@@ -140,11 +154,12 @@ export function reprOf(value, language) {
     if (typeof v === 'number') return Number.isNaN(v) ? 'nan' : v === Infinity ? 'inf' : v === -Infinity ? '-inf' : String(v);
     if (v instanceof CChar) return charLiteral(v.code);
     if (isCppString(v)) return JSON.stringify(decodeBytes(v.bytes));
+    const it = iterInfo(v);
+    if (it) return iterRepr(it, v, show);
     if (isPtr(v)) return pointerText(v);
     switch (kindOf(v)) {
       case 'CRef': return show(v.value);
       case 'CFnPtr': case 'JSFunction': case 'CClosure': case 'CStream': case 'CManip': return v.name;
-      case 'CIter': return `${v.vec?.__c?.ctype ? engineTypeName(v.vec.__c.ctype) : ''}::iterator`;
       case 'CppException': return `${exceptionClass(v.__c?.ctype)}(${JSON.stringify(decodeBytes(v.msg ?? []))})`;
     }
     if (isBox(v)) {
@@ -175,11 +190,12 @@ export function typeName(value) {
   if (typeof value === 'number' || typeof value === 'bigint') return null;
   if (value instanceof CChar) return 'char';
   if (isCppString(value)) return 'string';
+  const it = iterInfo(value);
+  if (it) return iterClass(it);
   if (isPtr(value) && value.to === VA_SLOT) return 'va_list';   // 可変長引数の ... を指す va_list（ADR-031）
   if (isPtr(value)) return value.to ? engineTypeName(ptr(value.to)) : null;
   switch (kindOf(value)) {
     case 'CRef': return value.to ? `${engineTypeName(value.to)} &` : null;
-    case 'CIter': return value.vec?.__c?.ctype ? `${engineTypeName(value.vec.__c.ctype)}::iterator` : null;
     case 'CppException': return exceptionClass(value.__c?.ctype);
     case 'CClosure': return 'lambda';
   }

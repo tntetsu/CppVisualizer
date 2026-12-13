@@ -6,10 +6,11 @@
  */
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
-import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap } from '../engine/memory.js';
+import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap, makePtr } from '../engine/memory.js';
 import { charLiteral, pointerText } from '../engine/show.js';
 import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
+import { iterInfo } from '../engine/iterators.js';
 import { localizeErrorMessage } from 'js-visualizer/src/utils/error-message.js';
 import { getLang } from 'js-visualizer/src/i18n.js';
 
@@ -45,6 +46,26 @@ const unref = (v) => (isRefVal(v) ? v.value : v);
 const isAggregateRef = (v) => isRefVal(v) && (isArr(v.value) || isStructVal(v.value) || isCppMap(v.value));
 
 /**
+ * イテレーターの見せ方（ADR-038）：{ text, ptr }。ptr は矢印にする場所（指す要素。end() は null）。
+ * vector・string のイテレーターは、ポインタと同じ値に gen を足したもの。map・set のイテレーターは CNodeIter
+ * （記録の写しの中でも、item は cont の中の同じ要素を指す）
+ */
+function iterView(v, literal) {
+  const it = iterInfo(v);
+  if (!it) return null;
+  const cont = it.cont, name = isCppString(cont) ? literal(cont) : cont.__c?.name ?? '';   // string は名前のない 1 つの値なので中身で書く（"abc"[1]。矢印は引かない）
+  if (it.end) return { text: `${name}.end()`, ptr: null };
+  if (it.erased) return { text: `${name}.?`, ptr: null };   // 指していた要素を消した（使えないイテレーター）
+  if (!it.node) return { text: `→${name}[${it.index}]`, ptr: isCppString(cont) ? null : v };
+  if (isCppMap(cont)) {
+    const pt = cont.__c.ctype.pair;
+    return { text: `→${name}[${literal(v.item.fields.first)}]`, ptr: makePtr(cont, it.index * pt.size, pt) };
+  }
+  const et = cont.__c.ctype.of;
+  return { text: `→${name}{${literal(v.item)}}`, ptr: makePtr(cont, it.index * Math.max(et.size, 1), et) };
+}
+
+/**
  * C の値の見せ方（JSVisualizer の ValueModel）を作る。
  * @param {string} nullText どこも指さないポインタの書き方（C は NULL、C++ は nullptr。ADR-009 の追記 5d）
  */
@@ -71,6 +92,7 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CFnPtr') return 'string';   // 関数へのポインタ：1 つの値（関数の名前。Phase 6a・ADR-010）
       if (v.__type__ === 'CClosure') return 'string';   // ラムダ式の値：1 つの値（lambda#1。Phase 6b）
       if (v.__type__ === 'CManip') return 'string';   // endl（式評価の cout << endl。これまで [object Object] と書いていた）
+      if (v.__type__ === 'CNodeIter') return 'string';   // map・set のイテレーター：1 つの値（矢印。ADR-038）
       if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
       if (isArr(v)) return 'sequence';
       if (isStructVal(v)) return 'object';
@@ -93,6 +115,8 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CFnPtr') return v.name;   // 関数へのポインタ：指す関数の名前（add）
       if (v.__type__ === 'CClosure') return v.name;   // ラムダ式の値：lambda#1（呼んだときのフレームの名前と同じ）
       if (v.__type__ === 'CManip') return v.name;   // endl
+      const iv = iterView(v, m.literal);   // イテレーター（ADR-038）：→v[1]・→m["b"]・→s{5}・v.end()
+      if (iv) return v.paren && iv.text.startsWith('→') ? `(${iv.text})` : iv.text;
       if (isPtr(v)) {
         // 後置の演算子の左のポインタ（エンジンが paren の印を付ける。ADR-006）：&arr[0][1] と読み違えないよう (&arr[0])[1] にする
         const text = pointerText(v);
@@ -137,6 +161,8 @@ export function makeValueModel(nullText) {
     /** ポインタの指す先：{ target, key }（箱とその中のマス）か { variable, frame }（変数）。ポインタでなければ null */
     pointer(v) {
       if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
+      const iv = iterView(v, m.literal);   // イテレーター（ADR-038）：指す要素への矢印。end() は矢印を描かない
+      if (iv) v = iv.ptr;
       if (!isPtr(v)) return null;
       if (isCppMap(v.base)) {   // map の要素（auto &p : m）：その要素のマス（キー）へ
         const item = v.base.items[Math.floor(v.offset / v.base.__c.ctype.pair.size)];

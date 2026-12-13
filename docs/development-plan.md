@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-037 -->
+<!-- 反映済み: ADR-038 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -105,6 +105,8 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 続けて、田中さんの確認（「比べ方と operator< の構造体から進めてください」）を受けて、`priority_queue`・`set` に `operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型を使えるようにした（ADR-036。ADR-034 の決定 6 の残り）。比べ方は利用者のコードなので、本物と同じ回数・同じ順に呼ぶ（`priority_queue` は ADR-034 のヒープの手順のまま、`set` は libstdc++ と同じ赤黒木の形を持つ `src/engine/rbtree.js`）。gdb と比べて、比べ方の関数の引数の値の列まで同じ。誤りは g++ と同じ文面（ライブラリの中の誤りは、利用者のプログラムの使った行で比べるようにテストの道具を広げた）。ラムダ式（`decltype`）・関数へのポインタ・フィールドのある比べ方の型は「まだ対応していません」。途中で、`pq.emplace(Node{3, 5})` を誤りと言っていたこと、`decltype`・`m[{1, 2}]` を構文エラーと言っていたことを直した。
 
 続けて、田中さんの確認（「ラムダ式の比べ方から進めてください」）を受けて、`priority_queue`・`set` の比べ方にラムダ式（`auto cmp = [](…) { … };` の `decltype(cmp)`）を使えるようにした（ADR-037。ADR-036 の決定 5 の残り）。`pq(cmp)`・`s(cmp)` とラムダ式を渡して作り、写すときは比べ方も写す。比べ方は ADR-036 と同じく本物と同じ回数・同じ順に呼び、`[&]` で外の `dist` を参照するダイクストラ法の書き方も g++ と同じ。ラムダ式を渡さずに作る誤りは g++ と同じ文面。ほかの `decltype`・`(cmp)` のほかの形・`mutable` のラムダ式は「まだ対応していません」。
+
+続けて、田中さんの確認（「イテレーターから進めてください」。台帳 XR-048 の C++ の分）を受けて、2 段に分けた 1 段目として、`vector`・`string`・`map`・`set` のイテレーターを変数に入れて使えるようにした（ADR-038）。`*it`・`++it`・`it + n`・`v.erase(it)`・`v.insert(it, x)`・`m.find(k)`・`<algorithm>` の `find`・`max_element`・`lower_bound` など。見せ方はポインタと同じ矢印（`map`・`set` も指す要素へ。`end()` は矢印なしの `v.end()`）。`end()` の要素を使う・`push_back`・`erase` で使えなくなったイテレーターを使うのは、`-D_GLIBCXX_DEBUG` と同じ文面の未定義動作として止める（領域の取り直しは libstdc++ と同じ容量の増え方で決める）。gdb との比較にイテレーターを足した（コンテナの何番目かで比べる）。2 段目（ADR-039）は、自分のクラスに `begin()`・`end()` を書いて範囲 for で回すこと。
 
 ## 5. C の MVP の範囲（Phase 2）
 

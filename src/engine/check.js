@@ -12,7 +12,7 @@
 import { CCompileError } from './errors.js';
 import {
   T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
-  promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
+  promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
   isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, userOrdered,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
@@ -1319,6 +1319,19 @@ class Checker {
       err.unsupported = true;
       throw err;
     }
+    // イテレーター（ADR-038）：同じコンテナの型のもの。iterator は const_iterator に入れられる（逆はできない）
+    if (isIter(to) || isIter(from)) {
+      if (isIter(to) && isIter(from) && sameType(to.cont, from.cont) && (to.isConst || !from.isConst)) return;
+      const say = `${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません`;
+      if (isIter(to) && isIter(from) && from.random && sameType(to.cont, from.cont)) {   // const_iterator → iterator：g++ はテンプレートの違うところだけを書く
+        throw this.error(say, at, `conversion from '__normal_iterator<const ${gppFull(from.to)}*,[...]>' to non-scalar type '__normal_iterator<${gppFull(to.to)}*,[...]>' requested`);
+      }
+      if (isIter(from) && !isIter(to) && !isStruct(to)) {
+        throw this.error(say, at, `cannot convert ${gppQuoted(from)} to '${gppTypeName(to)}'${{ init: ' in initialization', assign: ' in assignment', return: ' in return' }[what] ?? ''}`);
+      }
+      throw this.error(`${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません`, at,
+        `conversion from '${gppTypeName(from)}' to non-scalar type '${gppTypeName(to)}' requested`);
+    }
     // std::string（ADR-009 の追記 5a）：string・char *（文字列リテラル）から作れる。string からほかの型へは変換できない
     if (isExc(to) && isExc(from) && (from === to)) return;
     if (isVector(to) || isVector(from) || isMap(to) || isMap(from)) {
@@ -1597,12 +1610,20 @@ class Checker {
       if (!['at', 'front', 'back'].includes(m) || !this.readOnly(e.callee.object)) return null;
       return { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の${e.mapMethod ? ' map の値' : e.stringMethod ? '文字列の文字' : ' vector の要素'}` };
     }
+    if (e.type === 'UnaryExpression' && e.operator === '*' && e.iterDeref) {   // *it：set の要素・const_iterator の指す先（ADR-038）
+      const it = decay(e.argument.ctype);
+      return it.elemConst ? { what: 'location', name: `${this.sourceOf(e.argument)}.${gppTypeName(it)}::operator*()`, ja: `${this.sourceOf(e)} は ${it.cont.adapter === 'set' && !it.isConst ? 'set の要素（書き換えると並びの順が崩れるので const）' : 'const_iterator の指す先'}` } : null;
+    }
     if (e.type === 'UnaryExpression' && e.operator === '*') {   // *p（const int *p の指す先。ADR-026）
       return this.pointeeConst(e.argument) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const を指すポインタの先` } : null;
     }
     if (e.type !== 'MemberExpression') return null;
     if (e.computed && !e.vecIndex && !e.mapIndex && !e.stringIndex && isPointer(e.object.ctype) && !e.swapped) {   // p[i]（ADR-026）
       return this.pointeeConst(e.object) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const を指すポインタの先` } : null;
+    }
+    if (e.computed && e.iterIndex) {   // it[n]：const_iterator の指す先（ADR-038）
+      const it = decay(e.object.ctype);
+      return it.elemConst ? { what: 'location', name: `${this.sourceOf(e.object)}.${gppTypeName(it)}::operator[](${this.sourceOf(e.property)})`, ja: `${this.sourceOf(e)} は const_iterator の指す先` } : null;
     }
     if (e.computed && (e.vecIndex || e.stringIndex)) {   // v[i]・s[i]：const の vector・文字列の要素（ADR-025）
       return this.readOnly(e.object) ? { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の${e.stringIndex ? '文字列の文字' : ' vector の要素'}` } : null;
@@ -1620,7 +1641,8 @@ class Checker {
       return { what: 'member', name: `std::pair<const ${k}, ${v}>::first`, ja: `${this.sourceOf(e)} は map のキー` };
     }
     const name = cpp ? `${isPair(owner) ? gppFull(owner) : owner.tag}::${e.field.name}` : e.field.name;
-    const ro = e.arrow ? (e.object.type === 'ThisExpression' && this.fn?.constMethod) || this.pointeeConst(e.object) : !!this.readOnly(e.object);
+    const ro = e.iterArrow ? decay(e.object.ctype).elemConst   // it->x：set の要素・const_iterator の指す先（ADR-038）
+      : e.arrow ? (e.object.type === 'ThisExpression' && this.fn?.constMethod) || this.pointeeConst(e.object) : !!this.readOnly(e.object);
     return ro ? { member: true, name, ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const のオブジェクトのフィールド` } : null;
   }
 
@@ -1879,6 +1901,12 @@ class Checker {
             e.lvalue = true;
             return T.char;
           }
+          if (isRandomIter(a)) {   // it[n]（ADR-038。vector・string のイテレーター）
+            if (!isInteger(i)) throw this.error('イテレーターの添字は整数にします', e.property, "no match for 'operator[]'");
+            e.iterIndex = true;
+            e.lvalue = true;
+            return a.to;
+          }
           if (isInteger(a) && isPointer(i)) { [a, i] = [i, a]; e.swapped = true; }
           if (!isPointer(a)) throw this.error('[ ] は配列かポインタに付けます', e, 'subscripted value is neither array nor pointer nor vector');
           if (!isInteger(i)) throw this.error('配列の添字は整数にします', e.property, 'array subscript is not an integer');
@@ -1892,7 +1920,10 @@ class Checker {
         if (isStringType(st) || isVector(st) || isMap(st)) {
           throw this.error(`${e.property.name} は文字列のメソッドです。s.${e.property.name}() のように呼び出します`, e, `invalid use of non-static member function`);
         }
-        if (e.arrow) {
+        if (e.arrow && isIter(decay(st)) && isStruct(decay(st).to)) {   // it->first・it->x（ADR-038）
+          e.iterArrow = true;
+          st = decay(st).to;
+        } else if (e.arrow) {
           st = decay(st);
           if (!isPointer(st) || !isStruct(st.to)) throw this.error(`-> は構造体へのポインタに付けます（${typeName(st)} には付けられません）`, e, `invalid type argument of '->' (have '${typeName(st)}')`);
           st = st.to;
@@ -2019,6 +2050,11 @@ class Checker {
           if (oc) return oc;
           t = decay(e.argument.ctype);   // 型変換の演算子で数にしたとき（ADR-015）
         }
+        if (op === '*' && isIter(t)) {   // *it（ADR-038）：指す要素（set・const_iterator は const）
+          e.lvalue = true;
+          e.iterDeref = true;
+          return t.to;
+        }
         if (op === '*') {
           if (!isPointer(t)) throw this.error(`* はポインタに付けます（${typeName(t)} には付けられません）`, e, `invalid type argument of unary '*' (have '${typeName(t)}')`);
           if (isVoid(t.to)) throw this.error('void * のポインタの先は読めません（型を付けたポインタにします）', e, "dereferencing 'void *' pointer");
@@ -2039,6 +2075,7 @@ class Checker {
           const dummy = { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range };
           return this.operatorCall(e, e.operator, e.prefix ? [e.argument] : [e.argument, dummy]);
         }
+        if (isIter(t)) { e.iterUpdate = true; return t; }   // ++it・it--（ADR-038）
         if (!isArith(t) && !isPointer(t)) throw this.error(`${e.operator} は数かポインタの変数に付けます`, e, `wrong type argument to ${e.operator === '++' ? 'increment' : 'decrement'}`);
         return t;
       }
@@ -2118,6 +2155,7 @@ class Checker {
 
   binaryType(op, a, b, e) {
     if (isStringType(a) || isStringType(b)) return this.stringBinary(op, a, b, e);
+    if (isIter(a) || isIter(b)) return this.iterBinary(op, a, b, e);
     const bad = () => this.error(`${typeName(a)} と ${typeName(b)} には ${op} を使えません`, e,
       `invalid operands to binary ${op} (have '${typeName(a)}' and '${typeName(b)}')`);
     switch (op) {
@@ -2150,6 +2188,27 @@ class Checker {
         if ((op === '==' || op === '!=') && (isPointer(a) && isInteger(b) && isNullConstant(e.right) || isPointer(b) && isInteger(a) && isNullConstant(e.left))) return T.int;
         throw bad();
     }
+    throw bad();
+  }
+
+  /**
+   * イテレーターの 2 項演算（ADR-038）：vector・string のイテレーターは整数を足す・引く、イテレーターどうしの引き算（ptrdiff_t）・
+   * 比べる演算（ポインタと同じ。e.iterPtr）。map・set のイテレーターは == と != だけ（e.iterNode）。const_iterator と iterator は比べられる
+   */
+  iterBinary(op, a, b, e) {
+    const same = isIter(a) && isIter(b) && sameType(a.cont, b.cont);
+    const bad = () => this.error(`${typeName(a)} と ${typeName(b)} には ${op} を使えません`, e,
+      `no match for 'operator${op}' (operand types are ${gppQuoted(a)} and ${gppQuoted(b)})`);
+    if (['==', '!=', '<', '>', '<=', '>='].includes(op)) {
+      if (!same || (!a.random && op !== '==' && op !== '!=')) throw bad();
+      if (a.random) e.iterPtr = true; else e.iterNode = true;
+      return T.int;
+    }
+    if (!(isRandomIter(a) || isRandomIter(b))) throw bad();
+    if (op === '+' && isRandomIter(a) && isInteger(b)) { e.iterPtr = true; return a; }
+    if (op === '+' && isInteger(a) && isRandomIter(b)) { e.iterPtr = true; return b; }
+    if (op === '-' && isRandomIter(a) && isInteger(b)) { e.iterPtr = true; return a; }
+    if (op === '-' && same) { e.iterPtr = true; return T.long; }
     throw bad();
   }
 
@@ -2188,14 +2247,12 @@ class Checker {
     }
     const [x, y] = e.arguments;
     const tx = this.rvalue(x), ty = this.rvalue(y);
-    const isIt = (a, m) => a.type === 'CallExpression' && a.vectorMethod === m;
-    let elem;
-    if (tx === T.iter && ty === T.iter) {
-      if (!isIt(x, 'begin') || !isIt(y, 'end') || !sameNode(x.callee.object, y.callee.object)) {
-        throw this.error(`${name} の範囲は v.begin(), v.end() と、同じ vector で書きます`, e, `${name} range must be v.begin(), v.end() of the same vector`);
-      }
-      elem = x.callee.object.ctype.of;
-      e.rangeKind = 'vector';
+    let elem, constIter = false;
+    if (isRandomIter(tx) && isRandomIter(ty) && sameType(tx.cont, ty.cont)) {   // vector・string のイテレーターの範囲（ADR-038。値はポインタと同じ）
+      elem = tx.to;
+      e.rangeKind = 'pointer';
+      constIter = tx.isConst || ty.isConst;
+      if (tx.cont === T.string && e.arguments.length === 3) throw this.unsupportedError(`文字列の ${name} に比べ方の関数を渡すこと`, e, `std::${name} of a std::string with a comparison`);
     } else if (isPointer(tx) && isPointer(ty) && sameType(tx, ty)) {
       elem = tx.to;
       e.rangeKind = 'pointer';
@@ -2203,11 +2260,13 @@ class Checker {
       throw this.error(`${name} の範囲が正しくありません`, e, `no matching function for call to '${name}(${gppTypeName(tx)}, ${gppTypeName(ty)})'`);
     }
     // const の vector・配列は並べ替えられない（ADR-025）。g++ はライブラリの中の書き換えで止める（文面はライブラリの中の式）
-    if (this.readOnly(e.rangeKind === 'vector' ? x.callee.object : x)) {
+    // vector の const_iterator（const の vector の begin()・cbegin()。ADR-038）も同じ
+    if (constIter || (!isIter(tx) && this.readOnly(x))) {
       const g = gppTypeName(elem);
-      throw this.error(`${this.sourceOf(e.rangeKind === 'vector' ? x.callee.object : x)} は const なので、${name} で要素を並べ替えることはできません`, e,
+      const owner = x.type === 'CallExpression' && (x.vectorMethod || x.stringMethod) ? x.callee.object : x;
+      throw this.error(`${this.sourceOf(owner)} は const なので、${name} で要素を並べ替えることはできません`, e,
         name === 'reverse' ? `no matching function for call to 'swap(const ${g}&, const ${g}&)'`
-          : `assignment of read-only location '${e.rangeKind === 'vector' ? `__first.${close(`__gnu_cxx::__normal_iterator<const ${gppFull(elem)}*, ${gppFull(x.callee.object.ctype)}`)}::operator*()` : '* __first'}'`);
+          : `assignment of read-only location '${constIter ? `__first.${gppTypeName(tx)}::operator*()` : '* __first'}'`);
     }
     if (e.arguments.length === 3) this.comparator(e, e.arguments[2], elem);
     else if (name === 'sort' && isStruct(elem) && elem.cls && this.lessOperator(e, elem)) { /* operator< で比べる（Phase 7c） */ }
@@ -2328,9 +2387,7 @@ class Checker {
     const t = this.expr(d.init);
     const fnRef = d.init.type === 'UnaryExpression' && d.init.operator === '&' ? d.init.argument : d.init;
     if (fnRef.overloadSet) throw this.error(`多重定義した関数 ${fnRef.name} は、auto では型が決まりません（関数へのポインタの型を書きます）`, d.init, `unable to deduce 'auto' from '${this.sourceOf(d.init)}'`);
-    // auto it = v.begin();：イテレーターを変数に入れることはまだ（sort(v.begin(), v.end()) の引数としては使える。ADR-030）
-    if (t === T.iter) throw this.unsupportedError('イテレーターを変数に入れること', d, 'storing an iterator in a variable');
-    d.ctype = isRef(d.ctype) ? ref(t, d.ctype.isConst) : decay(t);
+    d.ctype = isRef(d.ctype) ? ref(t, d.ctype.isConst) : isIter(t) ? iterType(t.cont, t.isConst) : decay(t);   // auto は名前を落とす（g++ の文面。ADR-038）
   }
 
   /**
@@ -2384,7 +2441,20 @@ class Checker {
   /** map のメソッド（m.size()・m.count(k)・m.at(k) など。ADR-009 の追記 5c） */
   mapMethod(e, mt) {
     const name = e.callee.property.name;
+    const ro = !!this.readOnly(e.callee.object);
+    // イテレーター（ADR-038）：begin・end・find・lower_bound・upper_bound。m.erase(it) は次の要素のイテレーターを返す
+    if (name === 'erase' && e.arguments.length === 1 && !isBrace(e.arguments[0]) && isIter(this.rvalue(e.arguments[0])) && sameType(decay(e.arguments[0].ctype).cont, mt)) {
+      if (ro) throw this.discardsError(e.callee.object, name, e);
+      this.convertible(e.arguments[0], iterType(mt, true), e.arguments[0], 'arg');
+      e.mapMethod = 'eraseIter';
+      return iterType(mt, false, true);
+    }
+    const iterSigs = {
+      begin: [[], iterType(mt, ro, true)], end: [[], iterType(mt, ro, true)], cbegin: [[], iterType(mt, true, true)], cend: [[], iterType(mt, true, true)],
+      find: [[mt.key], iterType(mt, ro, true)], lower_bound: [[mt.key], iterType(mt, ro, true)], upper_bound: [[mt.key], iterType(mt, ro, true)],
+    };
     const sigs = {
+      ...iterSigs,
       size: [[], T.ulong], empty: [[], T.bool], clear: [[], T.void], count: [[mt.key], T.ulong], erase: [[mt.key], T.ulong],
       at: [[mt.key], mt.val, true],
     };
@@ -2414,8 +2484,20 @@ class Checker {
       queue: { push: [[elem], T.void], pop: [[], T.void], front: [[], elem, true], back: [[], elem, true] },
       stack: { push: [[elem], T.void], pop: [[], T.void], top: [[], elem, true] },
       priority_queue: { push: [[elem], T.void], pop: [[], T.void], top: [[], elem, true] },   // top は const の参照（readOnly）
-      set: { insert: [[elem], T.void], erase: [[elem], T.ulong], count: [[elem], T.ulong], clear: [[], T.void] },
+      set: {
+        insert: [[elem], T.void], erase: [[elem], T.ulong], count: [[elem], T.ulong], clear: [[], T.void],
+        // イテレーター（ADR-038）：set のイテレーターの指す要素はいつも const
+        begin: [[], iterType(t, !!this.readOnly(e.callee.object), true)], end: [[], iterType(t, !!this.readOnly(e.callee.object), true)],
+        cbegin: [[], iterType(t, true, true)], cend: [[], iterType(t, true, true)],
+        find: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)], lower_bound: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)], upper_bound: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)],
+      },
     }[A];
+    if (A === 'set' && name === 'erase' && e.arguments.length === 1 && !isBrace(e.arguments[0]) && isIter(this.rvalue(e.arguments[0])) && sameType(decay(e.arguments[0].ctype).cont, t)) {   // s.erase(it)（ADR-038）
+      if (this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);
+      this.convertible(e.arguments[0], iterType(t, true), e.arguments[0], 'arg');
+      e.adapterMethod = 'eraseIter';
+      return iterType(t, false, true);
+    }
     Object.assign(sigs, { size: [[], T.ulong], empty: [[], T.bool] });
     const real = {   // 本物にあるメンバー関数（C++17）
       queue: ['swap', 'emplace'], stack: ['swap', 'emplace'], priority_queue: ['swap', 'emplace'],
@@ -2463,7 +2545,7 @@ class Checker {
       }
     });
     // 比べ方を使うメソッド（g++ はここで比べ方を確かめる。ADR-036）
-    if ((A === 'priority_queue' && (name === 'push' || name === 'pop')) || (A === 'set' && ['insert', 'erase', 'count'].includes(name))) e.userCompare = this.userCompare(t, e);
+    if ((A === 'priority_queue' && (name === 'push' || name === 'pop')) || (A === 'set' && ['insert', 'erase', 'count', 'find', 'lower_bound', 'upper_bound'].includes(name))) e.userCompare = this.userCompare(t, e);
     e.adapterMethod = name;
     if (lvalue) e.lvalue = true;
     return ret;
@@ -2567,14 +2649,10 @@ class Checker {
     if (args.length && (ct && sameType(decay(this.rvalue(args.at(-1))), ct) || decay(this.rvalue(args.at(-1)))?.kind === 'cmp')) {
       throw this.unsupportedError(`比べ方のオブジェクトを渡して ${t.adapter} を作ること（${typeName(t)} の変数は、( ) を書かずに宣言します）`, at, `constructing std::${t.adapter} with a comparison object`);
     }
-    const isIt = (a, m) => a.type === 'CallExpression' && a.vectorMethod === m;
-    if (args.length === 2 && (t.adapter === 'set' || t.adapter === 'priority_queue') && this.rvalue(args[0]) === T.iter && this.rvalue(args[1]) === T.iter) {
-      if (!isIt(args[0], 'begin') || !isIt(args[1], 'end') || !sameNode(args[0].callee.object, args[1].callee.object)) {
-        throw this.unsupportedError(`同じ vector の v.begin(), v.end() のほかの範囲から ${t.adapter} を作ること`, at, `constructing std::${t.adapter} from a range other than v.begin(), v.end()`);
-      }
-      const from = args[0].callee.object;
-      if (!sameType(from.ctype.of, t.of)) throw this.unsupportedError(`要素の型の違う vector（${typeName(from.ctype)}）から ${typeName(t)} を作ること`, at, `constructing '${gppTypeName(t)}' from '${gppTypeName(from.ctype)}'`);
-      return { kind: 'range', from, compare: this.userCompare(t, at) };
+    const t0 = args.length === 2 ? this.rvalue(args[0]) : null, t1 = args.length === 2 ? this.rvalue(args[1]) : null;
+    if ((t.adapter === 'set' || t.adapter === 'priority_queue') && isRandomIter(t0) && isRandomIter(t1) && t0.cont !== T.string && sameType(t0.cont, t1.cont)) {   // (first, last)：vector のイテレーターの範囲（ADR-038）
+      if (!sameType(t0.to, t.of)) throw this.unsupportedError(`要素の型の違う vector（${typeName(t0.cont)}）から ${typeName(t)} を作ること`, at, `constructing '${gppTypeName(t)}' from '${gppTypeName(t0.cont)}'`);
+      return { kind: 'range', first: args[0], last: args[1], compare: this.userCompare(t, at) };
     }
     throw this.error(`${t.adapter} の ( ) には、写す元の ${t.adapter}${t.adapter === 'set' || t.adapter === 'priority_queue' ? ' か、範囲（v.begin(), v.end()）' : ''}を書きます`, at,
       `no matching function for call to '${gppTypeName(t)}::${t.adapter}(${args.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`);
@@ -2607,9 +2685,12 @@ class Checker {
     const sigs = {
       size: [[], T.ulong], empty: [[], T.bool], push_back: [[elem], T.void], pop_back: [[], T.void], clear: [[], T.void],
       front: [[], elem, true], back: [[], elem, true], at: [[T.ulong], elem, true], resize: [[T.ulong, elem], T.void, false, 1],
-      begin: [[], T.iter], end: [[], T.iter],
+      begin: [[], iterType(vt, !!this.readOnly(e.callee.object), true)], end: [[], iterType(vt, !!this.readOnly(e.callee.object), true)],
+      cbegin: [[], iterType(vt, true, true)], cend: [[], iterType(vt, true, true)],   // ADR-038
+      reserve: [[T.ulong], T.void], capacity: [[], T.ulong],   // 容量（libstdc++ と同じ増え方。ADR-038）
     };
     if (name === 'emplace_back') return this.emplaceBack(e, vt);   // ADR-033
+    if (name === 'erase' || name === 'insert') return this.vectorEdit(e, vt);   // ADR-038
     const sig = sigs[name];
     if (!sig) {
       const err = this.error(`vector のメソッド ${name} は、まだ対応していません`, e, `the std::vector member function '${name}' is not supported yet`);
@@ -2617,7 +2698,7 @@ class Checker {
       throw err;
     }
     const [params, ret, lvalue, min = params.length] = sig;
-    if (['push_back', 'pop_back', 'clear', 'resize'].includes(name) && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
+    if (['push_back', 'pop_back', 'clear', 'resize', 'reserve'].includes(name) && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
     if (e.arguments.length < min || e.arguments.length > params.length) {
       throw this.error(`v.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(vt)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
     }
@@ -2625,6 +2706,35 @@ class Checker {
     e.vectorMethod = name;
     if (lvalue) e.lvalue = true;
     return ret;
+  }
+
+  /**
+   * v.erase(it)・v.erase(first, last)・v.insert(it, x)・v.insert(it, n, x)（ADR-038）。位置は iterator か const_iterator。
+   * 戻り値は iterator。ほかの形（insert(it, first, last)・insert(it, {…})）はまだ
+   */
+  vectorEdit(e, vt) {
+    const name = e.callee.property.name;
+    const args = e.arguments;
+    const ct = iterType(vt, true);
+    if (this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);
+    const sig = () => `no matching function for call to '${gppTypeName(vt)}::${name}(${args.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`;
+    if (!args.length || args.length > (name === 'erase' ? 2 : 3)) throw this.error(`v.${name} の引数の数が合いません`, e, sig());
+    const isPos = (a) => { const t = this.rvalue(a); return isIter(t) && sameType(t.cont, vt); };
+    if (!isPos(args[0])) throw this.error(`v.${name} の 1 つ目には、この vector の位置（v.begin() + 1 などのイテレーター）を渡します`, args[0], sig());
+    if (name === 'erase') {
+      if (args[1] && !isPos(args[1])) throw this.error('v.erase の範囲は、2 つのイテレーターで書きます', args[1], sig());
+    } else {
+      if (args.length === 1) throw this.error('v.insert には、位置と入れる値を渡します', e, sig());
+      if (args.length === 3 && isIter(this.rvalue(args[1]))) throw this.unsupportedError('v.insert(位置, first, last)（範囲を入れること）', e, 'std::vector::insert with an iterator range');
+      if (args.length === 3) this.convertible(args[1], T.ulong, args[1], 'arg', { index: 2, fn: name });
+      const x = args[args.length - 1];
+      if (x.type === 'ArrayExpression' || x.initList) throw this.unsupportedError('v.insert(位置, { … })', e, 'std::vector::insert with an initializer list');
+      this.braceExpr(x, vt.of);
+      this.initializer(x, vt.of, e);
+    }
+    args.slice(0, name === 'erase' ? args.length : 1).forEach(a => this.convertible(a, ct, a, 'arg'));
+    e.vectorMethod = name;
+    return iterType(vt, false, true);
   }
 
   /** std::string の演算（+ でつなぐ・比べる。ADR-009 の追記 5a） */
@@ -2640,6 +2750,11 @@ class Checker {
   /** std::string のメソッド（s.size()・s.substr(1, 2) など。ADR-009 の追記 5a） */
   stringMethod(e) {
     const name = e.callee.property.name;
+    if (['begin', 'end', 'cbegin', 'cend'].includes(name)) {   // s.begin()・s.end()（ADR-038。const の文字列・cbegin は const_iterator）
+      if (e.arguments.length) throw this.error(`s.${name} の引数の数が合いません`, e, `no matching function for call to 'std::__cxx11::basic_string<char>::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+      e.stringMethod = name;
+      return iterType(T.string, name.startsWith('c') || !!this.readOnly(e.callee.object), true);
+    }
     const m = STRING_METHODS[name];
     if (!m) {
       const err = this.error(`文字列のメソッド ${name} は、まだ対応していません`, e, `the std::string member function '${name}' is not supported yet`);
@@ -2678,6 +2793,8 @@ class Checker {
     if (name === 'make_pair' && (e.callee.std || this.ast.usingStd)) return this.makePair(e);
     if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
     if (f.params[0] === 'range') return this.rangeFunc(e, name);
+    if (f.params[0] === 'algo') return this.algoFunc(e, name, f.ret);
+    if (f.params[0] === 'iterfn') return this.iterFunc(e, name, f.ret);
     if (f.params[0] === 'same' || f.params[0] === 'lvalue-same') {
       if (e.arguments.length !== 2) throw this.error(`${name} には値を 2 つ渡します`, e, `no matching function for call to '${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
       const [a, b] = e.arguments.map(x => (f.params[0] === 'same' ? this.rvalue(x) : this.expr(x)));
@@ -2708,11 +2825,70 @@ class Checker {
     return f.ret;
   }
 
+  /**
+   * 範囲を調べる <algorithm> の関数（ADR-038）：find(first, last, x)・count・lower_bound・upper_bound・binary_search・
+   * max_element(first, last)・min_element。範囲は同じ型の vector・string のイテレーターか、同じ型のポインタ。
+   * 比べるのは数・文字列・pair（sort と同じ。構造体の operator== などはまだ）
+   */
+  algoFunc(e, name, ret) {
+    const two = name === 'max_element' || name === 'min_element';
+    const args = e.arguments;
+    if (two && args.length === 3) throw this.unsupportedError(`${name} に比べ方の関数を渡すこと`, e, `std::${name} with a comparison`);
+    if (args.length !== (two ? 2 : 3)) {
+      throw this.error(`${name} には範囲（v.begin(), v.end()）${two ? '' : 'と値'}を渡します`, e, `no matching function for call to '${name}(${args.map(a => gppArg(this.rvalue(a))).join(', ')})'`);
+    }
+    const tx = this.rvalue(args[0]), ty = this.rvalue(args[1]);
+    if (!((isRandomIter(tx) || isPointer(tx)) && sameType(tx, ty) && (!isIter(tx) || tx.isConst === ty.isConst))) {
+      throw this.error(`${name} の範囲は、同じ vector・文字列の 2 つのイテレーターか、同じ配列の 2 つのポインタで書きます`, e,
+        `no matching function for call to '${name}(${args.map(a => gppArg(this.rvalue(a))).join(', ')})'`);
+    }
+    const elem = tx.to;
+    const ok = (t) => isArith(t) || isStringType(t) || pairComparable(t);
+    if (!ok(elem)) throw this.unsupportedError(`${typeName(elem)} の要素の範囲の ${name}（比べられるのは数・文字列・pair）`, e, `std::${name} over elements of type '${gppTypeName(elem)}'`);
+    if (!two) {
+      const vt = this.rvalue(args[2]);
+      if (isArith(elem) && isArith(vt)) e.cmpType = usualArith(elem, vt);
+      else if (isStringType(elem) && (isStringType(vt) || strLike(vt))) e.cmpType = null;
+      else if (isPair(elem) && sameType(elem, vt)) e.cmpType = null;
+      // g++ の誤りはライブラリの中（利用者の使った行）。数とポインタ（"x"）は比べる演算の誤り、ほかは operator の誤り
+      else if (isArith(elem) && isPointer(decay(vt))) throw this.error(`${name} の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], 'ISO C++ forbids comparison between pointer and integer [-fpermissive]');
+      else throw this.error(`${name} の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], `no match for 'operator${name === 'find' || name === 'count' ? '==' : '<'}' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(vt)}')`);
+    }
+    e.callee.cppFunc = name;
+    e.callee.ctype = func(ret ?? tx, []);
+    e.elemType = elem;
+    return ret ?? tx;
+  }
+
+  /** <iterator> の distance(first, last)・next(it, n)・prev(it, n)・advance(it, n)（ADR-038）。map・set のイテレーターも使える */
+  iterFunc(e, name, ret) {
+    const args = e.arguments;
+    const t = args.length ? this.rvalue(args[0]) : null;
+    const bad = () => this.error(`${name} の引数が合いません`, e, `no matching function for call to '${name}(${args.map(a => gppArg(this.rvalue(a))).join(', ')})'`);
+    if (!(isIter(t) || isPointer(t))) throw bad();
+    if (name === 'distance') {
+      if (args.length !== 2 || !sameType(t, this.rvalue(args[1])) || (isIter(t) && t.isConst !== this.rvalue(args[1]).isConst)) throw bad();
+    } else {
+      if (args.length < (name === 'advance' ? 2 : 1) || args.length > 2) throw bad();
+      if (args[1]) this.convertible(args[1], T.long, args[1], 'arg', { index: 2, fn: name });
+      if (name === 'advance') {
+        // g++：右辺値は呼べる advance がない、const のイテレーターはライブラリの中（利用者の使った行）で ++ が const を外すと言う
+        if (!args[0].lvalue) throw this.error('advance には、動かすイテレーターの変数を渡します', args[0], `no matching function for call to 'advance(${gppArg(t)}, ${gppArg(decay(args[1].ctype))})'`);
+        if (this.readOnly(args[0])) throw this.error(`${this.sourceOf(args[0])} は const なので、advance で動かすことはできません`, args[0], `passing 'const ${gppTypeName(t)}' as 'this' argument discards qualifiers [-fpermissive]`);
+      }
+    }
+    e.callee.cppFunc = name;
+    e.callee.ctype = func(ret ?? t, []);
+    return ret ?? t;
+  }
+
   /** C++ の標準ライブラリの名前（cout・cin・cerr・endl）。using namespace std; か std:: が要る（ADR-009） */
   stdName(e) {
     const STREAMS = { cout: T.ostream, cerr: T.ostream, cin: T.istream, endl: T.manip };
     if (!(e.name in STREAMS)) {
-      if (e.std) throw this.error(`std::${e.name} は標準ライブラリにありません（まだ対応していません）`, e, `'${e.name}' is not a member of 'std'`);
+      // 本物にある関数（std::find_if など）は、呼び出しの所で「まだ対応していません」と言う（「std にない」と言わない）
+      const real = UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || STD_CPP.has(e.name)));
+      if (e.std && !real) throw this.error(`std::${e.name} は標準ライブラリにありません（まだ対応していません）`, e, `'${e.name}' is not a member of 'std'`);
       return null;
     }
     if (!e.std && !this.ast.usingStd) {
@@ -2993,6 +3169,12 @@ const CPP_FUNCS = {
   // <algorithm>（ADR-009 の追記 5c）：範囲は v.begin(), v.end() か、配列の a, a + n
   sort: { params: ['range'], ret: T.void },
   reverse: { params: ['range'], ret: T.void },
+  // 範囲を調べる関数（ADR-038）：範囲は vector・string のイテレーターか、配列のポインタ。戻り値はイテレーター（count は数、binary_search は真偽）
+  find: { params: ['algo'], ret: null }, count: { params: ['algo'], ret: T.long }, binary_search: { params: ['algo'], ret: T.bool },
+  lower_bound: { params: ['algo'], ret: null }, upper_bound: { params: ['algo'], ret: null },
+  max_element: { params: ['algo'], ret: null }, min_element: { params: ['algo'], ret: null },
+  // <iterator>（ADR-038）
+  distance: { params: ['iterfn'], ret: T.long }, next: { params: ['iterfn'], ret: null }, prev: { params: ['iterfn'], ret: null }, advance: { params: ['iterfn'], ret: T.void },
   max: { params: ['same', 'same'], ret: null },
   min: { params: ['same', 'same'], ret: null },
   swap: { params: ['lvalue-same', 'lvalue-same'], ret: T.void },
@@ -3075,6 +3257,7 @@ function convRank(a, p) {
 /** g++ の診断の型の書き方（int*・const char*。ポインタの * の前に空白を置かない） */
 export function gppTypeName(t) {
   if (isStringType(t)) return 'std::string';
+  if (isIter(t)) return gppIterImpl(t);   // ADR-038
   if (t?.kind === 'lambda') return lambdaGpp(t.lambda);   // decltype(cmp)（ADR-037）
   if (isAdapter(t)) return gppAdapter(t, gppTypeName);   // ADR-034
   if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
@@ -3082,6 +3265,33 @@ export function gppTypeName(t) {
   if (isPair(t)) return `std::pair<${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
   return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool');
+}
+
+/**
+ * g++ の診断の、イテレーターの中身の型（ADR-038）：__gnu_cxx::__normal_iterator<const int*, std::vector<int> >・
+ * std::_Rb_tree_const_iterator<int>（set はいつも const）・std::_Rb_tree_iterator<std::pair<const K, V> >
+ */
+function gppIterImpl(t) {
+  if (t.random) return close(`__gnu_cxx::__normal_iterator<${t.isConst ? 'const ' : ''}${gppFull(t.to)}*, ${gppFull(t.cont)}`);
+  const pair = isMap(t.cont) ? close(`std::pair<const ${gppFull(t.cont.key)}, ${gppFull(t.cont.val)}`) : gppFull(t.to);
+  return close(`std::_Rb_tree_${t.elemConst ? 'const_' : ''}iterator<${pair}`);
+}
+
+/** g++ の診断の、イテレーターの型の名前（'std::vector<int>::iterator'。map・set は {aka …} 付き。cannot convert の文面。ADR-038） */
+function iterTypedefQuoted(t) {
+  const n = `${gppFull(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}`;
+  if (t.random) return `'${n}'`;
+  const K = isMap(t.cont) ? gppFull(t.cont.key) : gppFull(t.cont.of);
+  const V = isMap(t.cont) ? close(`std::pair<const ${K}, ${gppFull(t.cont.val)}`) : K;
+  const sel = isMap(t.cont) ? close(`std::_Select1st<${V}`) : close(`std::_Identity<${K}`);
+  const cmp = isMap(t.cont) || t.cont.cmp === 'less' ? close(`std::less<${K}`) : typeof t.cont.cmp === 'string' ? close(`std::${t.cont.cmp}<${K}`) : gppFull(t.cont.cmp);
+  return `'${n}' {aka '${close(`std::_Rb_tree<${K}, ${V}, ${sel}, ${cmp}, ${close(`std::allocator<${V}`)}`)}::${t.elemConst ? 'const_iterator' : 'iterator'}'}`;
+}
+
+/** g++ の診断の、関数の引数の並びの型（名前で書いたイテレーターは std::vector<int>::iterator。ADR-038） */
+function gppArg(t) {
+  t = decay(t);
+  return isIter(t) && t.named ? `${gppFull(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}` : gppTypeName(t);
 }
 
 /** ポインタと整数の間の変換か（g++ は -fpermissive の候補にし、push(const char [2]) のように名前だけで書く。ADR-034） */
@@ -3129,8 +3339,12 @@ function close(s) {
 
 /** g++ の診断の、引用符で囲んだ型（std::string は 'std::string' {aka 'std::__cxx11::basic_string<char>'}） */
 export function gppQuoted(t) {
+  if (isIter(t) && t.named) return iterTypedefQuoted(t);   // ADR-038
   return isStringType(t) ? "'std::string' {aka 'std::__cxx11::basic_string<char>'}" : `'${gppTypeName(t)}'`;
 }
+
+/** 式の中の { … }（s.erase({3, 1}) の引数。型は使う所で決まるので、先に式として読まない。ADR-033） */
+const isBrace = (e) => e?.type === 'ArrayExpression' || !!e?.initList;
 
 /** ヌルポインタの定数（0・NULL）か */
 export function isNullConstant(e) {

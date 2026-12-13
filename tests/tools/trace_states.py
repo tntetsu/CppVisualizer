@@ -58,11 +58,89 @@ STD_EXCEPTIONS = {f'std::{n}' for n in ('exception', 'logic_error', 'runtime_err
                                          'domain_error', 'overflow_error', 'underflow_error', 'range_error')}
 
 
+def containers():
+    """いまのフレームと呼び出し元のフレームの変数（引数を含む）の vector・string・map・set（参照は先をたどる）。イテレーターの位置を求めるのに使う"""
+    out = []
+    try:
+        frame = gdb.selected_frame()
+    except RuntimeError:
+        return out
+    while frame is not None:
+        try:
+            block = frame.block()
+        except RuntimeError:
+            block = None
+        while block is not None and not block.is_global:
+            for sym in block:
+                if not (sym.is_variable or sym.is_argument):
+                    continue
+                try:
+                    x = sym.value(frame)
+                    if x.type.strip_typedefs().code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):
+                        x = x.referenced_value()
+                    n = str(x.type.strip_typedefs().unqualified())
+                    if re.match(r'std::(vector|__cxx11::basic_string|map|set)<', n):
+                        out.append(x)
+                except (gdb.error, gdb.MemoryError, RuntimeError):
+                    pass
+            block = block.superblock
+        frame = frame.older()
+    return out
+
+
+def iter_repr(v):
+    """イテレーター（ADR-038）：いまのフレームのコンテナの何番目を指すか（<it+2>。end() は要素の数）。見つからなければ <it>（map・set は消された要素として <it?>）"""
+    n = str(v.type.strip_typedefs().unqualified())
+    try:
+        if n.startswith('__gnu_cxx::__normal_iterator<'):
+            cur = int(v['_M_current'])
+            for c in containers():
+                cn = str(c.type.strip_typedefs().unqualified())
+                if cn.startswith('std::vector<'):
+                    start, finish = c['_M_impl']['_M_start'], c['_M_impl']['_M_finish']
+                    size = start.dereference().type.sizeof or 1
+                    if int(start) <= cur <= int(finish) and int(start) != 0:
+                        return '<it+%d>' % ((cur - int(start)) // size)
+                elif cn.startswith('std::__cxx11::basic_string<'):
+                    p = int(c['_M_dataplus']['_M_p'])
+                    if p <= cur <= p + int(c['_M_string_length']):
+                        return '<it+%d>' % (cur - p)
+            return '<it>'
+        node = int(v['_M_node'])
+        for c in containers():
+            cn = str(c.type.strip_typedefs().unqualified())
+            if not re.match(r'std::(map|set)<', cn):
+                continue
+            header = c['_M_t']['_M_impl']['_M_header']
+            if int(header.address) == node:
+                return '<it+%d>' % int(c['_M_t']['_M_impl']['_M_node_count'])
+            x, i = header['_M_left'], 0   # 中順の最初（いちばん左）から _Rb_tree_increment で進める
+            for _ in range(int(c['_M_t']['_M_impl']['_M_node_count'])):
+                if int(x) == node:
+                    return '<it+%d>' % i
+                if int(x['_M_right']) != 0:
+                    x = x['_M_right']
+                    while int(x['_M_left']) != 0:
+                        x = x['_M_left']
+                else:
+                    y = x['_M_parent']
+                    while int(x) == int(y['_M_right']):
+                        x, y = y, y['_M_parent']
+                    if int(x['_M_right']) != int(y):
+                        x = y
+                i += 1
+        return '<it?>'   # どの木にもない＝消された要素を指す（エンジンも <it?>）
+    except (gdb.error, gdb.MemoryError):
+        return '<it>'
+
+
 def srepr(v, depth=0):
     t = v.type.strip_typedefs()
     code = t.code
     if code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):   # C++ の参照：参照先の値（ADR-009）。構造化束縛の宣言で pair を分けた名前は && の参照（ADR-035）
         return srepr(v.referenced_value(), depth)
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'(__gnu_cxx::__normal_iterator|std::_Rb_tree_(const_)?iterator)<', str(t.unqualified())):   # イテレーター（ADR-038）
+        return '?' if is_pattern(v) else iter_repr(v)
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::vector<'):   # std::vector：要素を [1, 2]（ADR-009 の追記 5c）
         if is_pattern(v):
             return '?'

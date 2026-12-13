@@ -117,8 +117,9 @@ test('まだ対応していない：std::string のメソッド（insert など�
 
 test('まだ対応していない：vector・map のメソッド、greater<int>()、map のキーの型', () => {
   const v = (body, pre = '') => `#include <vector>\n#include <map>\n#include <algorithm>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
-  assert.match(unsupported(v('    vector<int> a = {1};\n    a.insert(a.begin(), 2);')).message, /vector のメソッド insert は、まだ対応していません/);
-  assert.match(unsupported(v('    map<int, int> m;\n    m.find(1);')).message, /map のメソッド find は、まだ対応していません/);
+  // a.insert(a.begin(), 2)・m.find(1) は ADR-038 で動くようにした
+  assert.match(unsupported(v('    vector<int> a = {1};\n    a.insert(a.begin(), {1, 2});')).message, /v\.insert\(位置, \{ … \}\) はまだ対応していません/);
+  assert.match(unsupported(v('    map<int, int> m;\n    m.equal_range(1);')).message, /map のメソッド equal_range は、まだ対応していません/);
   assert.match(unsupported(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), greater<int>());')).message, /テンプレート greater<…> はまだ対応していません/);
   assert.match(unsupported(v('    map<vector<int>, int> m;')).message, /map のキーにできるのは数と文字列です/);
 });
@@ -126,7 +127,8 @@ test('まだ対応していない：vector・map のメソッド、greater<int>(
 test('vector・sort の使い方の誤り：日本語の説明で止める（g++ のテンプレートの長い文面とは比べない）', () => {
   const v = (body, pre = '') => `#include <vector>\n#include <algorithm>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
   const err = (src) => { try { runC(src, { lang: 'cpp' }); } catch (e) { return e; } assert.fail('止まらなかった'); };
-  assert.match(err(v('    vector<int> a = {1}, b = {2};\n    sort(a.begin(), b.end());')).message, /同じ vector で書きます/);
+  // 別々の vector の begin()・end()：g++ は通すので、実行時に止める（-D_GLIBCXX_DEBUG と同じ。ADR-038）
+  assert.match(err(v('    vector<int> a = {1}, b = {2};\n    sort(a.begin(), b.end());')).message, /別々のコンテナのイテレーター/);
   assert.match(err(v('    vector<int> a = {1};\n    int x = 1;\n    sort(a.begin(), &x);')).message, /範囲が正しくありません/);
   assert.match(err(v('    vector<P> a;\n    sort(a.begin(), a.end());', 'struct P {\n    int x;\n};')).message, /sort で並べられるのは数と文字列です/);
   assert.match(err(v('    vector<int> a(1, 2, 3);')).message, /要素の数（と、入れる値）を書きます/);

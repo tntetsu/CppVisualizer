@@ -108,14 +108,37 @@ const cppCases = [
   ['捕まえられなかった throw', cpp('    throw 3;'), 'uncaught', 6],
   ['new で確保していないものの delete', cpp('    int x = 1;\n    delete &x;'), 'bad-free', 7],
   ['終わった関数の変数への参照', cpp('    int *p = f();\n    int &r = *p;\n    cout << r << endl;', 'int *f() {\n    int x = 5;\n    return &x;\n}'), 'dangling', 10],
+  // イテレーター（ADR-038）：end() の参照・範囲の外・使えなくなったイテレーター・別々のコンテナ
+  ['end() のイテレーターの参照（ADR-038）', cpp('    vector<int> v = {1, 2};\n    auto it = v.end();\n    cout << *it << endl;', '#include <vector>'), 'out-of-bounds', 8, /end\(\) の位置のイテレーター/],
+  ['end() のイテレーターを進める（ADR-038）', cpp('    vector<int> v = {1};\n    auto it = v.end();\n    ++it;', '#include <vector>'), 'out-of-bounds', 8],
+  ['begin() のイテレーターを戻す（ADR-038）', cpp('    vector<int> v = {1};\n    auto it = v.begin();\n    --it;', '#include <vector>'), 'out-of-bounds', 8],
+  ['範囲の外へ動かす（ADR-038）', cpp('    vector<int> v = {1, 2};\n    auto it = v.begin() + 5;', '#include <vector>'), 'out-of-bounds', 7],
+  ['push_back で領域を取り直したあとのイテレーター（ADR-038）', cpp('    vector<int> v = {1};\n    auto it = v.begin();\n    v.push_back(2);\n    cout << *it << endl;', '#include <vector>'), 'dangling', 9],
+  ['erase で消した位置より後のイテレーター（ADR-038）', cpp('    vector<int> v = {1, 2, 3};\n    auto it = v.begin() + 2;\n    v.erase(v.begin());\n    cout << *it << endl;', '#include <vector>'), 'dangling', 9],
+  ['erase したイテレーターをそのまま進める（ADR-038）', cpp('    vector<int> v = {1, 2, 3};\n    for (auto it = v.begin(); it != v.end(); ++it) {\n        if (*it == 2) v.erase(it);\n    }', '#include <vector>'), 'dangling', 7],
+  ['値を入れていないイテレーター（ADR-038）', cpp('    vector<int>::iterator it;\n    cout << *it << endl;', '#include <vector>'), 'uninit', 7],
+  ['別々の vector のイテレーターを比べる（ADR-038）', cpp('    vector<int> a = {1}, b = {1};\n    if (a.begin() != b.end()) cout << 1 << endl;', '#include <vector>'), 'pointer', 7],
+  ['find が見つけなかったときの end() の参照（ADR-038）', cpp('    vector<int> v = {1, 2};\n    cout << *find(v.begin(), v.end(), 9) << endl;', '#include <vector>\n#include <algorithm>'), 'out-of-bounds', 8],
+  ['並んでいない範囲の lower_bound（ADR-038）', cpp('    vector<int> v = {3, 1, 2};\n    auto it = lower_bound(v.begin(), v.end(), 2);', '#include <vector>\n#include <algorithm>'), 'other', 8],
+  ['set の end() の参照（ADR-038）', cpp('    set<int> s = {1};\n    cout << *s.find(5) << endl;', '#include <set>'), 'out-of-bounds', 7],
+  ['set の erase で消した要素のイテレーター（ADR-038）', cpp('    set<int> s = {1, 2};\n    auto it = s.begin();\n    s.erase(it);\n    cout << *it << endl;', '#include <set>'), 'dangling', 9],
+  ['map の end() の -> （ADR-038）', cpp('    map<int, int> m;\n    cout << m.begin()->first << endl;', '#include <map>'), 'out-of-bounds', 7],
+  ['map の erase(end())（ADR-038）', cpp('    map<int, int> m = {{1, 2}};\n    m.erase(m.end());', '#include <map>'), 'out-of-bounds', 7],
+  ['vector の erase(end())（ADR-038）', cpp('    vector<int> v = {1};\n    v.erase(v.end());', '#include <vector>'), 'out-of-bounds', 7],
+  ['始めと終わりが逆の erase の範囲（ADR-038）', cpp('    vector<int> v = {1, 2, 3};\n    v.erase(v.begin() + 2, v.begin());', '#include <vector>'), 'out-of-bounds', 7],
+  ['ほかの set のイテレーターで erase（ADR-038）', cpp('    set<int> a = {1}, b = {1};\n    a.erase(b.begin());', '#include <set>'), 'pointer', 7],
+  ['別々の set のイテレーターを比べる（ADR-038）', cpp('    set<int> a = {1}, b = {1};\n    if (a.begin() == b.begin()) cout << 1 << endl;', '#include <set>'), 'pointer', 7],
+  ['始めと終わりが逆の find の範囲（ADR-038）', cpp('    int a[3] = {1, 2, 3};\n    find(a + 2, a, 1);', '#include <vector>\n#include <algorithm>'), 'out-of-bounds', 8],
+  ['別々の配列のポインタの find の範囲（ADR-038）', cpp('    int a[2] = {1, 2}, b[2] = {3, 4};\n    find(a, b + 2, 1);', '#include <vector>\n#include <algorithm>'), 'pointer', 8],
 ];
-for (const [name, src, kind, line] of cppCases) {
+for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {
     let r;
     try { runC(src, { lang: 'cpp' }); } catch (e) { r = { kind: e.cause?.kind, line: e.cause?.loc?.line, message: e.message }; }
     assert.ok(r, '未定義動作で止まらなかった');
     assert.equal(r.kind, kind, r.message);
     assert.equal(r.line, line, r.message);
+    if (message) assert.match(r.message, message);
   });
 }
 

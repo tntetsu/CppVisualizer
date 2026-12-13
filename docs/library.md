@@ -280,7 +280,7 @@ int main(void) {
 | `std::vector`（箱） | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
 | `queue`・`stack`・`priority_queue`・`set`（箱。0.1.5 から） | `vector` と同じ形（`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`）。`items` の並びは画面と同じ（`queue` は先頭から、`stack` は下から、`priority_queue` はヒープの配列の順、`set` は比べ方の順。[ADR-034](adr/ADR-034-queue-stack-set.md)） |
 | `std::map`（箱） | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}`（キーの順） |
-| イテレーター（`v.begin()` の値） | `{"type": "iterator", "class": "vector<int>::iterator", "index": 0}` |
+| イテレーター（`v.begin()`・`m.find(k)` の値。次の版から） | `{"type": "iterator", "class": "vector<int>::iterator", "target": 箱, "index": 0}`。`target` は指すコンテナ（`vector`・`map`・`set` は箱、`string` は `{"type": "string", …}`）、`index` は何番目の要素か（`end()` は要素の数、指していた要素を `erase` で消した `map`・`set` のイテレーターは `null` で `"erased": true`）。`class` はいつも `::iterator`（値からは `const_iterator` と区別できない。宣言の型はイベントの `types`）。`repr` は画面と同じ `→v[1]`・`→m["b"]`・`→s{4}`・`v.end()` |
 | ラムダ式 | `{"type": "lambda", "name": "lambda#1"}` |
 | 例外のオブジェクト | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
 | `cout`・`cin`・`endl` | `{"type": "stream", "name": "cout"}`・`{"type": "manipulator", "name": "endl"}` |
@@ -315,16 +315,16 @@ int main(void) {
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | 使える関数の一覧にない標準の関数（下の「標準ライブラリの数え上げ」。0.1.0 では `isblank` などが「宣言されていません」と言った） | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
 | `#include <deque>` | C++ | ヘッダー：`<unordered_map>`・`<unordered_set>`・`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（あとの 4 つは 0.1.5 から） と C のヘッダーの C++ の名前（`<cstdio>` など） | Unsupported |
-| `set<int> s = {1, 2};\n    auto it = s.find(1);` | C++ | `set` の `find`・`begin`・`lower_bound` など、イテレーターを使うもの・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 0.1.5 から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`） | Unsupported |
+| `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `set` の `equal_range`・`rbegin`・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 0.1.5 から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`）。`find`・`begin`・`end`・`lower_bound`・`upper_bound`・`erase(it)` は次の版から（[ADR-038](adr/ADR-038-iterators.md)） | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | `priority_queue`・`set` の比べ方に、関数へのポインタ・フィールドのある比べ方の型を使うことと、比べ方のオブジェクトを渡して作ること（`operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型は使える。[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 までは `Unsupported`。ラムダ式の比べ方 `decltype(cmp)` を `pq(cmp)` で作ることは 0.1.8 から使える。[ADR-037](adr/ADR-037-lambda-comparators.md)） | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は 0.1.4 から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
 | `struct P { int x; int y; };\nP p = {1, 2};\nauto [a, b] = p;\nint main() { return a; }` | C++ | 関数の外・`static` の構造化束縛の宣言と、`auto [a, b](p);`・`auto [a, b]{p};`（関数の中の `auto [a, b] = p;`・`auto &[a, b] = p;` は使える。[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 までは関数の中でも `Unsupported`。範囲 `for` は [ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
-| `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | イテレーターを変数に入れること（`sort(v.begin(), v.end())` の引数としては使える。0.1.0 では `auto` で書くと型の誤りと言った） | Unsupported |
+| `vector<int> v = {3, 1};\n    auto it = v.rbegin();` | C++ | 逆向きのイテレーター（`rbegin`・`rend`・`reverse_iterator`）・範囲や `{ … }` を入れる `insert`。`vector`・`string`・`map`・`set` のイテレーターを変数に入れることは次の版から（[ADR-038](adr/ADR-038-iterators.md)。0.1.8 までは `Unsupported`、0.1.0 では `auto` で書くと型の誤りと言った）。`string` のイテレーターは、文字を足したあとに使えなくなることを見つけない | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える。0.1.0 では型の誤りと言った） | Unsupported |
-| `vector<int> v;\n    v.reserve(4);` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」。`emplace_back` は 0.1.4 から使える） | Unsupported |
-| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>`・`<numeric>` の関数のうち `sort`・`reverse`・`max`・`min`・`swap` のほか（0.1.0 では `find` などが「宣言されていません」と言った） | Unsupported |
+| `vector<int> v;\n    v.shrink_to_fit();` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」。`emplace_back` は 0.1.4 から、`reserve`・`capacity`・`erase`・`insert`・`begin`・`end` などは次の版から使える） | Unsupported |
+| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find_if(v.begin(), v.end(), [](int x) { return x > 1; }) == v.end(); }` | C++ | `<algorithm>`・`<numeric>` の関数のうち `sort`・`reverse`・`max`・`min`・`swap` と、次の版からの `find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`（[ADR-038](adr/ADR-038-iterators.md)）のほか。条件・比べ方の関数を渡す形（`find_if`・`max_element(…, cmp)`）もまだ（0.1.0 では `find` などが「宣言されていません」と言った。0.1.8 までは `std::find_if` を「`std` にない」と言った） | Unsupported |
 | `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` のラムダ式 | Unsupported |
 | `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | 多重継承 | Unsupported |
 | `template <typename... T> void f(T... xs) { }` | C++ | 可変個のテンプレート引数（0.1.0 では「型でないテンプレートの引数」と言った） | Unsupported |
@@ -339,8 +339,8 @@ int main(void) {
 |---|---|---|---|---|
 | C の標準ヘッダー（C17 の 29 個） | — | 10（0.1.1 までは 9。`stdarg.h` を足した） | 19 | — |
 | 使えるヘッダーの関数 | `gcc -std=c17 -aux-info` | 55 | 235 | 0（0.1.0 では 171） |
-| `string`・`vector`・`map` のメンバー関数 | `gdb` の `ptype`（と、テンプレートのメンバー `emplace_back` などを手で足したもの） | 31（0.1.3 までは 30。`emplace_back` を足した） | 65 | 0 |
-| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 10（0.1.3 までは 9。`make_pair` を足した） | 26 | 0（0.1.0 では 22） |
+| `string`・`vector`・`map` のメンバー関数 | `gdb` の `ptype`（と、テンプレートのメンバー `emplace_back` などを手で足したもの） | 48（0.1.8 までは 31。`begin`・`end`・`find`・`erase`・`insert`・`reserve` などを足した。0.1.3 までは 30） | 48 | 0 |
+| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 17（0.1.8 までは 10。`find`・`count`・`max_element` などを足した。0.1.3 までは 9） | 19 | 0（0.1.0 では 22） |
 
 本物にある関数の名前（C は gcc から取り出した名前、C++ は主な関数。`src/engine/std-names.js`）は、呼ぶと「まだ対応していません」と言う（0.1.1 から。[ADR-030](adr/ADR-030-engine-gaps.md)）。0.1.0 では、本物では使える名前を「宣言されていません」と言っていた。
 
@@ -370,6 +370,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
+| 次の版 | — | `vector`・`string`・`map`・`set` のイテレーターを変数に入れて使える（`*it`・`it->first`・`++it`・`it + n`・`it2 - it1`・`v.erase(it)`・`v.insert(it, x)`・`m.find(k)`・`s.lower_bound(x)`・`v.reserve(n)`・`v.capacity()`・`<algorithm>` の `find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`・`<iterator>` の `distance`・`next`・`prev`・`advance`。[ADR-038](adr/ADR-038-iterators.md)。0.1.8 は `Unsupported`）。`end()` の要素を使う・`push_back` などで使えなくなったイテレーターを使う・別々のコンテナのイテレーターを比べるのは、`-D_GLIBCXX_DEBUG` と同じ文面の `UndefinedBehavior`（容量は libstdc++ と同じ増え方）。値の JSON の `iterator` に指すコンテナ（`target`）を足した。`std::find_if` などを「`std` にない」と言っていたのを、`Unsupported` に直した |
 | 0.1.8 | 2026-12-13 | `priority_queue`・`set` の比べ方に、ラムダ式（`auto cmp = [](…) { … };` の `decltype(cmp)`）が使える。`pq(cmp)`・`s(cmp)` とラムダ式を渡して作る（[ADR-037](adr/ADR-037-lambda-comparators.md)。0.1.7 は `Unsupported`）。比べ方のラムダ式は本物と同じ回数・同じ順に呼ばれ、トレースに現れる。値の JSON の `class` は `priority_queue<int, vector<int>, decltype(cmp)>` と書く。ラムダ式を渡さずに作ると、g++ と同じ文面の `CompileError` |
 | 0.1.7 | 2026-12-13 | `priority_queue`・`set` に、`operator<` を書いた構造体の要素（`greater` なら `operator>`）と、`operator()` を書いた比べ方の型が使える（[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 は `Unsupported`）。比べ方の関数は本物と同じ回数・同じ順に呼ばれ、トレースに現れる（`set` は libstdc++ と同じ赤黒木の形で比べる）。値の JSON の `class` は `set<string, ByLen>` のように比べ方の型の名前を書く。コンストラクタのない構造体の `emplace` に同じ型の値を 1 つ渡す書き方（`pq.emplace(Node{3, 5})`）を `CompileError` にしていたのを直した。`decltype`・添字の `{ }`（`m[{1, 2}]`）は `CompileError`（構文エラー）でなく `Unsupported` にした |
 | 0.1.6 | 2026-12-13 | 範囲 `for` の外の構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`・`auto &[a, b] = p;`・`const auto &[k, v] = f();`。関数の中）が動く（[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 は `Unsupported`）。`vector<vector<pair<int, int>>>` のような 3 重のテンプレートの宣言を、式と読んで誤りと言っていたのを直した |

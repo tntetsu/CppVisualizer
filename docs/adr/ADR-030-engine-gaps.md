@@ -57,3 +57,7 @@
 ## 追記（2026-12-12）：C++ のふつうの関数の `...` は ADR-032 で動くようにした
 
 C++ のふつうの関数の `...` も、[ADR-032](ADR-032-cpp-variadic-functions.md) で動くようにした（`<cstdarg>`）。例 2 の「まだ対応していません」のテストは、メンバー関数の `...`（`a variadic member function is not supported yet`）で確かめる。可変個のテンプレートは、この ADR のまま「まだ」。
+
+## 追記（2026-12-13）：イテレーターと find は ADR-038 で動くようにした
+
+例 1 の `find`、例 2 の `auto it = v.begin();` は、[ADR-038](ADR-038-iterators.md) で動くようにした。例 1 のテストは「まだ」の関数を `find_if` に替え、`std::find_if` と `std::` を付けても「まだ対応していません」と言うこと（ADR-038 の作業で見つけて直した）を足した。例 2 のテストからは `auto it` を外した。

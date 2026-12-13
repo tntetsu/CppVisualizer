@@ -20,6 +20,13 @@ export function srepr(v, depth = 0, as = null) {
   if (v === UNINIT) return '?';
   if (v?.__type__ === 'CFnPtr') return '<ptr>';   // 関数へのポインタ（Phase 6a。gdb の側もアドレスを比べない）
   if (v === null) return 'NULL';
+  // イテレーター（ADR-038）：コンテナの何番目を指すか（end() は要素の数。gdb の側も同じに書く）
+  if (isPtr(v) && v.gen !== undefined) return `<it+${v.base?.__type__ === 'CppString' ? v.offset : v.offset / Math.max(v.to.size, 1)}>`;
+  if (v?.__type__ === 'CNodeIter') {
+    const items = v.cont.__type__ === 'CppMap' ? v.cont.items : v.cont;
+    const i = v.item?.__type__ === 'CEnd' ? items.length : items.indexOf(v.item);
+    return i < 0 ? '<it?>' : `<it+${i}>`;
+  }
   if (isPtr(v)) return '<ptr>';
   if (v instanceof CChar) return String(v.code);
   if (typeof v === 'boolean') return v ? '1' : '0';

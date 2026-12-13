@@ -17,7 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -64,6 +64,7 @@ export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdboo
 export const CPP_HEADERS = {
   iostream: null, string: null, vector: null, map: null, algorithm: null, utility: null, stdexcept: null, exception: null,
   queue: null, stack: null, set: null, functional: null,   // ADR-034
+  iterator: null,   // distance・next・prev・advance（ADR-038）
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -1394,6 +1395,15 @@ class Converter {
           if (ctx.lang === 'cpp' && (name === 'std::ostream' || name === 'std::istream')) { words.push({ t: 'base', type: name === 'std::ostream' ? T.ostream : T.istream }); break; }
           if (ctx.lang === 'cpp' && EXCEPTIONS[name.replace(/^std::/, '')] && name.startsWith('std::')) { words.push({ t: 'base', type: EXCEPTIONS[name.slice(5)] }); break; }
           if (ctx.lang === 'cpp' && name === 'std::va_list' && ctx.includes.has('stdarg.h')) { words.push({ t: 'base', type: T.valist }); break; }   // <cstdarg>（ADR-032）
+          // vector<int>::iterator・string::const_iterator・map<K, V>::iterator・set<T>::iterator（ADR-038）
+          const im = ctx.lang === 'cpp' && name.match(/::(const_)?iterator$/);
+          if (im) {
+            const head = kids(s)[0];
+            const ht = head?.name === 'TemplateType' ? this.templateType(head) : null;
+            const hn = head ? text(ctx, head).replace(/\s+/g, '') : '';
+            const cont = ht ?? ((hn === 'std::string' || (hn === 'string' && ctx.usingStd && !ctx.typedefs.has('string'))) ? T.string : null);
+            if (cont && (cont === T.string || (cont.kind === 'vector' && (!cont.adapter || cont.adapter === 'set')) || cont.kind === 'map')) { words.push({ t: 'base', type: iterType(cont, !!im[1], true) }); break; }
+          }
           throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
         }
         case 'TypeIdentifier': {

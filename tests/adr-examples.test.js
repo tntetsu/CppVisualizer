@@ -1209,18 +1209,20 @@ test('ADR-029 例 4（ADR-035 で変えた）：範囲 for の外の構造化束
 // ── ADR-030：エンジンの抜け（インタープリター単体 0.1.0 の Known Limitations で見つけたもの） ──
 const unsupportedOf = (e) => { assert.equal(e.unsupported, true, e.message); return e.gcc ?? e.english; };
 
-test('ADR-030 例 1：本物にある標準の関数（isblank・sinf・find）を呼ぶと「まだ対応していません」（「宣言されていません」と言わない）', () => {
+test('ADR-030 例 1：本物にある標準の関数（isblank・sinf・find_if）を呼ぶと「まだ対応していません」（「宣言されていません」と言わない）', () => {
   const c = runError(prog('    int b = isblank(32);\n    float f = sinf(1.0f);', '#include <ctype.h>\n#include <math.h>'));
   assert.equal(unsupportedOf(c), "the standard library function 'isblank' is not supported yet");
   assert.match(c.message, /標準ライブラリの関数 isblank は、まだ対応していません/);
-  const cpp = cppError(sbProg('    vector<int> v = {1, 2};\n    find(v.begin(), v.end(), 2);', '#include <algorithm>'));
-  assert.equal(unsupportedOf(cpp), "the standard library function 'find' is not supported yet");
+  // find は ADR-038 で動くようにした
+  const cpp = cppError(sbProg('    vector<int> v = {1, 2};\n    find_if(v.begin(), v.end(), [](int x) { return x > 1; });', '#include <algorithm>'));
+  assert.equal(unsupportedOf(cpp), "the standard library function 'find_if' is not supported yet");
+  // std:: を付けても同じ（「std のメンバーでない」と言わない。ADR-038 の作業で見つけた）
+  assert.equal(unsupportedOf(cppError('#include <algorithm>\n#include <vector>\nint main() {\n    std::vector<int> v = {1, 2};\n    std::find_if(v.begin(), v.end(), [](int x) { return x > 1; });\n    return 0;\n}\n')), "the standard library function 'find_if' is not supported yet");
   // 呼ばない名前の書き間違い（宣言していない変数）は、これまでどおり「宣言されていません」
   assert.equal(runError(prog('    int n = count + 1;')).gcc, "'count' undeclared (first use in this function)");
 });
 
-test('ADR-030 例 2：auto it = v.begin();・std::out_of_range e("bad");・FILE *fp・可変長引数の関数・可変個のテンプレートは「まだ対応していません」（型の誤り・宣言されていない・引数の数が違う、と言わない）', () => {
-  assert.equal(unsupportedOf(cppError(sbProg('    vector<int> v = {3, 1};\n    auto it = v.begin();'))), 'storing an iterator in a variable is not supported yet');
+test('ADR-030 例 2：std::out_of_range e("bad");・FILE *fp・可変長引数の関数・可変個のテンプレートは「まだ対応していません」（型の誤り・宣言されていない・引数の数が違う、と言わない）。auto it = v.begin(); は ADR-038 で動くようにした', () => {
   assert.equal(unsupportedOf(cppError(sbProg('    std::out_of_range e("bad");', '#include <stdexcept>'))), 'an exception object as a variable is not supported yet');
   assert.equal(unsupportedOf(runError(prog('    FILE *fp = fopen("a.txt", "r");'))), 'file input/output (FILE) is not supported yet');
   // 可変長引数の関数を書くこと：C は ADR-031、C++ のふつうの関数は ADR-032 で動くようにした。メンバー関数の ... はまだ
@@ -1539,8 +1541,9 @@ test('ADR-034 例 4：空の queue の pop・空の stack の top・空の prior
   assert.match(cppError(adapterMain('    priority_queue<int> pq;\n    cout << pq.top() << endl;')).message, /空の priority_queue の top/);
 });
 
-test('ADR-034 例 5：まだ対応していないもの（s.find・q.swap）。operator< を書いた構造体・自分で書いた比べ方の型は ADR-036、構造化束縛の宣言は ADR-035 で動くようにした', () => {
-  assert.equal(unsupportedOf(cppError(adapterMain('    set<int> s;\n    if (s.find(1) != s.end()) {\n        cout << 1;\n    }'))), "the std::set member function 'find' is not supported yet");
+test('ADR-034 例 5：まだ対応していないもの（s.equal_range・q.swap）。operator< を書いた構造体・自分で書いた比べ方の型は ADR-036、構造化束縛の宣言は ADR-035、s.find は ADR-038 で動くようにした', () => {
+  assert.equal(unsupportedOf(cppError(adapterMain('    set<int> s;\n    auto r = s.equal_range(1);'))), "the std::set member function 'equal_range' is not supported yet");
+  assert.equal(cppOut(adapterMain('    set<int> s = {1};\n    if (s.find(1) != s.end()) {\n        cout << 1 << endl;\n    }')), '1\n');
   assert.equal(unsupportedOf(cppError(adapterMain('    queue<int> q, r;\n    q.swap(r);'))), "the std::queue member function 'swap' is not supported yet");
   assert.equal(cppOut(adapterMain('    struct Node {\n        int d;\n        bool operator<(const Node &o) const { return d < o.d; }\n    };\n    priority_queue<Node> pq;\n    pq.push({3});\n    pq.push({5});\n    cout << pq.top().d << endl;')), '5\n');
   assert.equal(cppOut(adapterMain('    struct Cmp {\n        bool operator()(int a, int b) const { return a > b; }\n    };\n    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(3);\n    pq.push(1);\n    cout << pq.top() << endl;')), '1\n');
@@ -1793,4 +1796,84 @@ test('ADR-037 例 4：ラムダ式でない変数の decltype・(cmp) のほか�
   assert.equal(unsupportedOf(cppError(adapterMain('    int x = 1;\n    priority_queue<int, vector<int>, decltype(x)> pq;'))), 'decltype is not supported yet');
   assert.ok(unsupportedOf(cppError(lambdaMain('    vector<int> v = {1, 2};\n    set<int, decltype(cmp)> s(v.begin(), v.end(), cmp);\n    s.insert(3);'))));
   assert.ok(unsupportedOf(cppError(adapterMain('    int n = 0;\n    auto cmp = [n](int a, int b) mutable { n++; return a < b; };\n    priority_queue<int, vector<int>, decltype(cmp)> pq(cmp);\n    pq.push(1);'))));
+});
+
+// ── ADR-038：vector・string・map・set のイテレーター（イテレーターを変数に入れて使う。使えなくなったイテレーターは未定義動作として止める） ──
+const iterEx1 = `#include <iostream>
+#include <vector>
+#include <string>
+#include <map>
+#include <set>
+#include <algorithm>
+using namespace std;
+int main() {
+    vector<int> v = {3, 8, 5, 8};
+    for (auto it = v.begin(); it != v.end(); ++it) {
+        *it = *it * 10;
+    }
+    auto f = find(v.begin(), v.end(), 50);
+    cout << (f - v.begin()) << " " << *max_element(v.begin(), v.end()) << endl;
+    for (auto it = v.begin(); it != v.end();) {
+        if (*it == 80) {
+            it = v.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    cout << v.size() << endl;
+    map<string, int> m = {{"b", 2}, {"a", 1}};
+    auto mi = m.find("b");
+    mi->second = 20;
+    cout << mi->first << " " << m["b"] << endl;
+    set<int> s = {7, 2, 9};
+    auto si = s.lower_bound(5);
+    cout << *si << " " << *s.begin() << endl;
+    return 0;
+}
+`;
+const iterMain = (body) => `#include <iostream>\n#include <vector>\n#include <string>\n#include <map>\n#include <set>\n#include <algorithm>\nusing namespace std;\nint main() {\n${body}\n    int end = 0;\n    return end;\n}\n`;
+
+test('ADR-038 例 1：イテレーターで vector を回して書き換える・find・max_element・erase しながら回す・map の find・set の lower_bound（g++ と同じ出力）', () => {
+  assert.equal(cppOut(iterEx1), '2 80\n2\nb 20\n7 2\n');
+});
+
+test('ADR-038 例 2：メモリのビューで、vector のイテレーターは指す要素へ矢印（→v[1]）、end() は矢印なしで v.end()。map・set のイテレーターも指す要素へ矢印', () => {
+  const src = iterMain('    vector<int> v = {10, 20, 30};\n    auto it = v.begin() + 1;\n    auto e = v.end();\n    map<string, int> m = {{"a", 1}, {"b", 2}};\n    auto mi = m.find("b");\n    set<int> s = {4, 8};\n    auto si = s.begin();');
+  const ev = new CDebugger(src, { lang: 'cpp' }).trace.filter(e => e.callStack.length === 1).at(-1);
+  const f = ev.frameEnvs.at(-1);
+  assert.equal(vm.literal(f.it), '→v[1]');
+  assert.equal(vm.pointer(f.it).target, f.v);
+  assert.equal(vm.pointer(f.it).key, 1);
+  assert.equal(vm.literal(f.e), 'v.end()');
+  assert.equal(vm.pointer(f.e), null);
+  assert.equal(vm.literal(f.mi), '→m["b"]');
+  assert.equal(vm.pointer(f.mi).target, f.m);
+  assert.equal(vm.literal(f.si), '→s{4}');
+  assert.equal(vm.pointer(f.si).target, f.s);
+  assert.equal(ev.callStack[0].varTypes.it, 'vector<int>::iterator');
+});
+
+test('ADR-038 例 3：push_back で領域を取り直したあとの古いイテレーター・end() の要素を使うと、未定義動作として止める（英語は -D_GLIBCXX_DEBUG と同じ文面）', () => {
+  const stale = cppError(iterMain('    vector<int> v = {1};\n    auto it = v.begin();\n    v.push_back(2);\n    cout << *it << endl;'));
+  assert.equal(stale.cause.kind, 'dangling');
+  assert.match(stale.message, /使えなくなったイテレーター/);
+  assert.equal(stale.cause.english, 'attempt to dereference a singular iterator.');
+  const end = cppError(iterMain('    set<int> s = {1};\n    cout << *s.find(5) << endl;'));
+  assert.match(end.message, /end\(\) の位置のイテレーターが指す要素/);
+  assert.equal(end.cause.english, 'attempt to dereference a past-the-end iterator.');
+  // 領域を取り直さない push_back（reserve した後）のあとは、前のイテレーターをそのまま使える
+  assert.equal(cppOut(iterMain('    vector<int> v;\n    v.reserve(4);\n    v.push_back(1);\n    auto it = v.begin();\n    v.push_back(2);\n    cout << *it << endl;')), '1\n');
+});
+
+test('ADR-038 例 4：逆向きのイテレーター（rbegin）・範囲の insert・比べ方を渡す max_element・find_if、swap の前に取ったイテレーターを swap のあとに使うことは「まだ対応していません」', () => {
+  assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    auto it = v.rbegin();'))));
+  assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    vector<int> w = {3};\n    v.insert(v.end(), w.begin(), w.end());'))));
+  assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    auto it = max_element(v.begin(), v.end(), [](int a, int b) { return a > b; });'))));
+  assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    auto it = find_if(v.begin(), v.end(), [](int x) { return x > 1; });'))));
+  // 本物では、swap の前に取ったイテレーターは相手のコンテナの要素へ移って使える。エンジンはまねず、誤りとも言わない
+  const sw = cppError(iterMain('    vector<int> v = {1, 2, 3}, w = {9};\n    auto it = v.begin() + 2;\n    swap(v, w);\n    cout << *it << endl;'));
+  assert.equal(sw.cause.kind, 'unsupported');
+  assert.equal(sw.cause.english, 'using an iterator taken before swap is not supported yet');
+  assert.equal(cppError(iterMain('    set<int> a = {1}, b = {2};\n    auto it = a.begin();\n    swap(a, b);\n    cout << *it << endl;')).cause.kind, 'unsupported');
+  assert.equal(cppOut(iterMain('    set<int> a = {1}, b = {2};\n    swap(a, b);\n    auto it = a.begin();\n    cout << *it << endl;')), '2\n');
 });

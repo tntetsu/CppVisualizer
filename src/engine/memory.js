@@ -24,6 +24,7 @@
 import { CRuntimeError } from './errors.js';
 import { noteHeapWrite } from './write-tracking.js';
 import { cloneTree, attachTree, attachComparator } from './rbtree.js';
+import { vecChange } from './iterators.js';
 import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap, isBaseOf } from './types.js';
 
 /** まだ値を入れていない（初期化していない）印。画面では ? */
@@ -152,6 +153,7 @@ export function assignAggregate(dst, src) {
   if (isCppMap(dst)) { dst.items = src.items.map(p => copyAggregate(p)); return; }   // std::map の代入
   if (Array.isArray(dst) && isVector(dst.__c?.ctype)) {   // std::vector の代入：要素の数も変わる。中身を写す
     const items = src.map(x => copyValue(x));
+    if (dst.__c?.ctype?.kind === 'vector') vecChange(dst, 0, items.length, '代入');   // v = w：前のイテレーターはすべて使えなくなる（ADR-038）
     dst.length = 0;
     dst.push(...items);
     if (src.__rb) attachTree(dst, cloneTree(src.__rb, dst)); else if (dst.__rb) dst.__rb = null;   // set の木の形（ADR-036）
@@ -399,6 +401,16 @@ export function pointee(p) {
         continue;
       }
       return { target: obj, key: i, path: `${path}[${i}]` };
+    }
+    if (isVector(type)) {   // vector・set の要素（&v[1]・v.begin() + 1。ADR-038）：その要素のマス。end() はちょうど 1 つ先
+      const es = Math.max(type.of.size, 1);
+      const i = Math.floor(off / es);
+      if (i < 0 || i >= obj.length) return { target: obj, key: null, path: `${path}[${i}]`, outside: true };
+      if (isArray(type.of) || isStruct(type.of) || isVector(type.of)) {
+        obj = obj[i]; type = type.of; off -= i * es; path += `[${i}]`;
+        continue;
+      }
+      return { target: obj, key: i, path: path + `[${i}]` };
     }
     if (isStruct(type)) {
       const f = type.fields.find(x => x.offset <= off && off < x.offset + x.type.size);
