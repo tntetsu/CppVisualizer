@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.3.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.4.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.3.js';
+import { run } from './cpp-interpreter-0.1.4.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.3.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.3.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.3.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.4.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.4.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.4.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.3'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.4'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -317,11 +317,11 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `#include <queue>` | C++ | `queue`, `priority_queue` | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map` | Unsupported |
 | `#include <thread>` | C++ | Threads | Unsupported |
-| `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | The member function `swap` of `pair`, `get<0>(p)`, `tuple`, and `pair p(1, 2);` without `< >` ([ADR-033](adr/ADR-033-pair.md); `pair` and `make_pair` work from the next version; up to 0.1.3, using `pair` on its own is `Unsupported`) | Unsupported |
+| `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | The member function `swap` of `pair`, `get<0>(p)`, `tuple`, and `pair p(1, 2);` without `< >` ([ADR-033](adr/ADR-033-pair.md); `pair` and `make_pair` work from 0.1.4; up to 0.1.3, using `pair` on its own is `Unsupported`) | Unsupported |
 | `struct P { int x; int y; };\nint main() { P p = {1, 2}; auto [a, b] = p; return a; }` | C++ | Structured binding declarations (they work in range-based `for`, as in `for (auto& [k, v] : m)`; [ADR-029](adr/ADR-029-structured-bindings.md). In 0.1.0 they crash with an engine bug even in range-based `for`) | Unsupported |
 | `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | Storing an iterator in a variable (works as an argument, as in `sort(v.begin(), v.end())`; with `auto`, 0.1.0 reported a type error) | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | Making an exception object as a variable (`throw out_of_range("…")` and `catch` work; 0.1.0 reported a type error) | Unsupported |
-| `vector<int> v;\n    v.reserve(4);` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below; `emplace_back` works from the next version) | Unsupported |
+| `vector<int> v;\n    v.reserve(4);` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below; `emplace_back` works from 0.1.4) | Unsupported |
 | `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>` and `<numeric>` functions other than `sort`, `reverse`, `max`, `min` and `swap` (0.1.0 reported `find` and others as undeclared) | Unsupported |
 | `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` lambdas | Unsupported |
 | `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | Multiple inheritance | Unsupported |
@@ -368,7 +368,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next version | — | `pair` (`make_pair`, comparisons, `sort` without a comparison function), `{ }` inside expressions (`return {a, b};`, `v.push_back({x, y})`, `p = {1, 2}`, `f({1, 2})`) and `v.emplace_back(…)` work ([ADR-033](adr/ADR-033-pair.md); 0.1.3 gives `Unsupported`, and a syntax error for `{ }` inside expressions). The value JSON of a `pair` has the same shape as a struct (`{"type": "struct", …}`, type name `pair<int, int>`) |
+| 0.1.4 | 2026-12-13 | `pair` (`make_pair`, comparisons, `sort` without a comparison function), `{ }` inside expressions (`return {a, b};`, `v.push_back({x, y})`, `p = {1, 2}`, `f({1, 2})`) and `v.emplace_back(…)` work ([ADR-033](adr/ADR-033-pair.md); 0.1.3 gives `Unsupported`, and a syntax error for `{ }` inside expressions). The value JSON of a `pair` has the same shape as a struct (`{"type": "struct", …}`, type name `pair<int, int>`) |
 | 0.1.3 | 2026-12-12 | C++ variadic functions (`...` in plain functions, `<cstdarg>`) work ([ADR-032](adr/ADR-032-cpp-variadic-functions.md); 0.1.2 gives `Unsupported`). The value JSON has the same shapes as in C |
 | 0.1.2 | 2026-12-12 | C variadic functions (`...`, `<stdarg.h>`) work ([ADR-031](adr/ADR-031-variadic-functions.md); 0.1.1 gives `Unsupported`). The value JSON has the variable `...` and `va_list` pointers (same shapes as other pointers and arrays) |
 | 0.1.1 | 2026-12-12 | Engine gaps fixed ([ADR-029](adr/ADR-029-structured-bindings.md), [ADR-030](adr/ADR-030-engine-gaps.md)): structured bindings in range-based `for` (`for (auto& [k, v] : m)`) work (0.1.0 gave an `internal-error`). Standard functions that exist in the real library (`isblank`, `find`, …), `auto it = v.begin();`, exception objects as variables, `FILE`, variadic functions and variadic templates give `Unsupported` instead of "undeclared" or a type error. Writing a map key (`p.first = …`) is a `CompileError` with the g++ wording. The API, trace fields and value JSON shapes are unchanged |

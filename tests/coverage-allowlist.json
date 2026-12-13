@@ -5,10 +5,6 @@
       "why": "パーサーが作る文の種類は、上の case ですべて扱っている（守りの行）"
     },
     {
-      "code": "throw this.error('{ … } は宣言の初期化だけで使えます', e, 'expected expression before \\'{\\' token');",
-      "why": "{ … } を式の位置に書くと、パーサー（parsePrimary）が先に構文エラーにする（守りの行）"
-    },
-    {
       "code": "throw this.error(`まだ対応していない式です（${e.type}）`, e, `unsupported expression ${e.type}`);",
       "why": "パーサーが作る式の種類は、上の case ですべて扱っている（守りの行）"
     },
