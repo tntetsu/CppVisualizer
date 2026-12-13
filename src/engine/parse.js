@@ -17,6 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
+import { STD_TYPEDEF_TYPES, STD_TYPEDEF_NAMES, headerTypedefs, STDINT_MACROS } from './std-typedefs.js';
 import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
 
 /** ソースの位置 → 行・桁 */
@@ -51,12 +52,13 @@ const HEADER_MACROS = {
     UCHAR_MAX: '255', CHAR_BIT: '8', LLONG_MAX: '9223372036854775807LL', LLONG_MIN: '(-9223372036854775807LL - 1LL)',
     ULONG_MAX: '18446744073709551615UL',
   },
+  'stdint.h': STDINT_MACROS,   // ADR-041
   'math.h': { M_PI: '3.14159265358979323846', M_E: '2.7182818284590452354', INFINITY: '(1.0 / 0.0)', NAN: '(0.0 / 0.0)' },
 };
 /** 対応している標準のヘッダー */
 /** #include <stdarg.h>（C++ は <cstdarg> も）の行（ADR-031・ADR-032。structure.js も使う） */
 export const STDARG_INCLUDE = /^[ \t]*#[ \t]*include[ \t]*<(?:stdarg\.h|cstdarg)>/m;
-export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h', 'stdarg.h']);
+export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h', 'stdarg.h', 'stdint.h']);   // stdint.h（ADR-041）
 /**
  * C++ で対応しているヘッダー（ADR-009）。C のヘッダーの C++ の名前（<cstdio>）は、C のヘッダーと同じ関数・マクロにする。
  * C++ では NULL は 0（void * から別のポインタへは、暗黙に変換できないので）
@@ -67,9 +69,9 @@ export const CPP_HEADERS = {
   iterator: null,   // distance・next・prev・advance（ADR-038）
   unordered_map: null, unordered_set: null,   // ADR-040
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
-  cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h',
+  cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h', cstdint: 'stdint.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
-  'stddef.h': 'stddef.h', 'ctype.h': 'ctype.h', 'time.h': 'time.h', 'stdarg.h': 'stdarg.h',
+  'stddef.h': 'stddef.h', 'ctype.h': 'ctype.h', 'time.h': 'time.h', 'stdarg.h': 'stdarg.h', 'stdint.h': 'stdint.h',
 };
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
@@ -125,6 +127,8 @@ function stdTemplate(name, args, err, constFirst = false) {
   }
 }
 
+/** @lezer/cpp が PrimitiveType と読む語のうち、言語の型の語（ほかの size_t などは typedef の名前。ADR-041） */
+const PRIMITIVE_WORDS = new Set(['bool', 'char', 'int', 'float', 'double', 'void']);
 const TYPE_WORDS = new Set(['void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned', '_Bool', 'const', 'volatile', 'struct', 'union', 'enum']);
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|=']);
 const BIN_PREC = {
@@ -150,6 +154,7 @@ class Ctx {
     this.lang = lang;
     this.usingStd = false;     // using namespace std;（C++）
     this.typedefs = new Map();
+    this.stdTypedefs = new Map();   // std::size_t など（ADR-041）
     this.structs = new Map();
     this.enumConsts = new Map();
     this.macros = new Map();     // name → { params: string[]|null, body: token[] }
@@ -191,6 +196,13 @@ class Ctx {
     let body;
     try { body = tokenize(bodyText); } catch (e) { throw this.syntaxError(e.message, pos, e.english); }
     this.macros.set(name, { params, body });
+  }
+
+  /** #include <header>（書いたままの名前）で使えるようになる size_t・int32_t など（ADR-041） */
+  includeTypedefs(header) {
+    const [plain, std] = headerTypedefs(this.lang, header);
+    for (const n of plain) if (!this.typedefs.has(n)) this.typedefs.set(n, STD_TYPEDEF_TYPES.get(n));
+    for (const n of std) this.stdTypedefs.set(n, STD_TYPEDEF_TYPES.get(n));
   }
 
   include(header) {
@@ -341,7 +353,13 @@ class ExprParser {
   typeAhead(k = 1) {
     const tk = this.peek(k);
     if (tk?.t === 'id' && this.ctx.lang === 'cpp' && this.ctx.usingStd && (TEMPLATES.has(tk.v) || tk.v === 'string')) return true;
+    if (this.stdTypedefAt(k)) return true;   // (std::size_t)x（ADR-041）
     return !!tk && tk.t === 'id' && (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v) || (this.ctx.classTemplates.has(tk.v) && this.peek(k + 1)?.v === '<'));
+  }
+
+  /** k 番目からの字句が std::size_t などか（ADR-041） */
+  stdTypedefAt(k) {
+    return this.ctx.lang === 'cpp' && this.peek(k)?.v === 'std' && this.peek(k + 1)?.v === '::' && this.ctx.stdTypedefs.has(this.peek(k + 2)?.v);
   }
 
   /** 型の語（int・struct など。C++ では bool も） */
@@ -485,6 +503,7 @@ class ExprParser {
           return this.node('ConstructExpression', tk.from, end.to, { ctype: this.ctx.typedefs.get(tk.v), args, brace: open.v === '{' });
         }
         if (this.ctx.lang === 'cpp' && tk.v === 'string' && this.ctx.usingStd && !this.ctx.typedefs.has('string') && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
+        if (this.ctx.lang === 'cpp' && tk.v === 'string' && this.ctx.usingStd && !this.ctx.typedefs.has('string') && this.at('::') && this.peek(1)?.v === 'npos') return this.npos(tk);
         if (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v)) {
           // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
           if (this.at('(') && this.peek(1)?.v === '*') {
@@ -520,6 +539,7 @@ class ExprParser {
             if (TEMPLATES.has(name.v) && this.at('<')) return this.templateConstruct(tk, name.v);
             if (EXCEPTIONS[name.v] && this.at('(')) return this.excConstruct(tk, name.v);
             if (name.v === 'string' && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
+            if (name.v === 'string' && this.at('::') && this.peek(1)?.v === 'npos') return this.npos(tk);
             return this.node('Identifier', tk.from, name.to, { name: name.v, std: true });
           }
           // static_cast<int>(x)（数の型へのキャストだけ。ADR-015）
@@ -689,6 +709,13 @@ class ExprParser {
     return this.node('Literal', tk.from, tk.to, { value: isWide(ctype) ? big : Number(big), raw, ctype });
   }
 
+  /** string::npos・std::string::npos（size_t の最大の値。ADR-041）。tk は string か std、次の字句は :: */
+  npos(tk) {
+    this.next();
+    const end = this.next();
+    return this.node('Literal', tk.from, end.to, { value: 18446744073709551615n, raw: this.ctx.src.slice(tk.from, end.to), ctype: T.ulong });
+  }
+
   /**
    * va_arg(ap, 型)（ADR-031）。引数の数の誤りは、gcc の前処理（マクロの展開）と同じ文面で、閉じかっこの所で知らせる
    */
@@ -732,6 +759,10 @@ class ExprParser {
       let type = tk0.v === 'string' ? T.string : this.templateArgs(tk0.v);
       while (this.at('*')) { this.next(); type = ptr(type); }
       return type;
+    }
+    if (this.stdTypedefAt(0)) {   // std::size_t（ADR-041）
+      this.next(); this.next();
+      words.push({ t: 'base', type: this.ctx.stdTypedefs.get(this.next().v) });
     }
     while (this.peek()?.t === 'id' && (this.isTypeWord(this.peek().v) || (!words.some(w => w.t === 'base') && this.ctx.isTypeName(this.peek().v)))) {
       const w = this.next();
@@ -793,6 +824,13 @@ class ExprParser {
     const close = this.expect('}');
     return this.node('ArrayExpression', open.from, close.to, { elements, initList: true });
   }
+}
+
+/** 「型が見つかりません」の説明。size_t・int32_t などは、定めるヘッダーを添える（ADR-041） */
+function unknownTypeJa(ctx, name) {
+  if (!STD_TYPEDEF_NAMES.has(name)) return `型 ${name} が見つかりません`;
+  const h = name === 'size_t' || name === 'ptrdiff_t' ? (ctx.lang === 'cpp' ? '<cstddef>' : '<stddef.h>') : (ctx.lang === 'cpp' ? '<cstdint>' : '<stdint.h>');
+  return `型 ${name} が見つかりません（${name} を使うには、${h} を #include します）`;
 }
 
 /** struct・enum のタグの型（なければ作る） */
@@ -1363,10 +1401,12 @@ class Converter {
         if (!(m[1] in CPP_HEADERS)) throw ctx.unsupported(`ヘッダー <${m[1]}>`, n.from, `the header <${m[1]}>`);
         ctx.includes.add(m[1]);
         if (CPP_HEADERS[m[1]]) ctx.include(CPP_HEADERS[m[1]]);
+        ctx.includeTypedefs(m[1]);
         return;
       }
       if (!KNOWN_HEADERS.has(m[1])) throw ctx.unsupported(`ヘッダー <${m[1]}>`, n.from, `the header <${m[1]}>`);
       ctx.include(m[1]);
+      ctx.includeTypedefs(m[1]);
       return;
     }
     if (/^#\s*include\s*"/.test(line)) throw ctx.unsupported('自分のヘッダー（#include "…"）', n.from, 'user headers (#include "...")');
@@ -1403,7 +1443,17 @@ class Converter {
     const words = [];
     for (const s of specs) {
       switch (s.name) {
-        case 'PrimitiveType': words.push({ t: 'word', v: text(ctx, s), from: s.from }); break;
+        case 'PrimitiveType': {
+          // size_t・int32_t など（lezer は組み込みの型の語と読む）は、ヘッダーが定める typedef の名前（ADR-041）
+          const v = text(ctx, s);
+          if (!PRIMITIVE_WORDS.has(v)) {
+            if (!ctx.typedefs.has(v)) throw ctx.syntaxError(unknownTypeJa(ctx, v), s.from, `unknown type name '${v}'`);
+            words.push({ t: 'base', type: ctx.typedefs.get(v) });
+            break;
+          }
+          words.push({ t: 'word', v, from: s.from });
+          break;
+        }
         case 'SizedTypeSpecifier': for (const k of kids(s)) words.push({ t: 'word', v: text(ctx, k), from: k.from }); break;
         case 'TemplateType': words.push({ t: 'base', type: this.templateType(s) }); break;
         case 'ScopedTypeIdentifier': {
@@ -1412,6 +1462,13 @@ class Converter {
           if (ctx.lang === 'cpp' && name === 'std::string') { words.push({ t: 'base', type: T.string }); break; }
           if (ctx.lang === 'cpp' && (name === 'std::ostream' || name === 'std::istream')) { words.push({ t: 'base', type: name === 'std::ostream' ? T.ostream : T.istream }); break; }
           if (ctx.lang === 'cpp' && EXCEPTIONS[name.replace(/^std::/, '')] && name.startsWith('std::')) { words.push({ t: 'base', type: EXCEPTIONS[name.slice(5)] }); break; }
+          // std::size_t・std::int32_t（ADR-041）
+          if (ctx.lang === 'cpp' && name.startsWith('std::') && STD_TYPEDEF_NAMES.has(name.slice(5))) {
+            const t = ctx.stdTypedefs.get(name.slice(5));
+            if (!t) throw ctx.syntaxError(`std::${name.slice(5)} を使うには、それを定めるヘッダー（<cstdint> など）を含めます`, s.to - (name.length - 5), `'${name.slice(5)}' is not a member of 'std'`);
+            words.push({ t: 'base', type: t });
+            break;
+          }
           if (ctx.lang === 'cpp' && name === 'std::va_list' && ctx.includes.has('stdarg.h')) { words.push({ t: 'base', type: T.valist }); break; }   // <cstdarg>（ADR-032）
           // vector<int>::iterator・string::const_iterator・map<K, V>::iterator・set<T>::iterator（ADR-038）
           const im = ctx.lang === 'cpp' && name.match(/::(const_)?iterator$/);
@@ -1438,7 +1495,7 @@ class Converter {
           }
           // pair p(1, 2);・vector v = {1, 2};（C++17 のクラステンプレートの引数の推論）はまだ（ADR-033）
           if (ctx.lang === 'cpp' && TEMPLATES.has(name) && ctx.usingStd && !ctx.typedefs.has(name)) throw ctx.unsupported(`< > を書かない ${name}（${name}<int, int> のように型を書きます）`, s.from, `class template argument deduction for '${name}'`);
-          if (!ctx.typedefs.has(name)) throw ctx.syntaxError(`型 ${name} が見つかりません`, s.from, `unknown type name '${name}'`);
+          if (!ctx.typedefs.has(name)) throw ctx.syntaxError(unknownTypeJa(ctx, name), s.from, `unknown type name '${name}'`);
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
           break;
         }

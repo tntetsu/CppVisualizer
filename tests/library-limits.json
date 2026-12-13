@@ -795,7 +795,7 @@
     "stdatomic.h": "unsupported",
     "stdbool.h": "supported",
     "stddef.h": "supported",
-    "stdint.h": "unsupported",
+    "stdint.h": "supported",
     "stdio.h": "supported",
     "stdlib.h": "supported",
     "stdnoreturn.h": "unsupported",
@@ -1033,6 +1033,12 @@
      "undeclared": [],
      "internal-error": []
     },
+    "stdint.h": {
+     "supported": [],
+     "unsupported": [],
+     "undeclared": [],
+     "internal-error": []
+    },
     "stdio.h": {
      "supported": [
       "fgets",
@@ -1200,7 +1206,7 @@
     "cstdlib": "supported",
     "cstring": "supported",
     "climits": "supported",
-    "cstdint": "unsupported",
+    "cstdint": "supported",
     "cctype": "supported",
     "ctime": "supported",
     "random": "unsupported",

@@ -43,6 +43,8 @@ class StructureReader {
       }
       if (last) this.ctx.typedefs.set(last, T.int);
     }
+    // ヘッダーが定める size_t・int32_t など（ADR-041）
+    for (const m of source.matchAll(/^[ \t]*#[ \t]*include[ \t]*<([^>]+)>/gm)) this.ctx.includeTypedefs(m[1]);
     // <stdarg.h> の va_list（ADR-031。lezer は va_arg(ap, int) の型を誤りと読むので、ここで文の形を読み直す）
     if (STDARG_INCLUDE.test(source)) { this.ctx.typedefs.set('va_list', T.int); this.ctx.includes.add('stdarg.h'); }
   }

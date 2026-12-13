@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-040 -->
+<!-- 反映済み: ADR-041 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -52,7 +52,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 **C**（C17）：
 
-`int`・`long`・`short`・`char`・`unsigned`・`double`・`float`・`bool`、配列（1 次元・2 次元）、ポインタ（ポインタのポインタも）、構造体（`typedef`）、`enum`、`const`、`if`・`while`・`do`／`while`・`for`・`switch`、関数（値渡し・ポインタ渡し・配列の受け渡し・構造体の受け渡し・再帰・プロトタイプ・`static` の変数）、グローバル変数、`#include <…>`・`#define`。ライブラリは `printf`・`scanf`・`puts`・`fgets`・`sprintf`、`malloc`・`calloc`・`realloc`・`free`、`string.h`・`math.h`・`ctype.h` の主な関数、`rand`（本物と同じ列）。
+`int`・`long`・`short`・`char`・`unsigned`・`double`・`float`・`bool`・`size_t`・`int32_t`（`<stdint.h>` の型）、配列（1 次元・2 次元）、ポインタ（ポインタのポインタも）、構造体（`typedef`）、`enum`、`const`、`if`・`while`・`do`／`while`・`for`・`switch`、関数（値渡し・ポインタ渡し・配列の受け渡し・構造体の受け渡し・再帰・プロトタイプ・`static` の変数）、グローバル変数、`#include <…>`・`#define`。ライブラリは `printf`・`scanf`・`puts`・`fgets`・`sprintf`、`malloc`・`calloc`・`realloc`・`free`、`string.h`・`math.h`・`ctype.h` の主な関数、`rand`（本物と同じ列）。
 
 関数へのポインタと `qsort`・`bsearch`（比べ方の関数を本物の glibc と同じ順に呼ぶ）、可変長引数の関数（`int sum(int n, ...)` と `<stdarg.h>`。渡された値の並び `...` と、次に読む値を指す `va_list` が見えます）も使えます。
 

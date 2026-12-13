@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-040 -->
+<!-- 反映済み: ADR-041 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
@@ -208,8 +208,8 @@
       <table>
         <thead><tr><th></th><th>内容</th></tr></thead>
         <tbody>
-          <tr><td>前処理</td><td><code>#include &lt;…&gt;</code>（下の標準ライブラリのヘッダーと <code>&lt;stdbool.h&gt;</code>・<code>&lt;limits.h&gt;</code>・<code>&lt;stddef.h&gt;</code>）、<code>#define</code>（定数と、引数のあるマクロ）</td></tr>
-          <tr><td>型</td><td><code>int</code>・<code>long</code>・<code>short</code>・<code>char</code>・<code>unsigned</code>・<code>double</code>・<code>float</code>・<code>bool</code>、配列（1 次元・2 次元）、ポインタ（ポインタのポインタも）、構造体（<code>struct</code>・<code>typedef</code>）、<code>enum</code>、<code>const</code>。大きさは本物（64 ビットの Linux の <code>gcc</code>）と同じです（<code>int</code> は 4 バイト、<code>long</code> とポインタは 8 バイト）</td></tr>
+          <tr><td>前処理</td><td><code>#include &lt;…&gt;</code>（下の標準ライブラリのヘッダーと <code>&lt;stdbool.h&gt;</code>・<code>&lt;limits.h&gt;</code>・<code>&lt;stddef.h&gt;</code>・<code>&lt;stdint.h&gt;</code>）、<code>#define</code>（定数と、引数のあるマクロ）</td></tr>
+          <tr><td>型</td><td><code>int</code>・<code>long</code>・<code>short</code>・<code>char</code>・<code>unsigned</code>・<code>double</code>・<code>float</code>・<code>bool</code>、<code>size_t</code>・<code>int32_t</code>・<code>uint8_t</code> など（<code>&lt;stdint.h&gt;</code> の型）、配列（1 次元・2 次元）、ポインタ（ポインタのポインタも）、構造体（<code>struct</code>・<code>typedef</code>）、<code>enum</code>、<code>const</code>。大きさは本物（64 ビットの Linux の <code>gcc</code>）と同じです（<code>int</code> は 4 バイト、<code>long</code> とポインタは 8 バイト）</td></tr>
           <tr><td>文</td><td>変数の宣言と代入（<code>+=</code>・<code>++</code> などを含む）、<code>if</code>／<code>else</code>、<code>while</code>、<code>do</code>／<code>while</code>、<code>for</code>、<code>switch</code>、<code>break</code>／<code>continue</code>、<code>return</code></td></tr>
           <tr><td>式</td><td>算術（整数の割り算・<code>unsigned</code> の折り返しも本物の C と同じ）、比較、<code>&amp;&amp;</code>／<code>||</code>／<code>!</code>、ビット演算・シフト、条件演算子 <code>? :</code>、キャスト、<code>sizeof</code>、<code>&amp;</code>・<code>*</code>・<code>-&gt;</code>・ポインタの足し算と引き算、配列の名前を先頭の要素へのポインタとして使うこと</td></tr>
           <tr><td>関数</td><td>値渡し・ポインタ渡し、配列を受け取る関数、構造体を受け取る・返す関数、再帰、関数の宣言（プロトタイプ）、関数の中の <code>static</code> の変数、グローバル変数、<strong>関数へのポインタ</strong>（<code>int (*f)(int, int) = add;</code>・関数へのポインタの配列・構造体のフィールド・<code>typedef</code>・引数として渡す）、<strong>可変長引数の関数</strong>（<code>int sum(int n, ...)</code>。<code>&lt;stdarg.h&gt;</code> の <code>va_list</code>・<code>va_start</code>・<code>va_arg</code>・<code>va_end</code>・<code>va_copy</code>。呼ばれた関数の変数に、渡された値の並び <code>...</code> が表示され、<code>va_list</code> は次に読む値を指す矢印で表示されます。渡した数より多く読む・型を違えて読む・<code>va_end</code> を忘れる、はエラーになります）</td></tr>

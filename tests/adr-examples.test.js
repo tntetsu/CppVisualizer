@@ -2090,3 +2090,50 @@ test('ADR-040 例 4：並んでいないので lower_bound はない・イテレ
     "no match for 'operator--' (operand type is 'std::__detail::_Node_iterator<int, true, false>')");
   assert.match(cppError(`${H}int main() {\n    unordered_set<pair<int, int>> s;\n    return 0;\n}\n`).gcc, /^use of deleted function 'std::unordered_set<_Value, _Hash, _Pred, _Alloc>::unordered_set\(\)/);
 });
+
+// ── ADR-041：size_t・<stdint.h> の型など、標準のヘッダーが定める型の名前 ──
+const sizeEx1 = `#include <stdio.h>
+#include <string.h>
+int main(void) {
+    const char *s = "banana";
+    size_t n = 0;
+    for (size_t i = 0; i < strlen(s); i++) {
+        if (s[i] == 'a') {
+            n++;
+        }
+    }
+    printf("%zu %zu\\n", n, sizeof(n) - 3);
+    return 0;
+}
+`;
+
+test('ADR-041 例 1：C の size_t の変数と for 文が gcc と同じに動き、変数のビューの型は unsigned long', () => {
+  assert.equal(stdout(sizeEx1), '3 5\n');
+  const trace = new CDebugger(sizeEx1).trace;
+  const last = trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(last.callStack[0].varTypes.n, 'unsigned long');
+});
+
+test('ADR-041 例 2：C++ の int64_t・uint8_t・size_t・string::npos が g++ と同じに動く', () => {
+  assert.equal(cppOut(`#include <iostream>
+#include <string>
+#include <cstdint>
+using namespace std;
+int main() {
+    int64_t big = INT64_MAX;
+    uint8_t b = 200;
+    b += 100;
+    string s = "kiwi";
+    size_t pos = s.find('z');
+    cout << big << " " << static_cast<int>(b) << " " << (pos == string::npos) << endl;
+    return 0;
+}
+`), '9223372036854775807 44 1\n');
+});
+
+test('ADR-041 例 3：ヘッダーが足りないときは、本物と同じ文面で止め、含めるヘッダーを説明する', () => {
+  const e = syntaxError('#include <math.h>\nint main(void) {\n    size_t n = 1;\n    return (int)n;\n}\n');
+  assert.equal(e.gcc, "unknown type name 'size_t'");
+  assert.match(e.message, /<stddef\.h> を #include します/);
+  assert.equal(cppError('#include <iostream>\nint main() {\n    std::int32_t x = 1;\n    return x;\n}\n').gcc, "'int32_t' is not a member of 'std'");
+});

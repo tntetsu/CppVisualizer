@@ -459,6 +459,24 @@ const MUTATIONS = [
   { name: 'map の要素の pair を g++ の文面で const なしに書く', file: 'src/engine/check.js',
     from: "  if (isPair(t)) return `std::pair<${t.mapPair ? 'const ' : ''}${gppTypeName(", to: "  if (isPair(t)) return `std::pair<${gppTypeName(", test: 'tests/compile-errors.test.js' },
 
+  // size_t・<stdint.h> の型（ADR-041）
+  { name: 'size_t：C の <stdio.h> で size_t を使えなくする', file: 'src/engine/std-typedefs.js',
+    from: "  'stdio.h': S, 'stdlib.h': S,", to: "  'stdlib.h': S,", test: 'tests/std-typedefs.test.js' },
+  { name: 'size_t：C++ の <iostream> だけで int32_t を使えなくする', file: 'src/engine/std-typedefs.js',
+    from: '  iostream: SPI, string: SPI,', to: '  iostream: SP, string: SPI,', test: 'tests/std-typedefs.test.js' },
+  { name: 'size_t：std::int32_t を <cstdint> のほかでも使わせる', file: 'src/engine/std-typedefs.js',
+    from: 'const CPP_STD_DEFAULT = SP;', to: 'const CPP_STD_DEFAULT = [...SP, ...STDINT];', test: 'tests/std-typedefs.test.js' },
+  { name: 'size_t：int_fast32_t を（glibc の long でなく）int にする', file: 'src/engine/std-typedefs.js',
+    from: "[`int_fast${w}_t`, w === 8 ? T.schar : T.long]", to: "[`int_fast${w}_t`, w === 8 ? T.schar : SIGNED[w]]", test: 'tests/std-typedefs.test.js' },
+  { name: 'size_t：size_t を符号付きの long にする', file: 'src/engine/std-typedefs.js',
+    from: "  ['size_t', T.ulong], ['ptrdiff_t', T.long],", to: "  ['size_t', T.long], ['ptrdiff_t', T.long],", test: 'tests/std-typedefs.test.js' },
+  { name: 'size_t：INT64_MIN を 1 大きくする', file: 'src/engine/std-typedefs.js',
+    from: "const L_MIN = '(-9223372036854775807L - 1)'", to: "const L_MIN = '(-9223372036854775807L)'", test: 'tests/oracle.test.js' },
+  { name: 'size_t：ヘッダーのない size_t を（gcc の unknown type name でなく）組み込みの型の語と読む', file: 'src/engine/parse.js',
+    from: '          if (!PRIMITIVE_WORDS.has(v)) {', to: '          if (!PRIMITIVE_WORDS.has(v) && ctx.typedefs.has(v)) {', test: 'tests/compile-errors.test.js' },
+  { name: 'size_t：string::npos の値を size_t の最大より 1 小さくする', file: 'src/engine/parse.js',
+    from: '{ value: 18446744073709551615n, raw:', to: '{ value: 18446744073709551614n, raw:', test: 'tests/oracle.test.js' },
+
   // C の可変長引数（ADR-031。台帳 XR-052）
   { name: '可変長引数：渡した数より多く va_arg で読んでも止めない', file: 'src/engine/interpreter.js',
     from: '      if (i >= box.length) {', to: '      if (false) {', test: 'tests/ub.test.js' },
