@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.6.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.7.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.6.js';
+import { run } from './cpp-interpreter-0.1.7.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.6.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.6.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.6.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.7.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.7.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.7.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.6'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.7'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -370,7 +370,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next release | | `priority_queue` and `set` accept structs with `operator<` as elements (`operator>` for `greater`) and comparison types with `operator()` ([ADR-036](adr/ADR-036-user-comparators.md); 0.1.6 gives `Unsupported`). The comparison is called the same number of times and in the same order as the real library, and appears in the trace (`set` compares along the same red-black tree as libstdc++). The `class` of the value JSON names the comparison type, as in `set<string, ByLen>`. `pq.emplace(Node{3, 5})` (one value of the same type for a struct without constructors) was a `CompileError`; fixed. `decltype` and a braced subscript (`m[{1, 2}]`) are now `Unsupported` instead of a `CompileError` (syntax error) |
+| 0.1.7 | 2026-12-13 | `priority_queue` and `set` accept structs with `operator<` as elements (`operator>` for `greater`) and comparison types with `operator()` ([ADR-036](adr/ADR-036-user-comparators.md); 0.1.6 gives `Unsupported`). The comparison is called the same number of times and in the same order as the real library, and appears in the trace (`set` compares along the same red-black tree as libstdc++). The `class` of the value JSON names the comparison type, as in `set<string, ByLen>`. `pq.emplace(Node{3, 5})` (one value of the same type for a struct without constructors) was a `CompileError`; fixed. `decltype` and a braced subscript (`m[{1, 2}]`) are now `Unsupported` instead of a `CompileError` (syntax error) |
 | 0.1.6 | 2026-12-13 | Structured binding declarations outside range-based `for` (`auto [q, r] = divmod(17, 5);`, `auto& [a, b] = p;`, `const auto& [k, v] = f();`, inside functions) work ([ADR-035](adr/ADR-035-structured-binding-declarations.md); 0.1.5 gives `Unsupported`). A declaration with three nested templates such as `vector<vector<pair<int, int>>>` was misread as an expression and reported as an error; fixed |
 | 0.1.5 | 2026-12-13 | `queue`, `stack`, `priority_queue` (`less`, `greater`) and `set` work (`<queue>`, `<stack>`, `<set>`, `<functional>`; [ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` in 0.1.4). Their value JSON has the same shape as `vector` (`{"type": "list", …}`). A braced list in a range-based `for` (`for (int x : {1, 2})`) is reported as `Unsupported` instead of a syntax error |
 | 0.1.4 | 2026-12-13 | `pair` (`make_pair`, comparisons, `sort` without a comparison function), `{ }` inside expressions (`return {a, b};`, `v.push_back({x, y})`, `p = {1, 2}`, `f({1, 2})`) and `v.emplace_back(…)` work ([ADR-033](adr/ADR-033-pair.md); 0.1.3 gives `Unsupported`, and a syntax error for `{ }` inside expressions). The value JSON of a `pair` has the same shape as a struct (`{"type": "struct", …}`, type name `pair<int, int>`) |
