@@ -17,7 +17,7 @@ import { tokenize, maskCppKeywords, unescape, LexError } from './lexer.js';
 import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -86,6 +86,7 @@ function stdTemplate(name, args, err, constFirst = false) {
   };
   const cmpOf = (t, i) => {   // 比べ方の型引数：less<要素の型>・greater<要素の型>・自分で書いた比べ方の型（構造体。operator() は静的な検査が調べる。ADR-036）
     if (t?.kind === 'struct' && !t.stdPair && !t.mapPair) return t;
+    if (t?.kind === 'lambda') return t;   // decltype(cmp)（ADR-037）
     if (t?.kind === 'ptr') throw err(`${name} の比べ方に関数へのポインタを使うこと（比べ方の型 struct … { bool operator()(…) const; } が使えます）`, `a function pointer as the comparison type of std::${name}`, true);
     if (t?.kind !== 'cmp') throw err(`${name} の比べ方の型 ${typeName(t)}（less<…>・greater<…>・operator() を書いた構造体が使えます）`, `the comparison type '${typeName(t)}' of std::${name}`, true);
     if (!sameType(t.of, args[0])) throw err(`要素の型（${typeName(args[0])}）と違う型の比べ方 ${typeName(t)}`, `the comparison type '${typeName(t)}' of std::${name}`, true);
@@ -1053,6 +1054,7 @@ export function parse(source, { lang = 'c' } = {}) {
   const conv = new Converter(ctx);
   // ラムダ式（Phase 6b）：本体は文なので、式の解析器（ExprParser）は読めない。式の中の [ の位置から、木の節を引いて変換する
   ctx.lambdas = new Map();
+  ctx.lambdaVars = new Map();   // auto で宣言したラムダ式の変数の名前 → ラムダ式の節（decltype(cmp)。ADR-037）
   ctx.converter = conv;
   if (lang === 'cpp') tree.iterate({ enter: (n) => { if (n.name === 'LambdaExpression') ctx.lambdas.set(n.from, n.node); } });
   const body = [];
@@ -1419,8 +1421,14 @@ class Converter {
           break;
         case 'static': case 'extern': case 'StorageClassSpecifier': case 'register': case 'inline': break;
         default:
-          // decltype(x)（ラムダの比べ方 priority_queue<int, vector<int>, decltype(cmp)> など）はまだ（構文エラーとは言わない。ADR-036 で見つけた）
-          if (ctx.lang === 'cpp' && /^decltype\b/.test(text(ctx, s))) throw ctx.unsupported('decltype（ラムダ式の比べ方は、operator() を書いた構造体にします）', s.from, 'decltype');
+          // decltype(x)：ラムダ式の変数のほかはまだ（構文エラーとは言わない。ADR-036 で見つけた）
+          if (ctx.lang === 'cpp' && /^decltype\b/.test(text(ctx, s))) {
+            // decltype(cmp)：auto で宣言したラムダ式の変数の型（priority_queue・set の比べ方の型引数。ADR-037）
+            const m = text(ctx, s).match(/^decltype\s*\(\s*([A-Za-z_]\w*)\s*\)$/);
+            const lam = m && ctx.lambdaVars.get(m[1]);
+            if (lam) { words.push({ t: 'base', type: lambdaType(lam, m[1]) }); break; }
+            throw ctx.unsupported('decltype（ラムダ式の変数の decltype(cmp) を priority_queue・set の比べ方に使うことだけができます）', s.from, 'decltype');
+          }
           throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, s)}）`, s.from, `expected declaration specifiers before '${text(ctx, s)}'`);
       }
     }
@@ -2015,6 +2023,9 @@ class Converter {
         id: ctx.node('Identifier', r.nameNode.from, r.nameNode.to, { name: r.name }),
         ctype: type, init, isConst, ...(r.staticOwner ? { staticOwner: r.staticOwner } : {}), ...(r.selfConst ? { selfConst: true } : {}),
       }));
+      // auto cmp = [](…) { … };：decltype(cmp) をこのラムダ式の型にする（priority_queue・set の比べ方。ADR-037）
+      if (init?.type === 'LambdaExpression' && type === T.auto) ctx.lambdaVars.set(r.name, init);
+      else ctx.lambdaVars.delete(r.name);
     }
     const vars = decls.filter(x => x.type === 'VariableDeclarator');
     const protos = decls.filter(x => x.type === 'FunctionPrototype');

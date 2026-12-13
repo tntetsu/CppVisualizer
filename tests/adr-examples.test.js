@@ -1708,8 +1708,7 @@ test('ADR-036 例 3：比べ方の書き方の誤りは g++ と同じ文面で�
   assert.equal(cppError(cmp('(const Node &a, const Node &b) const', '    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(1);')).gcc, "no match for call to '(Cmp) (int&, int&)'");
 });
 
-test('ADR-036 例 4：ラムダ式の比べ方・フィールドのある比べ方の型・比べ方のオブジェクトを渡して作ることは「まだ対応していません」', () => {
-  assert.ok(unsupportedOf(cppError(adapterMain('    auto cmp = [](int a, int b) { return a > b; };\n    priority_queue<int, vector<int>, decltype(cmp)> pq(cmp);\n    pq.push(1);'))));
+test('ADR-036 例 4：フィールドのある比べ方の型・比べ方のオブジェクトを渡して作ることは「まだ対応していません」（ラムダ式の比べ方は ADR-037 で動くようにした）', () => {
   const fields = '#include <queue>\n#include <vector>\nusing namespace std;\nstruct Cmp {\n    int k = 1;\n    bool operator()(int a, int b) const {\n        return a * k > b * k;\n    }\n};\nint main() {\n    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(1);\n    return 0;\n}\n';
   assert.ok(unsupportedOf(cppError(fields)));
   const obj = '#include <set>\nusing namespace std;\nstruct Cmp {\n    bool operator()(int a, int b) const {\n        return a > b;\n    }\n};\nint main() {\n    set<int, Cmp> s(Cmp{});\n    s.insert(1);\n    return 0;\n}\n';
@@ -1720,4 +1719,78 @@ test('ADR-036：greater<構造体> のプログラムを同じプロセスで 2 
   const src = adapterMain('    struct Task {\n        int pri;\n        bool operator>(const Task &o) const { return pri > o.pri; }\n    };\n    priority_queue<Task, vector<Task>, greater<Task>> pq;\n    pq.push({3});\n    pq.push({1});\n    cout << pq.top().pri << endl;');
   assert.equal(cppOut(src), '1\n');
   assert.equal(cppOut(src), '1\n');
+});
+
+// ── ADR-037：ラムダ式の比べ方（decltype(cmp)） ──
+const lambdaEx1 = `#include <iostream>
+#include <queue>
+#include <set>
+#include <string>
+#include <vector>
+using namespace std;
+int main() {
+    vector<int> dist = {4, 1, 3};
+    int calls = 0;
+    auto cmp = [&](int a, int b) {
+        calls++;
+        return dist[a] > dist[b];
+    };
+    priority_queue<int, vector<int>, decltype(cmp)> pq(cmp);
+    pq.push(0);
+    pq.push(1);
+    pq.push(2);
+    while (!pq.empty()) {
+        cout << pq.top() << " ";
+        pq.pop();
+    }
+    cout << calls << endl;
+    auto byLen = [](const string &a, const string &b) { return a.size() < b.size(); };
+    set<string, decltype(byLen)> words(byLen);
+    words.insert("kiwi");
+    words.insert("apple");
+    words.insert("fig");
+    for (const string &w : words) {
+        cout << w << " ";
+    }
+    cout << endl;
+    return 0;
+}
+`;
+const lambdaMain = (body) => adapterMain(`    auto cmp = [](int a, int b) { return a > b; };\n${body}`);
+
+test('ADR-037 例 1：decltype(cmp) の priority_queue（[&] で変数を参照する）・set が動き、比べ方を本物と同じ回数だけ呼ぶ', () => {
+  assert.equal(cppOut(lambdaEx1), '1 2 0 3\nfig kiwi apple \n');
+});
+
+test('ADR-037 例 2：push・insert の行からラムダ式に入る。型の欄は priority_queue<int, vector<int>, decltype(cmp)>', () => {
+  const dbg = new CDebugger(lambdaEx1, { lang: 'cpp' });
+  const entered = new Set();
+  let ev;
+  for (let r = dbg.humanStep(); !r.done; r = dbg.humanStep()) {
+    ev = dbg.getCurrentEvent();
+    const top = ev.callStack.at(-1);
+    if (ev.callStack.length === 2) entered.add(`${top.name}@${top.loc?.line}`);
+  }
+  assert.ok(entered.has('lambda#1@16') && entered.has('lambda#2@26'), JSON.stringify([...entered]));
+  const types = ev.callStack.at(-1).varTypes;
+  assert.equal(types.pq, 'priority_queue<int, vector<int>, decltype(cmp)>');
+  assert.equal(types.words, 'set<string, decltype(byLen)>');
+});
+
+test('ADR-037 例 3：ラムダ式を渡さずに作る・引数の合わないラムダ式は、g++ と同じ文面で止める', () => {
+  const pq = cppError(lambdaMain('    priority_queue<int, vector<int>, decltype(cmp)> pq;\n    pq.push(1);'));
+  assert.equal(pq.gcc, "no matching function for call to 'std::priority_queue<int, std::vector<int>, main()::<lambda(int, int)> >::priority_queue()'");
+  assert.equal(pq.line, 10);
+  // set は g++ の最初の誤りがライブラリの中だけ（利用者のプログラムの行がない）なので、tests/cpp-compile-errors では比べられない。行は宣言の行
+  const set = cppError(lambdaMain('    set<int, decltype(cmp)> s;\n    s.insert(1);'));
+  assert.equal(set.gcc, "use of deleted function 'main()::<lambda(int, int)>::<lambda>()'");
+  assert.equal(set.line, 10);
+  const bad = adapterMain('    auto cmp = [](const string &a, const string &b) { return a < b; };\n    priority_queue<int, vector<int>, decltype(cmp)> pq(cmp);\n    pq.push(1);');
+  assert.equal(cppError(bad).gcc, "no match for call to '(main()::<lambda(const std::string&, const std::string&)>) (int&, int&)'");
+});
+
+test('ADR-037 例 4：ラムダ式でない変数の decltype・(cmp) のほかの形で作ること・mutable のラムダ式は「まだ対応していません」', () => {
+  assert.equal(unsupportedOf(cppError(adapterMain('    int x = 1;\n    priority_queue<int, vector<int>, decltype(x)> pq;'))), 'decltype is not supported yet');
+  assert.ok(unsupportedOf(cppError(lambdaMain('    vector<int> v = {1, 2};\n    set<int, decltype(cmp)> s(v.begin(), v.end(), cmp);\n    s.insert(3);'))));
+  assert.ok(unsupportedOf(cppError(adapterMain('    int n = 0;\n    auto cmp = [n](int a, int b) mutable { n++; return a < b; };\n    priority_queue<int, vector<int>, decltype(cmp)> pq(cmp);\n    pq.push(1);'))));
 });

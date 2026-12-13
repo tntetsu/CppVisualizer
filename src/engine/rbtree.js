@@ -18,6 +18,12 @@ export function attachTree(arr, tree) {
   return tree;
 }
 
+/** 要素の並びに、比べ方のラムダ式の値（クロージャ。pq(cmp)。ADR-037）を付ける。木と同じく数え上げに出ない */
+export function attachComparator(arr, cl) {
+  Object.defineProperty(arr, '__cmp', { value: cl, writable: true, configurable: true, enumerable: false });
+  return cl;
+}
+
 /** _Rb_tree_increment（中順の次。最後なら null） */
 export function next(x) {
   if (x.right) {

@@ -192,6 +192,16 @@ export function closure(fn, lambda) {
   return Object.freeze(new CType('closure', { fn, lambda, size: 1, align: 1 }));
 }
 export const isClosure = (t) => t?.kind === 'closure';
+/**
+ * decltype(cmp) の型（cmp は auto で宣言したラムダ式の変数。ADR-037）：priority_queue・set の比べ方の型引数にだけ使う。
+ * lambda はラムダ式の節（呼び出しの型は静的な検査が付ける lambda.ctype）。ラムダ式ごとに 1 つ
+ */
+const lambdaTypes = new WeakMap();
+export function lambdaType(lambda, varName) {
+  let t = lambdaTypes.get(lambda);
+  if (!t) lambdaTypes.set(lambda, (t = Object.freeze(new CType('lambda', { lambda, varName, name: `decltype(${varName})`, size: 1, align: 1 }))));
+  return t;
+}
 
 export const isAuto = (t) => t === T.auto || (t?.kind === 'ref' && t.to === T.auto);
 

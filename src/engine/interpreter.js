@@ -11,7 +11,7 @@ import {
   T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
   isPair, userOrdered,
 } from './types.js';
-import { newTree, attachTree, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
+import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
   ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange,
@@ -949,12 +949,14 @@ function* valueOf(init, t, env, rt, d, cd) {
 function* buildVector(vi, vt, env, rt, d, cd) {
   const v = makeStorage(vt, 'zero');
   switch (vi.kind) {
-    case 'empty': break;
+    case 'empty':
+      if (vi.cmpArg) attachComparator(v, (yield rv(vi.cmpArg, env, rt, d, cd)));   // pq(cmp)：比べ方のラムダ式を持つ（ADR-037）
+      break;
     case 'list':
       if (vi.compare) {   // 自分で書いた比べ方の set：要素をすべて作ってから、端（end()）を手がかりに順に入れる（libstdc++ の _M_insert_range_unique。ADR-036）
         const xs = [];
         for (const e of vi.items) xs.push((yield valueOf(e, vt.of, env, rt, d, cd)));
-        const lt = userLess(vi.compare, vt, rt, d, cd, vi.items[0]?.loc ?? vt.loc);
+        const lt = userLess(vi.compare, vt, rt, d, cd, vi.items[0]?.loc ?? vt.loc, v);
         // g++ 13 は、文字列リテラルだけの { } を const char* の範囲として渡す（set(first, last) → _M_emplace_unique。端を手がかりにしない）
         const literals = isStringType(vt.of) && vi.items.length > 0 && vi.items.every(e => e.isString);
         for (const x of xs) setInsertUser(v, vt, x, lt, rt, !literals);
@@ -967,7 +969,7 @@ function* buildVector(vi, vt, env, rt, d, cd) {
       break;
     case 'range': {   // set<int> s(v.begin(), v.end())・priority_queue<int> pq(v.begin(), v.end())（ADR-034）
       const src = yield rv(vi.from, env, rt, d, cd);
-      const lt = vi.compare ? userLess(vi.compare, vt, rt, d, cd, vi.from.loc) : null;   // 自分で書いた比べ方（ADR-036）
+      const lt = vi.compare ? userLess(vi.compare, vt, rt, d, cd, vi.from.loc, v) : null;   // 自分で書いた比べ方（ADR-036）
       for (const x of src) {
         const c = copyValue(x);
         if (vt.adapter !== 'set') v.push(c);
@@ -1101,8 +1103,9 @@ function setFind(v, x, t, loc) {
  * a・b は比べる値の場所（ポインタ）。真なら a が先。ライブラリの手順（stdsort.js・rbtree.js）から呼ばれるので、sort と同じく
  * 入れ子の駆動役で最後まで動かす（ADR-016）。比べ方の型の operator() の this は、ライブラリが持つ比べ方のオブジェクト
  */
-function userLess(info, t, rt, d, cd, loc) {
+function userLess(info, t, rt, d, cd, loc, v) {
   const et = t.of;
+  if (info.kind === 'closure' && !v.__cmp) throw new CRuntimeError('internal', '比べ方のラムダ式がありません', loc, 'internal error: missing lambda comparison');
   const fn = rt.functions.get(info.key);
   let self = null;
   if (info.kind === 'functor') {
@@ -1115,9 +1118,10 @@ function userLess(info, t, rt, d, cd, loc) {
     return isStruct(pt) || isStringType(pt) ? copyValue(v) : convert(v, et, pt, loc);
   };
   function* call(a, b) {
-    const r = info.kind === 'operator' && info.owner
-      ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, makePtr(a.base, a.offset, info.owner))   // a.operator<(b)
-      : yield callFunction(fn, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, { discarded: false }, self);
+    const r = info.kind === 'closure' ? yield callClosure(v.__cmp, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc)   // pq(cmp) のラムダ式（ADR-037）
+      : info.kind === 'operator' && info.owner
+        ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, makePtr(a.base, a.offset, info.owner))   // a.operator<(b)
+        : yield callFunction(fn, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, { discarded: false }, self);
     return truthy(r, loc);
   }
   return (a, b) => drive(call(a, b));
@@ -1249,7 +1253,7 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
   // 空の queue・stack・priority_queue の pop・front・back・top は未定義動作（本物は結果が決まらない）
   const empty = () => new CRuntimeError('out-of-bounds', `空の ${A} の ${name} を使おうとしました（使う前に empty() で確かめます）`, node.loc, `${name}() called on empty std::${A}`);
   // 自分で書いた比べ方（ADR-036）：本物と同じ順に呼ぶ。priority_queue のヒープの手順・set の木の手順に渡す
-  const lt = node.userCompare ? userLess(node.userCompare, t, rt, d, cd, node.loc) : null;
+  const lt = node.userCompare ? userLess(node.userCompare, t, rt, d, cd, node.loc, v) : null;
   const pqOps = () => (lt ? userHeapOps(v, t, lt, rt) : heapOps(v, elemLess(t, node.loc)));
   switch (name) {
     case 'size': return BigInt(v.length);

@@ -88,3 +88,7 @@ int main() {
 - 赤黒木：`tests/rbtree.test.js`（乱数で作った insert・erase・count を、比べ方の呼ばれた順のハッシュで g++ と比べる。4 通り。削除のあとの組み替えのすべての通りに届く）
 - まだ対応していないもの：`tests/unsupported/cmp_*.cpp`（6 本）・`decltype.cpp`・`subscript_brace.cpp`。ADR-034 の `adapter_custom_cmp.cpp`・`adapter_struct_elem.cpp` は動くようになったので消した
 - 例 1〜4：`tests/adr-examples.test.js`（直す前のコードで失敗することを確かめた）。同じプログラムを 1 つのプロセスで 2 回動かすテストも足した（`greater<Task>` の型を名前で使い回していて、2 回目の実行で前の実行の構造体を指していた。画面で実行し直すときも同じ。types.js の comparatorType を型そのもので使い回すように直した）。ADR-034 例 5 の「まだ」の確かめは、この ADR に合わせて直した
+
+## 追記（2026-12-13、ADR-037）
+
+決定 5 の「広げないもの」のうち、ラムダ式の比べ方（`decltype(cmp)` を比べ方の型引数にして、`pq(cmp)`・`s(cmp)` とラムダ式を渡して作る）は ADR-037 で動くようにした。例 4 のテストはラムダ式を「まだ」から外し、動くことは ADR-037 例 1〜3 で確かめる。`tests/unsupported/cmp_decltype_lambda.cpp` は、残した「`(cmp)` のほかの形で作る」に直した。ラムダ式でない変数の `decltype` は、決定 6 のとおり「まだ」のまま。

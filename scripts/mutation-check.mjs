@@ -379,7 +379,14 @@ const MUTATIONS = [
   { name: 'emplace：コンストラクタのない構造体に同じ型の値 1 つを渡すのを誤りと言う', file: 'src/engine/check.js',
     from: '    if (same) arg = e.arguments[0];\n    else if (', to: '    if (false) arg = e.arguments[0];\n    else if (', test: 'tests/oracle.test.js' },
   { name: 'decltype を「まだ」と言わない（構文エラーと言う）', file: 'src/engine/parse.js',
-    from: "          if (ctx.lang === 'cpp' && /^decltype\\b/.test(text(ctx, s))) throw", to: '          if (false) throw', test: 'tests/check.test.js' },
+    from: "            throw ctx.unsupported('decltype（ラムダ式の変数の", to: "            if (false) throw ctx.unsupported('decltype（ラムダ式の変数の", test: 'tests/check.test.js' },
+  // priority_queue・set のラムダ式の比べ方（ADR-037）
+  { name: 'ラムダ式の比べ方：写すときに比べ方のラムダ式を写さない', file: 'src/engine/memory.js',
+    from: '    if (v.__cmp) attachComparator(arr, v.__cmp);', to: '', test: 'tests/oracle.test.js' },
+  { name: 'ラムダ式の比べ方：ラムダ式を渡さずに作っても g++ と同じ誤りと言わない', file: 'src/engine/check.js',
+    from: '    if (!init && !args?.length) {\n      throw this.error(`比べ方がラムダ式の', to: '    if (false) {\n      throw this.error(`比べ方がラムダ式の', test: 'tests/compile-errors.test.js' },
+  { name: 'ラムダ式の比べ方：引数の合わないラムダ式を止めない', file: 'src/engine/check.js',
+    from: '      if (!ft || ft.params.length !== 2 || !ft.params.every(param) ||', to: '      if (!ft || ft.params.length !== 2 || false ||', test: 'tests/compile-errors.test.js' },
   // C の可変長引数（ADR-031。台帳 XR-052）
   { name: '可変長引数：渡した数より多く va_arg で読んでも止めない', file: 'src/engine/interpreter.js',
     from: '      if (i >= box.length) {', to: '      if (false) {', test: 'tests/ub.test.js' },

@@ -2484,6 +2484,15 @@ class Checker {
     }
     // 引数：要素の値・要素への参照（set は const の参照だけ。要素は const のまま比べる）
     const param = (p) => (isRef(p) ? sameType(p.to, x) && (p.isConst || A === 'priority_queue') : sameType(p, x) || (isArith(p) && isArith(x)));
+    if (t.cmp?.kind === 'lambda') {   // decltype(cmp)：ラムダ式の比べ方（ADR-037）
+      const L = t.cmp.lambda, ft = L.ctype?.fn, cn = lambdaGpp(L), K = gppFull(x);
+      if (!ft || ft.params.length !== 2 || !ft.params.every(param) || !(isArith(ft.ret) || ft.ret === T.bool)) {
+        throw this.error(`比べ方のラムダ式 ${t.cmp.varName} は、要素（${tn}）を 2 つ受け取って bool を返すようにします（例：[](const ${tn} &a, const ${tn} &b) { return …; }）`, at,
+          A === 'priority_queue' ? `no match for call to '(${cn}) (${K}&, ${K}&)'`
+            : `no match for call to '(${cn}) (const ${close(`std::_Rb_tree<${K}, ${K}, ${close(`std::_Identity<${K}`)}, ${cn}, ${close(`std::allocator<${K}`)}`)}::key_type&, const ${K}&)'`);
+      }
+      return { kind: 'closure', params: ft.params };
+    }
     if (typeof t.cmp !== 'string') {   // 比べ方の型（struct Cmp { bool operator()(…) const; }）
       const C = t.cmp, cn = gppTypeName(C), K = gppFull(x);
       const mo = this.methodOwner(C, 'operator()');
@@ -2533,6 +2542,7 @@ class Checker {
    */
   adapterInit(t, args, brace, init, at) {
     this.orderedElem(t, at);
+    if (t.cmp?.kind === 'lambda') return this.lambdaAdapterInit(t, args, brace, init, at);
     if (init?.type === 'ConstructExpression' && sameType(init.ctype, t)) { args = init.args; brace = init.brace; init = null; }
     const list = init?.initList ? init : (args && brace) ? { elements: args, loc: at.loc, range: null } : null;
     if (list) {
@@ -2568,6 +2578,26 @@ class Checker {
     }
     throw this.error(`${t.adapter} の ( ) には、写す元の ${t.adapter}${t.adapter === 'set' || t.adapter === 'priority_queue' ? ' か、範囲（v.begin(), v.end()）' : ''}を書きます`, at,
       `no matching function for call to '${gppTypeName(t)}::${t.adapter}(${args.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`);
+  }
+
+  /**
+   * decltype(cmp) を比べ方にした priority_queue・set の初期化（ADR-037）：C++17 のラムダ式の型は既定のコンストラクタがないので、
+   * pq(cmp)・s(cmp) とラムダ式の変数を渡して作る（渡さないと g++ と同じ誤り）。写す（= pq2）もできる。ほかはまだ
+   */
+  lambdaAdapterInit(t, args, brace, init, at) {
+    const L = t.cmp.lambda, A = t.adapter;
+    if (init?.type === 'ConstructExpression' && sameType(init.ctype, t)) { args = init.args; brace = init.brace; init = null; }
+    if (init && !init.initList) { this.expr(init); this.convertible(init, t, init, 'init'); return { kind: 'copy', from: init }; }
+    if (args?.length === 1 && !brace && !args[0].initList) {
+      const a = decay(this.rvalue(args[0]));
+      if (sameType(a, t)) return { kind: 'copy', from: args[0] };
+      if (a?.kind === 'closure' && a.lambda === L) return { kind: 'empty', cmpArg: args[0] };   // 比べ方は使う所で確かめる（g++ と同じ）
+    }
+    if (!init && !args?.length) {
+      throw this.error(`比べ方がラムダ式の ${A} は、${A === 'set' ? 's' : 'pq'}(${t.cmp.varName}) のように、ラムダ式を渡して作ります（C++17 のラムダ式の型は、何も渡さずには作れません）`, at,
+        A === 'priority_queue' ? `no matching function for call to '${gppFull(t)}::priority_queue()'` : `use of deleted function '${lambdaGpp(L)}::<lambda>()'`);
+    }
+    throw this.unsupportedError(`比べ方がラムダ式の ${A} を、( ラムダ式 ) と写す元のほかの形で作ること`, at, `constructing std::${A} with a lambda comparison other than (cmp)`);
   }
 
   /** vector のメソッド（v.push_back(3)・v.size() など。ADR-009 の追記 5c） */
@@ -3045,6 +3075,7 @@ function convRank(a, p) {
 /** g++ の診断の型の書き方（int*・const char*。ポインタの * の前に空白を置かない） */
 export function gppTypeName(t) {
   if (isStringType(t)) return 'std::string';
+  if (t?.kind === 'lambda') return lambdaGpp(t.lambda);   // decltype(cmp)（ADR-037）
   if (isAdapter(t)) return gppAdapter(t, gppTypeName);   // ADR-034
   if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
   if (isMap(t)) return `std::map<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
@@ -3083,6 +3114,12 @@ function refQuoted(t) {
 /** g++ の診断の、const を付けた型（'const int'・'const std::string' {aka …}。ADR-025） */
 function constTypeQuoted(t) {
   return isStringType(t) ? "'const std::string' {aka 'const std::__cxx11::basic_string<char>'}" : `'const ${gppFull(t)}'`;
+}
+
+/** g++ の診断の、ラムダ式の型（main()::<lambda(const std::string&, const std::string&)>。ADR-037） */
+function lambdaGpp(L) {
+  const p = (t) => (isRef(t) ? `${t.isConst ? 'const ' : ''}${gppTypeName(t.to)}&` : gppTypeName(t));
+  return `${L.ownerName ? `${L.ownerName}()::` : ''}<lambda(${(L.ctype?.fn.params ?? []).map(p).join(', ')})>`;
 }
 
 /** テンプレートの引数の並びを閉じる（vector<vector<int> > のように、> が続くときは空白を挟む） */
