@@ -1394,3 +1394,68 @@ test('ADR-032 例 5：インタープリター単体（cpp-interpreter）でも�
   assert.deepEqual(L.toJSON(v['...']).items, [10, 20, 30]);
 });
 
+
+// ── ADR-033：pair（<utility>）と、式の中の { }・emplace_back ──
+
+const PAIR_CPP = `#include <iostream>
+#include <utility>
+#include <vector>
+#include <string>
+#include <algorithm>
+using namespace std;
+pair<int, int> divmod(int a, int b) {
+    return {a / b, a % b};
+}
+int main() {
+    pair<int, int> q = divmod(17, 5);
+    cout << q.first << " " << q.second << endl;
+    vector<pair<int, string>> v;
+    v.push_back({3, "c"});
+    v.push_back(make_pair(1, "z"));
+    v.emplace_back(1, "a");
+    sort(v.begin(), v.end());
+    for (const auto& e : v) {
+        cout << e.first << e.second << " ";
+    }
+    cout << endl;
+    return 0;
+}
+`;
+const pairMain = (body) => `#include <iostream>\n#include <utility>\n#include <vector>\n#include <string>\nusing namespace std;\nint main() {\n${body}\n    return 0;\n}\n`;
+
+test('ADR-033 例 1：pair・make_pair・{ } で返す・push_back({ })・emplace_back・比べ方の関数を渡さない sort が動く（g++ と同じ出力）', () => {
+  assert.equal(cppOut(PAIR_CPP), '3 2\n1a 1z 3c \n');
+  // 型の違う pair へは first・second を変換して入れる。比べる演算は <utility> の定義どおり（NaN でも本物と同じ）
+  assert.equal(cppOut(pairMain('    pair<string, int> d = make_pair("alice", 85);\n    d = {"carol", 90};\n    pair<int, int> x(1, 9), y(2, 0);\n    cout << d.first << d.second << (x < y) << (x == make_pair(1, 9)) << (y >= x) << endl;')), 'carol90111\n');
+  assert.equal(cppOut(pairMain('    pair<double, int> n(0.0 / 0.0, 1), m(1.0, 2);\n    cout << (n < m) << (m < n) << (n == n) << endl;')), '100\n');
+});
+
+test('ADR-033 例 2：pair は構造体と同じに見える（型の欄は pair<int, int>）。宣言しただけでも first・second は 0', () => {
+  const dbg = new CDebugger(PAIR_CPP, { lang: 'cpp' });
+  let ev;
+  while (!dbg.humanStep().done) ev = dbg.getCurrentEvent();
+  const frame = ev.callStack.at(-1);
+  assert.equal(frame.varTypes.q, 'pair<int, int>');
+  assert.equal(frame.varTypes.v, 'vector<pair<int, string>>');
+  const q = ev.frameEnvs.at(-1).q;
+  assert.deepEqual([vm.literal(q.fields.first), vm.literal(q.fields.second)], ['3', '2']);
+  const z = new CDebugger(pairMain('    pair<int, int> z;\n    z.first = 5;'), { lang: 'cpp' });
+  let zv;
+  while (!z.humanStep().done) { const e = z.getCurrentEvent(); if (e.frameEnvs.at(-1)?.z) { zv = e.frameEnvs.at(-1).z; break; } }
+  assert.deepEqual([vm.literal(zv.fields.first), vm.literal(zv.fields.second)], ['0', '0']);
+});
+
+test('ADR-033 例 3：pair の書き方の誤りは g++ と同じ文面で止める', () => {
+  assert.equal(cppError(pairMain('    pair<int, int> p(1, 2);\n    cout << p << endl;')).gcc, "no match for 'operator<<' (operand types are 'std::ostream' {aka 'std::basic_ostream<char>'} and 'std::pair<int, int>')");
+  assert.equal(cppError(pairMain('    pair<int, int> p(1);')).gcc, "no matching function for call to 'std::pair<int, int>::pair(int)'");
+  assert.equal(cppError(pairMain('    pair<string, int> p = make_pair(1, 2);')).gcc, "conversion from 'pair<int,[...]>' to non-scalar type 'pair<std::__cxx11::basic_string<char>,[...]>' requested");
+  // コンストラクタのない構造体の emplace_back(1, 2)：g++（C++17）の最初のエラーは標準ライブラリの中なので、tests/cpp-compile-errors では比べられない
+  assert.equal(cppError(pairMain('    struct P { int a; int b; };\n    vector<P> v;\n    v.emplace_back(1, 2);')).gcc, 'new initializer expression list treated as compound expression [-fpermissive]');
+});
+
+test('ADR-033 例 4：まだ対応していないもの（p.swap(q)・get<0>(p)・< > を書かない pair・vector を持つ pair の比べ）', () => {
+  assert.equal(unsupportedOf(cppError(pairMain('    pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);'))), 'std::pair::swap is not supported yet');
+  assert.equal(unsupportedOf(cppError(pairMain('    pair<int, int> p(1, 2);\n    cout << get<0>(p) << endl;'))), 'std::get is not supported yet');
+  assert.equal(unsupportedOf(cppError(pairMain('    pair p(1, 2);'))), "class template argument deduction for 'pair' is not supported yet");
+  assert.equal(unsupportedOf(cppError(pairMain('    pair<int, vector<int>> p, q;\n    cout << (p < q) << endl;'))), "comparison of 'std::pair<int, std::vector<int> >' is not supported yet");
+});

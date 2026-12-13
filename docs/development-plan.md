@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-032 -->
+<!-- 反映済み: ADR-033 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -91,6 +91,10 @@ JS・Python・Go の可変長引数にそろえて（台帳 XR-052）、C の可
 ### C++ の可変長引数（2026-12-12）
 
 C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と同じ仕組みで動かした（ADR-032）。書き方の誤りは g++ の文面（`va_list` への代入は `invalid array assignment` など）。`nullptr` は `void *` として `...` に渡る。`string` などのオブジェクトを `...` に渡すこと、メンバー関数・ラムダ式・関数テンプレートの `...`、可変長引数の関数の多重定義は「まだ対応していません」。`tests/stricter/`・`tests/unsupported/` に `.cpp` を置いて g++ と比べられるようにした。
+
+### pair と、式の中の { }・emplace_back（2026-12-13）
+
+ほかの言語とそろえる残り（台帳 XR-049・XR-048・XR-053 など）を、田中さんが決めた順（`pair` → `queue`・`stack`・`priority_queue`・`set` → イテレーター → `<numeric>`・`<functional>` → スマートポインタ → スレッド → ラベル・`goto`）で進める。扱う範囲は、授業でよく使うものに加えて、開発でよく（ときどき）使うもの（田中さんの方針、2026-12-12）。最初の `pair`（`make_pair`・比べる演算・`sort`）と、一緒に使う式の中の `{ }`（`return {a, b};`・`v.push_back({x, y})`）・`v.emplace_back(…)` を動かした（ADR-033）。見せ方は構造体と同じ（画面の部品は変えない）。`p.swap(q)`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);` はまだ。範囲 `for` の外の構造化束縛の宣言（`auto [d, u] = pq.top();`）は XR-049 で決める
 
 ## 5. C の MVP の範囲（Phase 2）
 

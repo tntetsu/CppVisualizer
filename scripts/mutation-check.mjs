@@ -375,6 +375,21 @@ const MUTATIONS = [
     from: '    if (!same && info.overloads.length && (node.ctype.variadic || info.overloads.some(ov => ov.type.variadic))) {', to: '    if (false) {', test: 'tests/check.test.js' },
   { name: 'C++ の可変長引数：メンバー関数の ... を「まだ」と言わない（引数の数の誤りと言う）', file: 'src/engine/parse.js',
     from: "    if (d.variadic) throw ctx.unsupported('メンバー関数の可変長引数（...）'", to: "    if (false) throw ctx.unsupported('メンバー関数の可変長引数（...）'", test: 'tests/check.test.js' },
+  // pair と、式の中の { }・emplace_back（ADR-033）
+  { name: 'pair：宣言しただけの pair の first・second を 0 にしない（? になる）', file: 'src/engine/memory.js',
+    from: "makeStorage(f.type, type.stdPair ? 'zero' : fill)", to: 'makeStorage(f.type, fill)', test: 'tests/adr-examples.test.js' },
+  { name: 'pair：< を「first が小さいか、second が小さい」にする（<utility> の定義と違う）', file: 'src/engine/interpreter.js',
+    from: "    || (!leaf('<', b.fields.first, a.fields.first, f.type) && leaf('<', a.fields.second, b.fields.second, s.type));", to: "    || leaf('<', a.fields.second, b.fields.second, s.type);", test: 'tests/adr-examples.test.js' },
+  { name: 'pair：型の違う pair へ写すとき、first・second を変換しない（"alice" が string にならない）', file: 'src/engine/interpreter.js',
+    from: '  if (isPair(to) && isPair(from) && from !== to) {\n    const out', to: '  if (false) {\n    const out', test: 'tests/adr-examples.test.js' },
+  { name: 'pair：return {a, b}; の { } を戻り値の型で作らない（構文の誤りと言う）', file: 'src/engine/check.js',
+    from: "          this.braceExpr(s.argument, ret, 'return');   // return {1, 2};（ADR-033）\n", to: '', test: 'tests/adr-examples.test.js' },
+  { name: 'pair：型の違う pair の変換の誤りを、g++ の [...] の書き方にしない', file: 'src/engine/check.js',
+    from: '        const [df, dt] = pairDiff(from, to);', to: '        const [df, dt] = [gppFull(from), gppFull(to)];', test: 'tests/compile-errors.test.js' },
+  { name: 'pair：pair<const string, int> を map の要素の型にしない（for (pair<const string, int> &kv : m) が通らない）', file: 'src/engine/parse.js',
+    from: "    const constFirst = name === 'pair' && /^const\\b/.test(", to: "    const constFirst = false && /^const\\b/.test(", test: 'tests/compile-errors.test.js' },
+  { name: 'pair：first・second が数・文字列でない pair の比べを「まだ」と言わない', file: 'src/engine/check.js',
+    from: '    if (sameType(a, b) && !pairComparable(a)) throw this.unsupportedError(', to: '    if (false) throw this.unsupportedError(', test: 'tests/check.test.js' },
   // インタープリター単体（ADR-028。JavaVisualizer の 12 通りに合わせた）
   ...[
     ['エラーメッセージの既定の言語を日本語にする（決定 3）', 'src/lib/interpreter.js', "lang = 'en' } = {}) {", "lang = 'ja' } = {}) {"],
@@ -398,6 +413,8 @@ const MUTATIONS = [
     ['印の対象にエンジンと一覧を入れない（エンジンを変えても印が古くならない）', 'scripts/harness-stamp.mjs', '  const { repo, paths, also = [] } = TARGETS[name];', '  const { repo, paths } = TARGETS[name]; const also = [];'],
     ['前のタグにあるサンプルも「新しい」に入れる（比べずに通してしまう）', 'scripts/lib/siblings.mjs', '  return { both: now.filter(s => had.has(s)), added: now.filter(s => !had.has(s)) };', '  return { both: now.filter(s => had.has(s)), added: now };'],
     ['新しいサンプルのページのエラーを見ない', 'scripts/lib/siblings.mjs', 'export const addedOk = (record) => !record.pageerrors;', 'export const addedOk = (record) => true;'],
+    ['前の回の残りの作業ツリーを、作ったプロセスが生きていても片付ける（ほかのセッションが流している最中の作業ツリーを消す。HAR-042）', 'scripts/lib/siblings.mjs', '    return m[1] ? !alive(Number(m[1])) : ageMs(dir) > 3 * 60 * 60 * 1000;', '    return true;'],
+    ['起動のときに前の回の残りを片付けない（HAR-042）', 'scripts/check-siblings.mjs', '  const stale = staleSiblingDirs([...listed.keys(), ...inTmp], isAlive, ageMs);', '  const stale = [];'],
     ['--all を受け付けない', 'scripts/lib/siblings.mjs', "    else if (a === '--all') opts.all = true;\n", ''],
   ].map(([name, file, from, to]) => ({ name: `画面の比べ：${name}`, file, from, to, test: 'tests/siblings.test.js' })),
 ];

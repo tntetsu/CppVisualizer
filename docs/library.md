@@ -317,11 +317,11 @@ int main(void) {
 | `#include <queue>` | C++ | `queue`・`priority_queue`（台帳 XR-049） | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
-| `pair<int, int> p = make_pair(1, 2);` | C++ | `pair` を単独で使うこと（`map` の要素としては使える。台帳 XR-049） | Unsupported |
+| `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は次の版から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
 | `struct P { int x; int y; };\nint main() { P p = {1, 2}; auto [a, b] = p; return a; }` | C++ | 構造化束縛の宣言（範囲 `for` の `for (auto& [k, v] : m)` は使える。[ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
 | `vector<int> v = {3, 1};\n    auto it = v.begin();` | C++ | イテレーターを変数に入れること（`sort(v.begin(), v.end())` の引数としては使える。0.1.0 では `auto` で書くと型の誤りと言った） | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | 例外のクラスのオブジェクトを変数として作ること（`throw out_of_range("…")`・`catch` は使える。0.1.0 では型の誤りと言った） | Unsupported |
-| `vector<int> v;\n    v.emplace_back(1);` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」） | Unsupported |
+| `vector<int> v;\n    v.reserve(4);` | C++ | `vector`・`string`・`map` のまだないメンバー関数（下の「標準ライブラリの数え上げ」。`emplace_back` は次の版から使える） | Unsupported |
 | `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find(v.begin(), v.end(), 2) == v.end(); }` | C++ | `<algorithm>`・`<numeric>` の関数のうち `sort`・`reverse`・`max`・`min`・`swap` のほか（0.1.0 では `find` などが「宣言されていません」と言った） | Unsupported |
 | `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` のラムダ式 | Unsupported |
 | `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | 多重継承 | Unsupported |
@@ -337,8 +337,8 @@ int main(void) {
 |---|---|---|---|---|
 | C の標準ヘッダー（C17 の 29 個） | — | 10（0.1.1 までは 9。`stdarg.h` を足した） | 19 | — |
 | 使えるヘッダーの関数 | `gcc -std=c17 -aux-info` | 55 | 235 | 0（0.1.0 では 171） |
-| `string`・`vector`・`map` のメンバー関数 | `gdb` の `ptype`（と、テンプレートのメンバー `emplace_back` などを手で足したもの） | 30 | 66 | 0 |
-| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 9 | 27 | 0（0.1.0 では 22） |
+| `string`・`vector`・`map` のメンバー関数 | `gdb` の `ptype`（と、テンプレートのメンバー `emplace_back` などを手で足したもの） | 31（0.1.3 までは 30。`emplace_back` を足した） | 65 | 0 |
+| `<algorithm>`・`<numeric>`・`<string>`・`<utility>` の関数（教材で使うもの 36 個を手で写し、g++ で確かめた） | — | 10（0.1.3 までは 9。`make_pair` を足した） | 26 | 0（0.1.0 では 22） |
 
 本物にある関数の名前（C は gcc から取り出した名前、C++ は主な関数。`src/engine/std-names.js`）は、呼ぶと「まだ対応していません」と言う（0.1.1 から。[ADR-030](adr/ADR-030-engine-gaps.md)）。0.1.0 では、本物では使える名前を「宣言されていません」と言っていた。
 
@@ -368,6 +368,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
+| 次の版 | — | `pair`（`make_pair`・比べる演算・比べ方の関数を渡さない `sort`）、式の中の `{ }`（`return {a, b};`・`v.push_back({x, y})`・`p = {1, 2}`・`f({1, 2})`）、`v.emplace_back(…)` が動く（[ADR-033](adr/ADR-033-pair.md)。0.1.3 は `Unsupported`、式の中の `{ }` は構文の誤り）。`pair` の値の JSON は構造体と同じ形（`{"type": "struct", …}`。型の名前は `pair<int, int>`） |
 | 0.1.3 | 2026-12-12 | C++ の可変長引数の関数（ふつうの関数の `...`・`<cstdarg>`）が動く（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)。0.1.2 は `Unsupported`）。値の JSON の形は C と同じ |
 | 0.1.2 | 2026-12-12 | C の可変長引数の関数（`...`・`<stdarg.h>`）が動く（[ADR-031](adr/ADR-031-variadic-functions.md)。0.1.1 は `Unsupported`）。値の JSON に、変数 `...` と `va_list` のポインタが出る（形は今のポインタ・配列と同じ） |
 | 0.1.1 | 2026-12-12 | エンジンの抜けを直した（[ADR-029](adr/ADR-029-structured-bindings.md)・[ADR-030](adr/ADR-030-engine-gaps.md)）：範囲 `for` の構造化束縛 `for (auto& [k, v] : m)` が動く（0.1.0 は `internal-error`）。本物にある標準の関数（`isblank`・`find` など）・`auto it = v.begin();`・例外の変数・`FILE`・`...` の関数・可変個のテンプレートは、「宣言されていません」・型の誤りでなく `Unsupported`。map のキーの書き換え（`p.first = …`）は g++ と同じ `CompileError`。API・トレースの欄・値の JSON の形は同じ |

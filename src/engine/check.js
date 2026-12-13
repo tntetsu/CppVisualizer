@@ -13,7 +13,7 @@ import { CCompileError } from './errors.js';
 import {
   T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
-  hasTparam, needsCopyCall, userCopyCtor, hasValist,
+  isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -49,7 +49,7 @@ const VA_MACROS = { va_start: 2, va_end: 1, va_copy: 2, va_arg: 1 };
 const VA_PROMOTED = new Set(['char', 'schar', 'short', 'float']);
 
 /** map の要素の型（pair<K, V>。mapType が作る、タグのない構造体） */
-const isMapPair = (t) => isStruct(t) && !t.tag && /^pair</.test(t.alias ?? '');
+const isMapPair = (t) => isStruct(t) && !!t.mapPair;   // map の要素の pair（first は const。自分で書く pair<K, V> は違う。ADR-033）
 
 class Checker {
   /** 式のソースの書き方（エラーの文面。gcc は式をそのまま書く） */
@@ -553,6 +553,7 @@ class Checker {
         `too ${n < required ? 'few' : 'many'} arguments to function '${gppTypeName(ft.ret)} ${fname}(${ft.params.map(gppTypeName).join(', ')})'`);
     }
     args.forEach((a, i) => {
+      if (i < np) this.braceExpr(a, ft.params[i]);   // f({1, 2})（ADR-033）
       if (i < np && isRef(ft.params[i])) { if (a.ctype === undefined) this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;
@@ -570,6 +571,10 @@ class Checker {
    * @param {{type, params}[]} ovs
    */
   pickOverload(args, ovs, name, at) {
+    if (args.some(a => a.initList) && ovs.length > 1) throw this.unsupportedError(`多重定義した関数 ${name} の引数に { … } を書くこと（型の名前を付けて書きます）`, args.find(a => a.initList), 'braced initializer lists as arguments of overloaded functions');
+    if (args.some(a => a.initList)) {   // 候補が 1 つ：{ … } はその引数の型で作る（ADR-033）
+      args.forEach((a, i) => { if (a.initList && i < ovs[0].type.params.length) this.braceExpr(a, ovs[0].type.params[i]); });
+    }
     for (const a of args) if (a.ctype === undefined) this.expr(a);
     const argText = args.map(a => (a.isString ? 'const char*' : a.lvalue && !isArray(a.ctype) ? `${gppTypeName(a.ctype)}&` : gppTypeName(decay(a.ctype)))).join(', ');
     const viable = [];
@@ -836,6 +841,12 @@ class Checker {
         d.init = { type: 'ConstructExpression', ctype: T.string, args: d.ctorArgs, brace: d.brace, loc: d.loc, range: d.range };
         d.ctorArgs = null;
       }
+      if (d.ctorArgs && isPair(d.ctype)) {   // pair<int, int> p(1, 2)・p{1, 2}・p(q)・p{}（ADR-033）
+        if (d.ctorArgs.length === 1 && !d.brace && !isPair(decay(this.expr(d.ctorArgs[0])))) throw this.pairArgsError(d.ctype, d.ctorArgs, true, d);
+        if (d.ctorArgs.length === 1 && !d.brace) d.init = d.ctorArgs[0];
+        else d.init = { type: 'ArrayExpression', initList: true, elements: d.ctorArgs, parenArgs: !d.brace, loc: d.loc, range: d.range };
+        d.ctorArgs = null;
+      }
       if (d.ctorArgs && !(isStruct(d.ctype) && d.ctype.cls)) {
         // int x(3)・int y{4}（数の直接の初期化）
         if (d.ctorArgs.length > 1) throw this.error(`${d.id.name} の初期化の値は 1 つです`, d, 'expression list treated as compound expression in initializer');
@@ -905,6 +916,12 @@ class Checker {
   initializer(init, type, d, toConst = d?.type === 'VariableDeclarator' ? !!d.isConst : undefined) {   // toConst：ADR-027
     if (init.initList && isVector(type)) {   // {1, 2, 3}・{{1, 2}, {3}}（ADR-009 の追記 5c）
       for (const e of init.elements) this.initializer(e, type.of, d, undefined);
+      return;
+    }
+    if (init.initList && isPair(type)) {   // {1, 2}・{}（pair のコンストラクタ。値は 0 か 2 つ。ADR-033）
+      if (init.elements.length === 1 && !init.parenArgs) { this.initializer(init.elements[0], type, d, toConst); return; }   // pair<…> p{q}
+      if (init.elements.length !== 0 && init.elements.length !== 2) throw this.pairArgsError(type, init.elements, init.parenArgs, init);
+      init.elements.forEach((e, i) => { e.field = type.fields[i].name; this.initializer(e, type.fields[i].type, d, undefined); });
       return;
     }
     if (init.initList) {
@@ -1044,6 +1061,7 @@ class Checker {
           return;
         }
         if (s.argument) {
+          this.braceExpr(s.argument, ret, 'return');   // return {1, 2};（ADR-033）
           const t = this.rvalue(s.argument);
           this.sequence(s.argument);
           this.returns?.push({ s, info: s.argument.type === 'Identifier' ? this.lookup(s.argument.name) : null });
@@ -1076,6 +1094,10 @@ class Checker {
         `binding reference of type ${refQuoted(vt.to)} to ${constTypeQuoted(elem)} discards qualifiers`);
     }
     if (isRef(vt)) {
+      if (!sameType(vt.to, elem) && !vt.isConst && isPair(vt.to) && isPair(elem)) {   // for (pair<string, int> &kv : m)：map の要素は pair<const string, int>（ADR-033）
+        throw this.error(`${typeName(vt)} の参照は、map の要素（キーが const の pair）に結び付けられません（pair<const キーの型, 値の型> & か auto & で受け取ります）`, s.left,
+          `cannot bind non-const lvalue reference of type '${gppFull(vt.to)}&' to an rvalue of type '${gppFull(vt.to)}'`);
+      }
       if (!sameType(vt.to, elem) && !vt.isConst) throw this.error(`${typeName(vt)} の参照は、${typeName(elem)} の要素に結び付けられません`, s.left, `cannot bind non-const lvalue reference of type '${gppTypeName(vt.to)}&' to a value of type '${gppTypeName(elem)}'`);
     } else {
       this.convertible({ ctype: elem, type: 'Identifier', loc: s.left.loc }, vt, s.left, 'init');
@@ -1299,6 +1321,23 @@ class Checker {
     if (isPointer(to) && isPointer(from) && isStruct(to.to) && isBaseOf(to.to, from.to)) return;   // 派生クラスへのポインタ → 基底クラスへのポインタ（Phase 7）
     if (isPointer(to) && isInteger(from) && isNullConstant(e)) return;
     if (to === T.bool && isPointer(from)) return;
+    if (isPair(to) && isPair(from) && from !== to) {
+      // pair<A, B> → pair<C, D>（make_pair("a", 1) を pair<string, int> に・map の要素を pair に）：要素ごとに変換できるとき（ADR-033）
+      if (!this.pairConvertible(from, to, at)) {
+        const [df, dt] = pairDiff(from, to);
+        throw this.error(`${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません（first・second の型が合いません）`, at,
+          what === 'return' ? `could not convert from '${df}' to '${dt}'` : `conversion from '${df}' to non-scalar type '${dt}' requested`);
+      }
+      // 値を写す所（初期化・代入・push_back など）が型の違いを知らなくてよいよう、この式を「pair の変換」で包む
+      const inner = { ...e };
+      for (const k of Object.keys(e)) delete e[k];
+      Object.assign(e, { type: 'PairConvert', argument: inner, ctype: to, loc: inner.loc, range: inner.range });
+      return;
+    }
+    if (isPair(to) && !isPair(from)) {
+      throw this.error(`${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません（pair は {first, second} か make_pair(first, second) で作ります）`, at,
+        `conversion from '${gppFull(from)}' to non-scalar type '${gppFull(to)}' requested`);
+    }
     if (isStruct(to) && (from === to || isBaseOf(to, from))) return;   // 派生クラスの値 → 基底クラス（基底クラスの部分だけを写す。Phase 7）
     const g = (t) => `'${gccTypeName(t)}'`;
     const verb = { init: '初期化', return: 'return', arg: '引数に渡すこと', assign: '代入' }[what];
@@ -1328,6 +1367,112 @@ class Checker {
     }
     throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません`, at,
       what === 'arg' ? `incompatible type for argument ${arg.index} of '${arg.fn}'` : `incompatible types when ${what === 'return' ? 'returning' : what === 'init' ? 'initializing' : 'assigning to'} type ${g(to)} from type ${g(from)}`);
+  }
+
+  /**
+   * pair の比べる演算（p < q・p == q。ADR-033）：同じ型の pair どうしで、first・second がそれぞれ比べられる（数・文字列・pair）とき。
+   * 比べ方は <utility> の定義どおり（first で比べ、等しければ second）
+   */
+  pairCompare(e, a, b) {
+    const op = e.operator;
+    if (sameType(a, b) && !pairComparable(a)) throw this.unsupportedError('first・second が数・文字列・pair でない pair の比べ', e, `comparison of '${gppFull(a)}'`);
+    if (!sameType(a, b)) {
+      throw this.error(`${typeName(a)} と ${typeName(b)} は ${op} で比べられません（比べられるのは、first・second が数か文字列の、同じ型の pair どうしです）`, e,
+        `no match for 'operator${op}' (operand types are '${gppFull(a)}' and '${gppFull(b)}')`);
+    }
+    e.pairCompare = true;
+    return T.bool;
+  }
+
+  /** make_pair(a, b)（ADR-033）：first・second の型は a・b の型（文字列リテラル・配列は先頭を指すポインタ）。pair を作る式にする */
+  makePair(e) {
+    if (e.arguments.length !== 2) {
+      throw this.error('make_pair には値を 2 つ（first と second）渡します', e, `no matching function for call to 'make_pair(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    }
+    const ts = e.arguments.map(a => {
+      const t = decay(this.rvalue(a));
+      if (isClosure(t) || isStream(t) || isExc(t)) throw this.unsupportedError(`make_pair に ${typeName(t)} の値を渡すこと`, a, `make_pair with a value of type '${gppTypeName(t)}'`);
+      return t;
+    });
+    const pt = pairType(ts[0], ts[1]);
+    // 呼び出しの節を「pair を作る式」（集成体の初期化と同じ）にする。実行は ConstructExpression の aggregate
+    Object.assign(e, { type: 'ConstructExpression', ctype: pt, args: e.arguments, brace: false, aggregate: true, makePair: true });
+    return pt;
+  }
+
+  /**
+   * 式の中の { … }（return {1, 2};・p = {1, 2};・f({1, 2})・v.push_back({1, 2})。C++ のコピーリスト初期化。ADR-033）：
+   * 入れる先の型 t がクラス・構造体・pair・vector・map・string なら、その型を作る式（ConstructExpression）にする。数・ポインタは { x } の x にする
+   */
+  braceExpr(e, t, how = 'arg') {
+    if (!e?.initList || e.type !== 'ArrayExpression') return;
+    if (isRef(t)) t = t.to;
+    if (how === 'assign' && isPair(t) && e.elements.length !== 0 && e.elements.length !== 2) {   // p = {1}：g++ は代入の演算子が合わない、と書く
+      throw this.error(`${typeName(t)} に入れる { } には、first と second の 2 つの値を書きます（${e.elements.length} 個書いています）`, e,
+        `no match for 'operator=' (operand types are '${gppFull(t)}' and '<brace-enclosed initializer list>')`);
+    }
+    if (e.elements.some(x => x.designator)) throw this.unsupportedError('式の中の { … } に .名前 = を書くこと', e, 'designated initializers in a braced expression');
+    if (isStruct(t) || isVector(t) || isMap(t) || isStringType(t)) {
+      const args = e.elements;
+      delete e.elements; delete e.initList;
+      Object.assign(e, { type: 'ConstructExpression', ctype: t, args, brace: true, braceExpr: true });
+      return;
+    }
+    if ((isArith(t) || isPointer(t)) && e.elements.length <= 1) {   // { x } は x、{} は 0（値の初期化）
+      const inner = e.elements[0] ?? { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range };
+      for (const k of Object.keys(e)) delete e[k];
+      Object.assign(e, inner);
+      return;
+    }
+    if (isArith(t) || isPointer(t)) {   // k = {1, 2};：数・ポインタには値を 1 つだけ
+      throw this.error(`${typeName(t)} の値を作る { } には、値を 1 つだけ書きます（${e.elements.length} 個書いています）`, e,
+        `cannot convert '<brace-enclosed initializer list>' to '${gppTypeName(t)}'${{ assign: ' in assignment', return: ' in return' }[how] ?? ''}`);
+    }
+    throw this.unsupportedError(`${typeName(t)} の値を { … } で書くこと`, e, `a braced initializer list of type '${gppTypeName(t)}'`);
+  }
+
+  /**
+   * v.emplace_back(引数)（ADR-033）：引数から要素を作って後ろに足す（v.push_back(要素の型(引数)) と同じ。ただし一時的な値を作らないので、
+   * デストラクタは呼ばれない）。pair は (first, second)、クラスはコンストラクタ、vector・string は ( ) の作り方、数は値 1 つ（なければ 0）
+   */
+  emplaceBack(e, vt) {
+    const elem = vt.of;
+    if (this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, 'emplace_back', e);
+    let arg;
+    if (isStruct(elem) || isVector(elem) || isMap(elem) || isStringType(elem)) {
+      if (isStruct(elem) && !isPair(elem) && !this.ctorsOf(elem) && e.arguments.length) {
+        // g++ の最初のエラーは標準ライブラリの中（new_allocator.h）で、文面は C++17 の ( ) では集成体を作れないこと
+        throw this.error(`${typeName(elem)} にはコンストラクタがないので、emplace_back に値を並べて渡すことはできません（push_back({…}) と書きます）`, e,
+          'new initializer expression list treated as compound expression [-fpermissive]');
+      }
+      arg = { type: 'ConstructExpression', ctype: elem, args: e.arguments, brace: false, emplaced: true, loc: e.loc, range: e.range };
+    } else if (e.arguments.length <= 1) {
+      arg = e.arguments[0] ?? { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range };
+    } else {
+      throw this.error(`${typeName(elem)} の要素を作る値は 1 つです`, e, `expression list treated as compound expression in functional cast [-fpermissive]`);
+    }
+    e.arguments = [arg];
+    this.initializer(arg, elem, e);
+    if (arg.type === 'ConstructExpression') arg.prvalueConsumed = true;
+    e.vectorMethod = 'push_back';
+    e.emplace = true;
+    return T.void;
+  }
+
+  /** pair<A, B> の値を pair<C, D> に変換できるか（first・second をそれぞれ変換できる。ADR-033） */
+  pairConvertible(from, to, at) {
+    return from.fields.every((f, i) => {
+      const probe = { type: 'Identifier', name: f.name, ctype: f.type, lvalue: true, loc: at.loc, range: at.range };
+      try { this.convertible(probe, to.fields[i].type, at, 'init'); return true; } catch (err) { if (err instanceof CCompileError) return false; throw err; }
+    });
+  }
+
+  /** pair を作る値の数が 0・2 でない（pair<int, int> p(1, 2, 3)・p = {1}。ADR-033） */
+  pairArgsError(type, args, paren, at) {
+    const ts = args.map(a => gppTypeName(decay(this.expr(a))));
+    return this.error(`${typeName(type)} を作る値は、first と second の 2 つにします（${args.length} 個書いています）`, at,
+      paren ? `no matching function for call to '${gppFull(type)}::pair(${ts.join(', ')})'`
+        : `could not convert '{${args.map(a => this.sourceOf(a)).join(', ')}}' from '<brace-enclosed initializer list>' to '${gppFull(type)}'`);
   }
 
   lvalue(e, op, rhs = null) {
@@ -1415,7 +1560,7 @@ class Checker {
       const [k, v] = owner.fields.map(f => gppTypeName(f.type));
       return { what: 'member', name: `std::pair<const ${k}, ${v}>::first`, ja: `${this.sourceOf(e)} は map のキー` };
     }
-    const name = cpp ? `${owner.tag}::${e.field.name}` : e.field.name;
+    const name = cpp ? `${isPair(owner) ? gppFull(owner) : owner.tag}::${e.field.name}` : e.field.name;
     const ro = e.arrow ? (e.object.type === 'ThisExpression' && this.fn?.constMethod) || this.pointeeConst(e.object) : !!this.readOnly(e.object);
     return ro ? { member: true, name, ja: `${this.ast.source.slice(e.range[0], e.range[1])} は const のオブジェクトのフィールド` } : null;
   }
@@ -1708,7 +1853,8 @@ class Checker {
             `invalid use of non-static member function '${gppTypeName(ov.type.ret)} ${st.tag}::${e.property.name}(${ov.type.params.map(gppTypeName).join(', ')})'`);
         }
         const f = st.fields.find(x => x.name === e.property.name);
-        if (!f) throw this.error(`${typeName(st)} にフィールド ${e.property.name} はありません`, e.property, `'${typeName(st)}' has no member named '${e.property.name}'`);
+        if (!f && isPair(st) && e.property.name === 'swap') throw this.unsupportedError('pair のメソッド swap（swap(p, q) と書きます）', e.property, 'std::pair::swap');   // ADR-033
+        if (!f) throw this.error(`${typeName(st)} にフィールド ${e.property.name} はありません${isPair(st) ? '（pair のフィールドは first と second です）' : ''}`, e.property, `'${isPair(st) ? `struct ${gppFull(st)}` : typeName(st)}' has no member named '${e.property.name}'`);
         const fOwner = f.owner ?? st;
         const fAccess = fOwner.cls?.access.get(f.name);
         if (fOwner.cls && !this.accessible(fOwner, fAccess)) {
@@ -1725,6 +1871,7 @@ class Checker {
         if (!this.fn?.owner) throw this.error('this はメンバー関数の中でだけ使えます', e, "invalid use of 'this' in non-member function");
         if (this.fn.isStatic) throw this.error('static のメンバー関数には this がありません（オブジェクトなしで呼ぶ関数です）', e, "'this' is unavailable for static member functions");
         return ptr(this.fn.owner);
+      case 'PairConvert': return e.ctype;   // 型の違う pair の変換（convertible が包む。ADR-033）
       case 'ConstructExpression': {
         if (isStruct(e.ctype) && e.ctype.abstract) throw this.error(`${e.ctype.tag} は純粋仮想関数（= 0）のある抽象クラスなので、オブジェクトを作れません`, e, `cannot allocate an object of abstract type '${e.ctype.tag}'`);
         if (isExc(e.ctype)) {   // runtime_error("メッセージ")・exception()
@@ -1747,6 +1894,13 @@ class Checker {
         if (isMap(e.ctype)) { e.mapInit = this.mapInit(e.ctype, e.args, e.brace, null, e); return e.ctype; }
         // Counter(5)・Counter{1, 2}（ADR-009 の追記 5b）
         const st = e.ctype;
+        if (isPair(st)) {   // pair<int, int>(1, 2)・pair<int, int>{}・{1, 2}（ADR-033）
+          if (e.args.length !== 0 && e.args.length !== 2) throw this.pairArgsError(st, e.args, !e.brace, e);
+          e.args.forEach((a, i) => { this.braceExpr(a, st.fields[i].type); this.rvalue(a); this.convertible(a, st.fields[i].type, a, 'init'); this.markCopy(a, st.fields[i].type); });
+          if (e.args.length) e.aggregate = true;
+          return st;
+        }
+        if (!this.ctorsOf(st)) e.args.forEach((a, i) => { if (st.fields[i]) this.braceExpr(a, st.fields[i].type); });
         if (!this.ctorsOf(st) && e.args.length) { e.aggregate = true; e.args.forEach((a, i) => { this.rvalue(a); if (st.fields[i]) this.convertible(a, st.fields[i].type, a, 'init'); }); }
         else e.ctor = this.resolveCtor(st, e.args, e);
         if (this.needsDtor(st)) e.tempDtor = true;
@@ -1825,6 +1979,7 @@ class Checker {
       case 'AssignmentExpression': {
         if (e.left.type === 'Identifier') e.left.vaAssign = true;   // ap = bp：va_list への代入は、下の lvalue が配列と同じに止める（ADR-031）
         const lt = this.lvalue(e.left, e.operator, e.right);
+        if (e.operator === '=') this.braceExpr(e.right, lt, 'assign');   // p = {1, 2};（ADR-033）
         let rt = this.rvalue(e.right);
         if (this.ast.lang === 'cpp' && (e.operator !== '=' || (isStruct(lt) && lt.cls && this.methodOwner(lt, 'operator=')))) {   // a += b（operator+=。Phase 7c）・a = b（operator=。Phase 8）
           const oc = this.operatorCall(e, e.operator, [e.left, e.right]);
@@ -1843,6 +1998,7 @@ class Checker {
         const a = this.rvalue(e.left);
         if (isStream(a) && (e.operator === '<<' || e.operator === '>>')) return this.streamOp(e, a);
         const b = this.rvalue(e.right);
+        if (this.ast.lang === 'cpp' && isPair(a) && isPair(b) && ['==', '!=', '<', '>', '<=', '>='].includes(e.operator)) return this.pairCompare(e, a, b);   // ADR-033
         const oc = this.ast.lang === 'cpp' ? this.operatorCall(e, e.operator, [e.left, e.right]) : null;
         if (oc) return oc;
         return this.binaryType(e.operator, decay(e.left.ctype), decay(e.right.ctype), e);   // 型変換の演算子で数にしたとき（ADR-015）
@@ -1888,6 +2044,7 @@ class Checker {
         return t;
       }
       case 'ArrayExpression':
+        if (this.ast.lang === 'cpp') throw this.error('{ … } はここには書けません（宣言の初期化・return・= の右・関数の引数・push_back で使えます）', e, 'expected primary-expression before \'{\' token');
         throw this.error('{ … } は宣言の初期化だけで使えます', e, 'expected expression before \'{\' token');
     }
     throw this.error(`まだ対応していない式です（${e.type}）`, e, `unsupported expression ${e.type}`);
@@ -1988,7 +2145,8 @@ class Checker {
     }
     if (e.arguments.length === 3) this.comparator(e, e.arguments[2], elem);
     else if (name === 'sort' && isStruct(elem) && elem.cls && this.lessOperator(e, elem)) { /* operator< で比べる（Phase 7c） */ }
-    else if (name === 'sort' && !(isArith(elem) || isStringType(elem))) {
+    else if (name === 'sort' && isPair(elem) && !pairComparable(elem)) throw this.unsupportedError('first・second が数・文字列・pair でない pair の sort', e, `std::sort of '${gppFull(elem)}'`);   // ADR-033
+    else if (name === 'sort' && !(isArith(elem) || isStringType(elem) || pairComparable(elem))) {   // pair は first・second の順に比べる（ADR-033）
       throw this.error(`sort で並べられるのは数と文字列です（${typeName(elem)} には比べ方がありません。sort(…, 比べ方の関数) と書きます）`, e, `no match for 'operator<' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(elem)}')`);
     }
     e.callee.cppFunc = name;
@@ -2187,6 +2345,7 @@ class Checker {
       front: [[], elem, true], back: [[], elem, true], at: [[T.ulong], elem, true], resize: [[T.ulong, elem], T.void, false, 1],
       begin: [[], T.iter], end: [[], T.iter],
     };
+    if (name === 'emplace_back') return this.emplaceBack(e, vt);   // ADR-033
     const sig = sigs[name];
     if (!sig) {
       const err = this.error(`vector のメソッド ${name} は、まだ対応していません`, e, `the std::vector member function '${name}' is not supported yet`);
@@ -2198,7 +2357,7 @@ class Checker {
     if (e.arguments.length < min || e.arguments.length > params.length) {
       throw this.error(`v.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(vt)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
     }
-    e.arguments.forEach((a, i) => this.initializer(a, params[i], e));
+    e.arguments.forEach((a, i) => { this.braceExpr(a, params[i]); this.initializer(a, params[i], e); });   // v.push_back({1, 2})（ADR-033）
     e.vectorMethod = name;
     if (lvalue) e.lvalue = true;
     return ret;
@@ -2252,6 +2411,7 @@ class Checker {
   cppFunc(e) {
     const name = e.callee.name;
     const f = CPP_FUNCS[name];
+    if (name === 'make_pair' && (e.callee.std || this.ast.usingStd)) return this.makePair(e);
     if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
     if (f.params[0] === 'range') return this.rangeFunc(e, name);
     if (f.params[0] === 'same' || f.params[0] === 'lvalue-same') {
@@ -2263,7 +2423,7 @@ class Checker {
         const at = (x) => `${this.readOnly(x) ? 'const ' : ''}${gppTypeName(x.ctype)}&`;
         throw this.error(`${this.sourceOf(e.arguments.find(x => this.readOnly(x)))} は const なので、swap で書き換えることはできません`, e, `no matching function for call to 'swap(${e.arguments.map(at).join(', ')})'`);
       }
-      if (f.params[0] === 'same' && !(isArith(a) || isStringType(a))) throw this.error(`${name} で比べられるのは数と文字列です`, e, `no match for 'operator<'`);
+      if (f.params[0] === 'same' && !(isArith(a) || isStringType(a) || pairComparable(a))) throw this.error(`${name} で比べられるのは数と文字列です`, e, `no match for 'operator<'`);
       e.callee.cppFunc = name;
       e.callee.ctype = func(f.ret ?? a, []);
       return f.ret ?? a;
@@ -2479,6 +2639,7 @@ class Checker {
       throw this.error(`関数 ${calleeText} の引数の数が合いません（${np} 個のところに ${n} 個）`, e, en);
     }
     e.arguments.forEach((a, i) => {
+      if (i < np && !e.callee.builtin) this.braceExpr(a, ft.params[i]);   // f({1, 2})（ADR-033）
       // 参照の引数：呼び出し元の場所に結び付ける（配列を先頭のポインタにしない）
       if (i < np && isRef(ft.params[i])) { this.expr(a); a.refBind = this.bindRef(a, ft.params[i], a); return; }
       this.rvalue(a);
@@ -2574,7 +2735,28 @@ const CPP_FUNCS = {
   to_string: { params: ['arith'], ret: T.string },
   stoi: { params: ['text'], ret: T.int },
   stod: { params: ['text'], ret: T.double },
+  make_pair: { params: ['pair'], ret: null },   // <utility>（ADR-033。makePair）
 };
+
+/**
+ * 型の違う 2 つの pair の、g++ の書き方（テンプレートの違いだけを見せる：pair<[...],int> と pair<[...],std::__cxx11::basic_string<char>>。
+ * 同じ引数は [...]、std:: と , のあとの空白を付けない。ADR-033）
+ */
+function pairDiff(a, b) {
+  const xs = [], ys = [];
+  a.fields.forEach((f, i) => {
+    const ft = f.type, gt = b.fields[i].type;
+    if (sameType(ft, gt)) { xs.push('[...]'); ys.push('[...]'); return; }
+    if (isPair(ft) && isPair(gt)) { const [x, y] = pairDiff(ft, gt); xs.push(x); ys.push(y); return; }
+    xs.push(gppFull(ft).replace(/> >/g, '>>')); ys.push(gppFull(gt).replace(/> >/g, '>>'));
+  });
+  return [`pair<${xs.join(',')}>`, `pair<${ys.join(',')}>`];
+}
+
+/** < と == で比べられる pair か（first・second が数・文字列・比べられる pair。ADR-033） */
+function pairComparable(t) {
+  return isPair(t) && t.fields.every(f => isArith(f.type) || isStringType(f.type) || pairComparable(f.type));
+}
 
 /** クラス（と基底クラス）の型変換の演算子の一覧（ADR-015）。派生クラスの同じ名前のものを先に */
 function classConversions(st) {
@@ -2630,6 +2812,7 @@ export function gppTypeName(t) {
   if (isStringType(t)) return 'std::string';
   if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
   if (isMap(t)) return `std::map<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
+  if (isPair(t)) return `std::pair<${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
   return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool');
 }
@@ -2639,6 +2822,7 @@ export function gppFull(t) {
   if (isStringType(t)) return 'std::__cxx11::basic_string<char>';
   if (isVector(t)) return close(`std::vector<${gppFull(t.of)}`);
   if (isMap(t)) return close(`std::map<${gppFull(t.key)}, ${gppFull(t.val)}`);
+  if (isPair(t)) return close(`std::pair<${gppFull(t.fields[0].type)}, ${gppFull(t.fields[1].type)}`);
   return gppTypeName(t);
 }
 

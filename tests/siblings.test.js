@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { acceptAll, addedOk, diffScenes, judge, parseArgs, sha, splitSamples } from '../scripts/lib/siblings.mjs';
+import { acceptAll, addedOk, diffScenes, judge, parseArgs, sha, splitSamples, staleSiblingDirs } from '../scripts/lib/siblings.mjs';
 import { JS_ENGINE, TARGETS, hashOf } from '../scripts/harness-stamp.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -104,4 +104,27 @@ test('HAR-039：前のタグにないサンプルは、比べるものと分け�
   assert.deepEqual(splitSamples(['fib'], ['fib']), { both: ['fib'], added: [] });
   assert.equal(addedOk({ pageerrors: '' }), true);
   assert.equal(addedOk({ pageerrors: 'TypeError: x is undefined' }), false);
+});
+
+test('HAR-042：前の回が残した作業ツリーのうち、作ったプロセスがもういないもの（番号のない古い名前は 3 時間より古いもの）だけを片付ける', () => {
+  const alive = (pid) => pid === 100;
+  const hour = 60 * 60 * 1000;
+  const age = (dir) => (dir.endsWith('old') ? 5 * hour : 10 * 60 * 1000);
+  const dirs = [
+    '/tmp/cppv-siblings-100-aaaa',   // 流している最中（番号のプロセスが生きている）
+    '/tmp/cppv-siblings-200-bbbb',   // 番号のプロセスがもういない（SIGKILL で止められた）
+    '/tmp/cppv-siblings-cCX34old',   // 番号のない古い名前（前の版）で、5 時間前
+    '/tmp/cppv-siblings-dDX34q',     // 番号のない古い名前で、10 分前（ほかのセッションの前の版が流している最中かもしれない）
+    '/tmp/cppv-mutation-200-eeee',   // ほかの道具の作業ツリー
+    '/home/tanaka/projects/JavaVisualizer',   // リポジトリ本体
+    '/tmp/cppv-siblings-200-bbbb',   // 同じものを 2 回（git worktree list と /tmp の両方に出る）
+  ];
+  assert.deepEqual(staleSiblingDirs(dirs, alive, age), ['/tmp/cppv-siblings-200-bbbb', '/tmp/cppv-siblings-cCX34old']);
+});
+
+test('HAR-042：check-siblings は、作業ツリーの名前に自分のプロセスの番号を入れ、起動のときに兄弟のリポジトリの残りも片付ける', () => {
+  const src = readFileSync(join(ROOT, 'scripts/check-siblings.mjs'), 'utf8');
+  assert.match(src, /mkdtempSync\(join\(tmpdir\(\), `cppv-siblings-\$\{process\.pid\}-`\)\)/);
+  assert.match(src, /staleSiblingDirs\(\[\.\.\.listed\.keys\(\), \.\.\.inTmp\]/);
+  assert.match(src, /new Set\(Object\.values\(SITES\)\.map\(s => s\.repo\)\)/);
 });

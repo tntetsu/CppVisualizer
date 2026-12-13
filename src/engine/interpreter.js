@@ -9,6 +9,7 @@ import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSigna
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
   T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
+  isPair,
 } from './types.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -191,6 +192,12 @@ export function convert(v, from, to, loc) {
   if (isStringType(to)) return isCppString(v) ? v.copy() : new CppString(readCString(v, loc));   // 値として写す・char * から作る
   if (isVector(to)) return copyAggregate(v);   // vector は値として写す（ADR-009 の追記 5c）
   if (isMap(to)) return copyMap(v);
+  // pair<A, B> → pair<C, D>（make_pair("a", 1) を pair<string, int> に・map の要素を pair に。first・second をそれぞれ変換する。ADR-033）
+  if (isPair(to) && isPair(from) && from !== to) {
+    const out = makeStorage(to, 'zero');
+    to.fields.forEach((f, i) => { out.fields[f.name] = convert(v.fields[f.name], from.fields[i].type, f.type, loc); });
+    return out;
+  }
   if (isVoid(to)) return undefined;
   if (to === T.bool) return truthy(v, loc);
   if (isInteger(to)) {
@@ -722,6 +729,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'ThisExpression': return thisOf(env);
     case 'LambdaExpression': return (yield makeClosure(node, env, rt, d, callDepth));
     case 'ConstructExpression': return (yield construct(node, env, rt, d, callDepth));
+    case 'PairConvert': return convert((yield val(node.argument)), decay(node.argument.ctype), node.ctype, node.loc);   // ADR-033
     case 'Identifier': {
       if (node.thisField) return load((yield addrOf(node, env, rt, d, callDepth)), node.ctype, node.loc);   // this-> を省いたフィールド
       if (node.stream) return rt.streams[node.stream];
@@ -748,6 +756,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'BinaryExpression':
       if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // a + b・cout << v（演算子の多重定義。Phase 7c）
       if (node.stream) return (yield streamOp(node, env, rt, d, callDepth));
+      if (node.pairCompare) return pairCompare(node.operator, (yield val(node.left)), (yield val(node.right)), decay(node.left.ctype), node.loc) ? 1 : 0;   // ADR-033
       return binary(node, (yield val(node.left)), (yield val(node.right)), node.loc);
 
     case 'LogicalExpression': {
@@ -1012,7 +1021,8 @@ function* rangeOp(node, env, rt, d, cd) {
   if (name === 'reverse') items.reverse();
   else {
     const key = (v) => (isCppString(v) ? v.bytes : numeric(v));
-    items.sort((a, b) => {
+    if (isPair(elem)) items.sort((a, b) => (pairCompare('<', a, b, elem, node.loc) ? -1 : pairCompare('<', b, a, elem, node.loc) ? 1 : 0));   // ADR-033
+    else items.sort((a, b) => {
       const p = key(a), q = key(b);
       if (Array.isArray(p)) {
         for (let i = 0; i < Math.min(p.length, q.length); i++) if (p[i] !== q[i]) return p[i] - q[i];
@@ -1247,8 +1257,8 @@ function* cppFuncCall(node, env, rt, d, cd) {
     const [a, b] = node.arguments;
     const x = (yield rv(a, env, rt, d, cd)), y = (yield rv(b, env, rt, d, cd));
     const t = decay(a.ctype);
-    const less = binaryOp('<', x, t, y, t, isArithType(t) ? t : null, node.loc);   // std::max(a, b) は a < b なら b
-    return name === 'max' ? (less ? y : x) : (binaryOp('<', y, t, x, t, isArithType(t) ? t : null, node.loc) ? y : x);
+    const lt = (p, q) => (isPair(t) ? pairCompare('<', p, q, t, node.loc) : binaryOp('<', p, t, q, t, isArithType(t) ? t : null, node.loc));   // pair：ADR-033
+    return name === 'max' ? (lt(x, y) ? y : x) : (lt(y, x) ? y : x);   // std::max(a, b) は a < b なら b、std::min(a, b) は b < a なら b
   }
   if (name === 'swap') {
     const [a, b] = node.arguments;
@@ -1883,6 +1893,26 @@ function* unary(node, env, rt, d, cd) {
 /** 2 項演算（BinaryExpression） */
 function binary(node, a, b, loc) {
   return binaryOp(node.operator, a, decay(node.left.ctype), b, decay(node.right.ctype), node.cmpType ?? node.ctype, loc);
+}
+
+/**
+ * pair の比べる演算（<utility> の定義どおり。ADR-033）：== は first と second がどちらも等しい、< は
+ * x.first < y.first || (!(y.first < x.first) && x.second < y.second)。!=・>・<=・>= は == と < から作る（NaN でも本物と同じ結果）
+ */
+export function pairCompare(op, x, y, t, loc) {
+  const leaf = (o, a, b, ft) => (isPair(ft) ? pairCompare(o, a, b, ft, loc)
+    : binaryOp(o, a, ft, b, ft, isStringType(ft) ? null : promote(ft), loc) === 1);
+  const [f, s] = t.fields;
+  const lt = (a, b) => leaf('<', a.fields.first, b.fields.first, f.type)
+    || (!leaf('<', b.fields.first, a.fields.first, f.type) && leaf('<', a.fields.second, b.fields.second, s.type));
+  switch (op) {
+    case '==': return leaf('==', x.fields.first, y.fields.first, f.type) && leaf('==', x.fields.second, y.fields.second, s.type);
+    case '!=': return !pairCompare('==', x, y, t, loc);
+    case '<': return lt(x, y);
+    case '>': return lt(y, x);
+    case '<=': return !lt(y, x);
+    default: return !lt(x, y);   // >=
+  }
 }
 
 /** 2 項演算。t は演算の型（比べる演算は比べる型、ポインタの比較は null） */

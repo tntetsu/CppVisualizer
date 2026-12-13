@@ -93,8 +93,10 @@ export function mapType(key, val) {
   if (!m) mapCache.set(key, (m = new Map()));
   let t = m.get(val);
   if (!t) {
+    // map の要素の pair（first はキーなので const。ADR-030）。自分で書く pair<K, V>（pairType）とは別の型で、値は写して入れ替えられる（ADR-033）
     const pair = struct(null);
     pair.alias = `pair<${typeName(key)}, ${typeName(val)}>`;
+    pair.mapPair = true;
     defineStruct(pair, [{ name: 'first', type: key }, { name: 'second', type: val }]);
     t = Object.freeze(new CType('map', { key, val, pair, size: 48, align: 8 }));
     m.set(val, t);
@@ -102,6 +104,26 @@ export function mapType(key, val) {
   return t;
 }
 export const isMap = (t) => t?.kind === 'map';
+const pairCache = new Map();
+/**
+ * C++ の std::pair<A, B>（<utility>。ADR-033）。値の型。first・second の 2 つのフィールドの構造体（map の要素と同じ形）で、
+ * 型の名前は pair<A, B>。宣言しただけでも first・second は 0（値の初期化。makeStorage）
+ */
+export function pairType(a, b) {
+  let m = pairCache.get(a);
+  if (!m) pairCache.set(a, (m = new Map()));
+  let t = m.get(b);
+  if (!t) {
+    t = struct(null);
+    t.alias = `pair<${typeName(a)}, ${typeName(b)}>`;
+    t.stdPair = true;
+    defineStruct(t, [{ name: 'first', type: a }, { name: 'second', type: b }]);
+    m.set(b, t);
+  }
+  return t;
+}
+/** pair<A, B> の値（自分で書く pair か map の要素の pair）か */
+export const isPair = (t) => t?.kind === 'struct' && !!(t.stdPair || t.mapPair);
 
 /**
  * C++ の標準の例外（ADR-009 の追記 5c）。base は継承の親（catch (const exception &e) で out_of_range も捕まえる）。

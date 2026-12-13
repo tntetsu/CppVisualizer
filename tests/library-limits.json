@@ -1265,6 +1265,7 @@
       "back",
       "begin",
       "clear",
+      "emplace_back",
       "empty",
       "end",
       "front",
@@ -1282,7 +1283,6 @@
       "crend",
       "data",
       "emplace",
-      "emplace_back",
       "erase",
       "insert",
       "max_size",
@@ -1391,9 +1391,10 @@
      "internal-error": []
     },
     "utility": {
-     "supported": [],
+     "supported": [
+      "make_pair"
+     ],
      "unsupported": [
-      "make_pair",
       "move"
      ],
      "undeclared": [],

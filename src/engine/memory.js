@@ -94,7 +94,8 @@ export function makeStorage(type, fill, meta = null) {
   }
   if (isStruct(type)) {
     const fields = {};
-    for (const f of type.fields) fields[f.name] = makeStorage(f.type, fill);
+    // std::pair は、宣言しただけでも first・second を 0 にする（値の初期化。ADR-033）
+    for (const f of type.fields) fields[f.name] = makeStorage(f.type, type.stdPair ? 'zero' : fill);
     return { __type__: 'CStruct', __c: meta ?? { ctype: type }, fields };
   }
   if (type === T.string) return new CppString();   // std::string は、宣言しただけでも空の文字列（C++ のコンストラクタ）
