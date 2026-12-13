@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.11.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.12.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.11.js';
+import { run } from './cpp-interpreter-0.1.12.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.11.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.11.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.11.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.12.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.12.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.12.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.11'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.12'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -304,7 +304,7 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `int n = 3;\n    int a[n];` | C, C++ | Variable-length arrays | Unsupported |
 | `struct S { int f : 3; };` | C, C++ | Bit-fields | Unsupported |
 | `long double x = 1.0L;` | C, C++ | `long double` | Unsupported |
-| `#include <inttypes.h>` | C | Headers: only 11 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h`, `stdarg.h`, `stdint.h` (`stdarg.h` from 0.1.2, `stdint.h` from the next release; 9 up to 0.1.1) | Unsupported |
+| `#include <inttypes.h>` | C | Headers: only 11 of the 29 in C17 — `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `limits.h`, `stddef.h`, `stdbool.h`, `stdarg.h`, `stdint.h` (`stdarg.h` from 0.1.2, `stdint.h` from 0.1.12; 9 up to 0.1.1) | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
 | `struct A { int f(int n, ...) { return n; } };` | C++ | `...` in member functions, lambdas and function templates. Passing objects such as `string` through `...`. Overloading a variadic function ([ADR-032](adr/ADR-032-cpp-variadic-functions.md)). Plain functions with `...` work in C from 0.1.2 and in C++ from 0.1.3 (up to 0.1.2, C++ variadic functions and `<cstdarg>` are Unsupported; 0.1.0 said the number of arguments was wrong) | Unsupported |
 | `#include <stdarg.h>\nvoid f(const char *s, ...) {\n    va_list ap;\n    va_start(ap, s);\n    vprintf(s, ap);\n    va_end(ap);\n}` | C | Functions taking a `va_list` (standard ones such as `vprintf`, and your own). Using a `va_list` other than as a local variable, and passing a struct through `...` (ADR-031) | Unsupported |
@@ -314,7 +314,7 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | Standard functions not on the supported list (`strtok`, `sscanf`, `strtol` and others; see "Counting the standard library" below) | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions not on the supported list (see "Counting the standard library" below; 0.1.0 reported `isblank` and others as undeclared) | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …), `acosh`, `erf` and others | Unsupported |
-| `#include <deque>` | C++ | Headers: `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (these four from 0.1.5), `<iterator>` (from 0.1.9), `<unordered_map>`, `<unordered_set>` (these two from 0.1.11; [ADR-040](adr/ADR-040-unordered-containers.md)) and the C++ names of the C headers (`<cstdio>` and so on; `<cstdint>` from the next release) | Unsupported |
+| `#include <deque>` | C++ | Headers: `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (these four from 0.1.5), `<iterator>` (from 0.1.9), `<unordered_map>`, `<unordered_set>` (these two from 0.1.11; [ADR-040](adr/ADR-040-unordered-containers.md)) and the C++ names of the C headers (`<cstdio>` and so on; `<cstdint>` from 0.1.12) | Unsupported |
 | `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `equal_range` and `rbegin` of `set`, the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from 0.1.5 ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4). `find`, `begin`, `end`, `lower_bound`, `upper_bound` and `erase(it)` work from 0.1.9 ([ADR-038](adr/ADR-038-iterators.md)) | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | Function pointers and comparison types with fields as the comparison of `priority_queue` and `set`, and constructing them with a comparison object (structs with `operator<` as elements and comparison types with `operator()` work; [ADR-036](adr/ADR-036-user-comparators.md). Up to 0.1.6 they are `Unsupported`. Lambdas as the comparison, `decltype(cmp)` constructed with `pq(cmp)`, work from 0.1.8; [ADR-037](adr/ADR-037-lambda-comparators.md)) | Unsupported |
 | `unordered_set<int> s = {1, 2};\n    auto b = s.bucket(1);` | C++ | `bucket`, `bucket_size` and `max_load_factor` of `unordered_map` and `unordered_set`, `insert` and `emplace` of `unordered_map` (as for `map`), user-defined hash types (the third template argument), `unordered_multimap` and `unordered_multiset`. `unordered_map` and `unordered_set` work from 0.1.11 ([ADR-040](adr/ADR-040-unordered-containers.md); `Unsupported` up to 0.1.10) | Unsupported |
@@ -372,7 +372,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next release | — | `size_t`, `ptrdiff_t` and the `<stdint.h>` types (`<cstdint>` too in C++) such as `int32_t`, `uint8_t` and `int64_t`, with macros such as `INT32_MAX` and `SIZE_MAX`, work ([ADR-041](adr/ADR-041-standard-typedefs.md); up to 0.1.11, `size_t` was a `SyntaxError` `two or more data types in declaration specifiers` and `<stdint.h>` was `Unsupported`). Which header makes which name available matches gcc and g++ (in C++, `<iostream>` alone gives `size_t` and `int32_t`, while `std::int32_t` needs `<cstdint>`). The `type` in the value JSON is the underlying type (`unsigned long` for `size_t`). C++ `string::npos` and `std::string::npos` work too (a misleading `SyntaxError` up to 0.1.11) |
+| 0.1.12 | 2026-12-14 | `size_t`, `ptrdiff_t` and the `<stdint.h>` types (`<cstdint>` too in C++) such as `int32_t`, `uint8_t` and `int64_t`, with macros such as `INT32_MAX` and `SIZE_MAX`, work ([ADR-041](adr/ADR-041-standard-typedefs.md); up to 0.1.11, `size_t` was a `SyntaxError` `two or more data types in declaration specifiers` and `<stdint.h>` was `Unsupported`). Which header makes which name available matches gcc and g++ (in C++, `<iostream>` alone gives `size_t` and `int32_t`, while `std::int32_t` needs `<cstdint>`). The `type` in the value JSON is the underlying type (`unsigned long` for `size_t`). C++ `string::npos` and `std::string::npos` work too (a misleading `SyntaxError` up to 0.1.11) |
 | 0.1.11 | 2026-12-14 | `unordered_map` and `unordered_set` work ([ADR-040](adr/ADR-040-unordered-containers.md); `Unsupported` up to 0.1.10). The order of a range-based `for` and `bucket_count()` match libstdc++ (its hashes, bucket growth and insertion positions are reproduced). The value JSON has the same form as `map` and `set`, with `class` such as `unordered_map<string, int>` and the elements in the real order. The member functions are those of `map` and `set` plus `bucket_count`, `load_factor`, `reserve` and `rehash`. Iterators only go forward (`--it` is a `CompileError`, `prev` an `UndefinedBehavior`). Using an iterator taken before the bucket count grew (rehash) is an `UndefinedBehavior` with the `-D_GLIBCXX_DEBUG` wording. The English `CompileError` for receiving a `map` element as a wrong type now names it `'std::pair<const int, int>'` as g++ does |
 | 0.1.10 | 2026-12-13 | Your own classes with member functions `begin()` and `end()` can be used in range-based `for` (the iterator can be an iterator class written inside the class, a pointer or a `vector` iterator; `begin()`, `end()`, `operator!=`, `operator*` and `operator++` are called in the same order as g++ and appear in the trace; [ADR-039](adr/ADR-039-user-iterable.md); 0.1.9 gives `CompileError`). Unary `operator*` and `operator->`, nested classes (type names such as `Range::Iter`), `using` and `typedef` inside a class, and `auto` return types work too. Assigning to the result of a function returning a `const` reference is now a `CompileError` (0.1.9 accepted it). The English `CompileError` messages for C++ conversions between pointers and integers and for using a `void` value now use the g++ wording. `enum` inside a class gives `Unsupported` instead of a wrong syntax error |
 | 0.1.9 | 2026-12-13 | Iterators of `vector`, `string`, `map` and `set` can be stored in variables and used (`*it`, `it->first`, `++it`, `it + n`, `it2 - it1`, `v.erase(it)`, `v.insert(it, x)`, `m.find(k)`, `s.lower_bound(x)`, `v.reserve(n)`, `v.capacity()`, `find`, `count`, `max_element`, `min_element`, `lower_bound`, `upper_bound` and `binary_search` of `<algorithm>`, and `distance`, `next`, `prev` and `advance` of `<iterator>`; [ADR-038](adr/ADR-038-iterators.md); 0.1.8 gives `Unsupported`). Dereferencing `end()`, using an iterator invalidated by `push_back` and the like, and comparing iterators of different containers give an `UndefinedBehavior` with the `-D_GLIBCXX_DEBUG` wording (capacity grows as in libstdc++). The `iterator` value JSON gains the container it points into (`target`). `std::find_if` and the like, which were reported as not a member of `std`, now give `Unsupported`. Some traces differ from 0.1.8 (outputs and the number of stops do not): `v.begin()` and the like are evaluated as values (so building a `priority_queue` or `set` from a range adds events), and pointers and references to a `vector` element now have the element as `target` and `key` |
