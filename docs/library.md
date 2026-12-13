@@ -316,7 +316,7 @@ int main(void) {
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
 | `#include <deque>` | C++ | ヘッダー：`<unordered_map>`・`<unordered_set>`・`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（あとの 4 つは 0.1.5 から） と C のヘッダーの C++ の名前（`<cstdio>` など） | Unsupported |
 | `set<int> s = {1, 2};\n    auto it = s.find(1);` | C++ | `set` の `find`・`begin`・`lower_bound` など、イテレーターを使うもの・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 0.1.5 から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`） | Unsupported |
-| `struct Cmp { bool operator()(int a, int b) const { return a > b; } };\nint main() { priority_queue<int, vector<int>, Cmp> pq; return 0; }` | C++ | 自分で書いた比べ方の型と、`operator<` を書いた構造体を `priority_queue`・`set` の要素にすること（`less<T>`・`greater<T>` は使える。[ADR-034](adr/ADR-034-queue-stack-set.md)） | Unsupported |
+| `int main() { auto cmp = [](int a, int b) { return a > b; };\npriority_queue<int, vector<int>, decltype(cmp)> pq(cmp); return 0; }` | C++ | `priority_queue`・`set` の比べ方に、ラムダ式（`decltype`）・関数へのポインタ・フィールドのある比べ方の型を使うことと、比べ方のオブジェクトを渡して作ること（`operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型は使える。[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 までは `Unsupported`） | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map`（台帳 XR-049） | Unsupported |
 | `#include <thread>` | C++ | スレッド（台帳 XR-053） | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は 0.1.4 から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
@@ -370,6 +370,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
+| 次の版 | | `priority_queue`・`set` に、`operator<` を書いた構造体の要素（`greater` なら `operator>`）と、`operator()` を書いた比べ方の型が使える（[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 は `Unsupported`）。比べ方の関数は本物と同じ回数・同じ順に呼ばれ、トレースに現れる（`set` は libstdc++ と同じ赤黒木の形で比べる）。値の JSON の `class` は `set<string, ByLen>` のように比べ方の型の名前を書く。コンストラクタのない構造体の `emplace` に同じ型の値を 1 つ渡す書き方（`pq.emplace(Node{3, 5})`）を `CompileError` にしていたのを直した。`decltype`・添字の `{ }`（`m[{1, 2}]`）は `CompileError`（構文エラー）でなく `Unsupported` にした |
 | 0.1.6 | 2026-12-13 | 範囲 `for` の外の構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`・`auto &[a, b] = p;`・`const auto &[k, v] = f();`。関数の中）が動く（[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 は `Unsupported`）。`vector<vector<pair<int, int>>>` のような 3 重のテンプレートの宣言を、式と読んで誤りと言っていたのを直した |
 | 0.1.5 | 2026-12-13 | `queue`・`stack`・`priority_queue`（`less`・`greater`）・`set` が動く（`<queue>`・`<stack>`・`<set>`・`<functional>`。[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 は `Unsupported`）。値の JSON は `vector` と同じ形（`{"type": "list", …}`）。範囲 `for` の `{ … }`（`for (int x : {1, 2})`）を、構文の誤りでなく `Unsupported` と言う |
 | 0.1.4 | 2026-12-13 | `pair`（`make_pair`・比べる演算・比べ方の関数を渡さない `sort`）、式の中の `{ }`（`return {a, b};`・`v.push_back({x, y})`・`p = {1, 2}`・`f({1, 2})`）、`v.emplace_back(…)` が動く（[ADR-033](adr/ADR-033-pair.md)。0.1.3 は `Unsupported`、式の中の `{ }` は構文の誤り）。`pair` の値の JSON は構造体と同じ形（`{"type": "struct", …}`。型の名前は `pair<int, int>`） |

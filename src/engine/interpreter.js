@@ -9,8 +9,9 @@ import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSigna
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
   T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
-  isPair,
+  isPair, userOrdered,
 } from './types.js';
+import { newTree, attachTree, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
   ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange,
@@ -950,6 +951,15 @@ function* buildVector(vi, vt, env, rt, d, cd) {
   switch (vi.kind) {
     case 'empty': break;
     case 'list':
+      if (vi.compare) {   // 自分で書いた比べ方の set：要素をすべて作ってから、端（end()）を手がかりに順に入れる（libstdc++ の _M_insert_range_unique。ADR-036）
+        const xs = [];
+        for (const e of vi.items) xs.push((yield valueOf(e, vt.of, env, rt, d, cd)));
+        const lt = userLess(vi.compare, vt, rt, d, cd, vi.items[0]?.loc ?? vt.loc);
+        // g++ 13 は、文字列リテラルだけの { } を const char* の範囲として渡す（set(first, last) → _M_emplace_unique。端を手がかりにしない）
+        const literals = isStringType(vt.of) && vi.items.length > 0 && vi.items.every(e => e.isString);
+        for (const x of xs) setInsertUser(v, vt, x, lt, rt, !literals);
+        break;
+      }
       for (const e of vi.items) {
         const x = yield valueOf(e, vt.of, env, rt, d, cd);
         if (vt.adapter === 'set') setInsert(v, x, vt, e.loc); else v.push(x);   // set<int> s = {3, 1, 3}：順に入れる（ADR-034）
@@ -957,8 +967,14 @@ function* buildVector(vi, vt, env, rt, d, cd) {
       break;
     case 'range': {   // set<int> s(v.begin(), v.end())・priority_queue<int> pq(v.begin(), v.end())（ADR-034）
       const src = yield rv(vi.from, env, rt, d, cd);
-      for (const x of src) { const c = copyValue(x); if (vt.adapter === 'set') setInsert(v, c, vt, vi.from.loc); else v.push(c); }
-      if (vt.adapter === 'priority_queue') makeHeap(0, v.length, heapOps(v, elemLess(vt, vi.from.loc)));   // libstdc++ のコンストラクタは make_heap
+      const lt = vi.compare ? userLess(vi.compare, vt, rt, d, cd, vi.from.loc) : null;   // 自分で書いた比べ方（ADR-036）
+      for (const x of src) {
+        const c = copyValue(x);
+        if (vt.adapter !== 'set') v.push(c);
+        else if (lt) setInsertUser(v, vt, c, lt, rt, true);
+        else setInsert(v, c, vt, vi.from.loc);
+      }
+      if (vt.adapter === 'priority_queue') makeHeap(0, v.length, lt ? userHeapOps(v, vt, lt, rt) : heapOps(v, elemLess(vt, vi.from.loc)));   // libstdc++ のコンストラクタは make_heap
       break;
     }
     case 'copy': return copyAggregate((yield rv(vi.from, env, rt, d, cd)));
@@ -1081,6 +1097,144 @@ function setFind(v, x, t, loc) {
 }
 
 /**
+ * 自分で書いた比べ方（ADR-036。要素の型の operator<・operator>、比べ方の型の operator()）を呼ぶ関数 (a, b) => 真偽。
+ * a・b は比べる値の場所（ポインタ）。真なら a が先。ライブラリの手順（stdsort.js・rbtree.js）から呼ばれるので、sort と同じく
+ * 入れ子の駆動役で最後まで動かす（ADR-016）。比べ方の型の operator() の this は、ライブラリが持つ比べ方のオブジェクト
+ */
+function userLess(info, t, rt, d, cd, loc) {
+  const et = t.of;
+  const fn = rt.functions.get(info.key);
+  let self = null;
+  if (info.kind === 'functor') {
+    const box = makeStorage(array(t.cmp, 1), 'zero', rt.alloc.meta(array(t.cmp, 1), 'stack', null));
+    self = makePtr(box, 0, info.owner);
+  }
+  const arg = (p, pt) => {
+    if (isRef(pt)) return { __type__: 'CRef', ptr: p, to: et };
+    const v = load(p, et, loc);
+    return isStruct(pt) || isStringType(pt) ? copyValue(v) : convert(v, et, pt, loc);
+  };
+  function* call(a, b) {
+    const r = info.kind === 'operator' && info.owner
+      ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, makePtr(a.base, a.offset, info.owner))   // a.operator<(b)
+      : yield callFunction(fn, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, { discarded: false }, self);
+    return truthy(r, loc);
+  }
+  return (a, b) => drive(call(a, b));
+}
+
+/** 値 x を入れた箱（ライブラリの中の一時的な値。比べ方の参照の引数が指す）の場所 */
+function boxPlace(x, et, rt) {
+  const bt = array(et, 1);
+  const box = makeStorage(bt, 'zero', rt.alloc.meta(bt, 'stack', null));
+  if (isStruct(et)) assignAggregate(box[0], x); else box[0] = copyValue(x);
+  return makePtr(box, 0, et);
+}
+
+/**
+ * 自分で書いた比べ方の priority_queue のヒープの操作（ADR-036）：sort と同じく、取り出した値は動かした元を空にする
+ * （libstdc++ の std::move。比べ方の関数の中で止まると、途中のヒープの配列が本物と同じに見える）
+ */
+function userHeapOps(v, t, lt, rt) {
+  const et = t.of, es = Math.max(et.size, 1), agg = isStruct(et);
+  const write = (i, x) => { noteHeapWrite(); if (agg) assignAggregate(v[i], x); else v[i] = copyValue(x); };
+  const vacate = (i) => { noteHeapWrite(); v[i] = movedFrom(v[i]); };
+  const place = (x) => (typeof x === 'number' ? makePtr(v, x * es, et) : (x.p ??= boxPlace(x.v, et, rt)));
+  return {
+    less: (a, b) => lt(place(a), place(b)),
+    take: (i) => { const x = { v: copyValue(v[i]) }; vacate(i); return x; },
+    put: (i, x) => write(i, x.v),
+    move: (f, to) => { write(to, v[f]); vacate(f); },
+  };
+}
+
+/** 自分で書いた比べ方の set の木（なければ今の並びから、比べ方を呼ばずに右端へ足して作る） */
+function setTree(v) {
+  if (v.__rb) return v.__rb;
+  const tree = attachTree(v, newTree());
+  v.forEach((x, i) => insertAndRebalance(tree, false, { val: x, idx: i }, rightmost(tree)));
+  return tree;
+}
+
+/** 木の中順を、画面に見せる要素の並びにする（節の idx を付け直す） */
+function setSync(v, tree) {
+  const ns = inorder(tree);
+  v.length = 0;
+  ns.forEach((n, i) => { n.idx = i; v.push(n.val); });
+  noteHeapWrite();
+}
+
+/**
+ * 自分で書いた比べ方の set に x を入れる（ADR-036。bits/stl_tree.h の _M_get_insert_unique_pos と _M_insert_。
+ * atEnd：end() を手がかりに入れる（{ } と範囲から作るとき。_M_get_insert_hint_unique_pos）。同じ値がもうあれば入れない
+ */
+function setInsertUser(v, t, x, lt, rt, atEnd) {
+  const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
+  const at = (n) => makePtr(v, n.idx * es, et);
+  const k = boxPlace(x, et, rt);
+  let p;
+  pos: {
+    if (atEnd && v.length > 0) {
+      const r = rightmost(tree);
+      if (lt(at(r), k)) { p = r; break pos; }
+    }
+    let n = tree.root, y = null, comp = true;
+    while (n) { y = n; comp = lt(k, at(n)); n = comp ? n.left : n.right; }
+    let j = y;
+    if (comp) {
+      if (j === leftmost(tree)) { p = y; break pos; }
+      j = prev(j);
+    }
+    if (lt(at(j), k)) { p = y; break pos; }
+    return false;   // 同じ値がある
+  }
+  const insertLeft = p === null || lt(k, at(p));
+  insertAndRebalance(tree, insertLeft, { val: x, idx: -1 }, p);
+  setSync(v, tree);
+  return true;
+}
+
+/** 自分で書いた比べ方の set の erase(x)（equal_range で範囲を探して外す。消した数を返す。ADR-036） */
+function setEraseUser(v, t, x, lt, rt) {
+  const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
+  const at = (n) => makePtr(v, n.idx * es, et);
+  const k = boxPlace(x, et, rt);
+  let n = tree.root, y = null, first = null, last = null, found = false;
+  while (n) {
+    if (lt(at(n), k)) n = n.right;
+    else if (lt(k, at(n))) { y = n; n = n.left; }
+    else {
+      let xu = n.right, yu = y;
+      y = n; n = n.left;
+      // pair(_M_lower_bound(…), _M_upper_bound(…))：g++ は引数を右から評価する（ADR-003）
+      while (xu) { if (lt(k, at(xu))) { yu = xu; xu = xu.left; } else xu = xu.right; }
+      last = yu;
+      let lo = y;
+      while (n) { if (!lt(at(n), k)) { lo = n; n = n.left; } else n = n.right; }
+      first = lo;
+      found = true;
+      break;
+    }
+  }
+  if (!found) first = last = y;
+  const before = v.length;
+  if (first === leftmost(tree) && last === null) attachTree(v, newTree());   // _M_erase_aux：全部なら clear()
+  else for (let z = first; z !== last;) { const nz = next(z); eraseAndRebalance(tree, z); z = nz; }
+  setSync(v, v.__rb);
+  return BigInt(before - v.length);
+}
+
+/** 自分で書いた比べ方の set の count(x)（find：_M_lower_bound のあと、もう 1 度比べる。ADR-036） */
+function setCountUser(v, t, x, lt, rt) {
+  const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
+  const at = (n) => makePtr(v, n.idx * es, et);
+  const k = boxPlace(x, et, rt);
+  let n = tree.root, j = null;
+  while (n) { if (!lt(at(n), k)) { j = n; n = n.left; } else n = n.right; }
+  return j === null || lt(k, at(j)) ? 0n : 1n;
+}
+
+/**
  * queue・stack・priority_queue・set のメソッド（ADR-034）。place：q.front()・s.top() を左辺に書いたとき、その要素の場所を受け取る。
  * priority_queue の push・pop は libstdc++ と同じく push_heap・pop_heap（stdsort.js）で並べ替える（画面にはヒープの配列の順で見える）
  */
@@ -1094,13 +1248,16 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
   const elemAt = (i) => { const p = makePtr(v, i * es, t.of); return place ? (place(p), undefined) : locate(p, t.of, node.loc).get(); };
   // 空の queue・stack・priority_queue の pop・front・back・top は未定義動作（本物は結果が決まらない）
   const empty = () => new CRuntimeError('out-of-bounds', `空の ${A} の ${name} を使おうとしました（使う前に empty() で確かめます）`, node.loc, `${name}() called on empty std::${A}`);
+  // 自分で書いた比べ方（ADR-036）：本物と同じ順に呼ぶ。priority_queue のヒープの手順・set の木の手順に渡す
+  const lt = node.userCompare ? userLess(node.userCompare, t, rt, d, cd, node.loc) : null;
+  const pqOps = () => (lt ? userHeapOps(v, t, lt, rt) : heapOps(v, elemLess(t, node.loc)));
   switch (name) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
     case 'push': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
       v.push(x);
-      if (A === 'priority_queue') { const ops = heapOps(v, elemLess(t, node.loc)); pushHeap(0, v.length - 1, 0, ops.take(v.length - 1), ops); }   // std::push_heap
+      if (A === 'priority_queue') { const ops = pqOps(); pushHeap(0, v.length - 1, 0, ops.take(v.length - 1), ops); }   // std::push_heap
       noteHeapWrite();
       return undefined;
     }
@@ -1108,7 +1265,7 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
       if (!v.length) throw empty();
       if (A === 'queue') v.shift();
       else {
-        if (A === 'priority_queue' && v.length > 1) { const ops = heapOps(v, elemLess(t, node.loc)); popHeap(0, v.length - 1, v.length - 1, ops); }   // std::pop_heap
+        if (A === 'priority_queue' && v.length > 1) { const ops = pqOps(); popHeap(0, v.length - 1, v.length - 1, ops); }   // std::pop_heap
         v.pop();
       }
       noteHeapWrite();
@@ -1118,16 +1275,18 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
       return elemAt(name === 'front' || A === 'priority_queue' ? 0 : v.length - 1);   // priority_queue の top は先頭（const。静的な検査が書き換えを止める）
     case 'insert': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
-      if (setInsert(v, x, t, node.loc)) noteHeapWrite();
+      if (lt) setInsertUser(v, t, x, lt, rt, false);
+      else if (setInsert(v, x, t, node.loc)) noteHeapWrite();
       return undefined;
     }
     case 'erase': case 'count': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
+      if (lt) return name === 'erase' ? setEraseUser(v, t, x, lt, rt) : setCountUser(v, t, x, lt, rt);
       const i = setFind(v, x, t, node.loc);
       if (name === 'erase' && i >= 0) { v.splice(i, 1); noteHeapWrite(); }
       return i >= 0 ? 1n : 0n;
     }
-    case 'clear': v.length = 0; noteHeapWrite(); return undefined;
+    case 'clear': v.length = 0; if (v.__rb) v.__rb = newTree(); noteHeapWrite(); return undefined;
   }
   throw new CRuntimeError('unsupported', `${A} のメソッド ${name} は、まだ対応していません`, node.loc, `std::${A}::${name} is not supported yet`);
 }

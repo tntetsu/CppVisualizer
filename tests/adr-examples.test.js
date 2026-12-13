@@ -1539,11 +1539,11 @@ test('ADR-034 例 4：空の queue の pop・空の stack の top・空の prior
   assert.match(cppError(adapterMain('    priority_queue<int> pq;\n    cout << pq.top() << endl;')).message, /空の priority_queue の top/);
 });
 
-test('ADR-034 例 5：まだ対応していないもの（s.find・q.swap・operator< を書いた構造体・自分で書いた比べ方の型・構造化束縛の宣言）', () => {
+test('ADR-034 例 5：まだ対応していないもの（s.find・q.swap）。operator< を書いた構造体・自分で書いた比べ方の型は ADR-036、構造化束縛の宣言は ADR-035 で動くようにした', () => {
   assert.equal(unsupportedOf(cppError(adapterMain('    set<int> s;\n    if (s.find(1) != s.end()) {\n        cout << 1;\n    }'))), "the std::set member function 'find' is not supported yet");
   assert.equal(unsupportedOf(cppError(adapterMain('    queue<int> q, r;\n    q.swap(r);'))), "the std::queue member function 'swap' is not supported yet");
-  assert.equal(unsupportedOf(cppError(adapterMain('    struct Node {\n        int d;\n        bool operator<(const Node &o) const { return d < o.d; }\n    };\n    priority_queue<Node> pq;'))), "std::priority_queue of 'Node' is not supported yet");
-  assert.equal(unsupportedOf(cppError(adapterMain('    struct Cmp {\n        bool operator()(int a, int b) const { return a > b; }\n    };\n    priority_queue<int, vector<int>, Cmp> pq;'))), "the comparison type 'Cmp' of std::priority_queue is not supported yet");
+  assert.equal(cppOut(adapterMain('    struct Node {\n        int d;\n        bool operator<(const Node &o) const { return d < o.d; }\n    };\n    priority_queue<Node> pq;\n    pq.push({3});\n    pq.push({5});\n    cout << pq.top().d << endl;')), '5\n');
+  assert.equal(cppOut(adapterMain('    struct Cmp {\n        bool operator()(int a, int b) const { return a > b; }\n    };\n    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(3);\n    pq.push(1);\n    cout << pq.top() << endl;')), '1\n');
   // auto [d, u] = pq.top(); は ADR-035 で動くようにした
   assert.equal(cppOut(adapterMain('    priority_queue<pair<int, int>> pq;\n    pq.push({1, 2});\n    auto [d, u] = pq.top();\n    cout << d << u << endl;')), '12\n');
 });
@@ -1630,4 +1630,94 @@ test('ADR-035 例 5：auto [a, b](p);・auto [a, b]{p};・関数の外の構造�
   const body = (decl) => sbProg(`    pair<int, int> p(1, 2);\n    ${decl}\n    cout << a << b;`, '#include <utility>');
   for (const decl of ['auto [a, b](p);', 'auto [a, b]{p};']) assert.ok(unsupportedOf(cppError(body(decl))), decl);
   assert.ok(unsupportedOf(cppError(sbProg('    cout << a << b;', '#include <utility>\npair<int, int> p(1, 2);\nauto [a, b] = p;'))));
+});
+
+// ADR-036：priority_queue・set の自分で書いた比べ方
+const cmpEx1 = `#include <iostream>
+#include <queue>
+#include <set>
+#include <string>
+using namespace std;
+int calls = 0;
+struct Node {
+    int d;
+    int v;
+    bool operator<(const Node &o) const {
+        calls++;
+        return d > o.d;
+    }
+};
+struct ByLen {
+    bool operator()(const string &a, const string &b) const {
+        calls++;
+        return a.size() < b.size();
+    }
+};
+int main() {
+    priority_queue<Node> pq;
+    pq.push({5, 1});
+    pq.push({2, 2});
+    pq.push({7, 3});
+    pq.push({1, 4});
+    while (!pq.empty()) {
+        cout << pq.top().d << ":" << pq.top().v << " ";
+        pq.pop();
+    }
+    cout << calls << endl;
+    calls = 0;
+    set<string, ByLen> words;
+    words.insert("kiwi");
+    words.insert("apple");
+    words.insert("fig");
+    words.insert("pear");
+    for (const string &w : words) {
+        cout << w << " ";
+    }
+    cout << calls << endl;
+    return 0;
+}
+`;
+const cmpNode = 'struct Node {\n    int d;\n    int v;\n};\n';
+
+test('ADR-036 例 1：operator< を書いた構造体の priority_queue・比べ方の型の set が動き、比べ方を本物と同じ回数だけ呼ぶ', () => {
+  assert.equal(cppOut(cmpEx1), '1:4 2:2 5:1 7:3 7\nfig kiwi apple 8\n');
+});
+
+test('ADR-036 例 2：push・insert の行から比べ方の関数に入る。set は比べ方の順に並び、型の欄は set<string, ByLen>', () => {
+  const dbg = new CDebugger(cmpEx1, { lang: 'cpp' });
+  const entered = [];
+  let ev;
+  for (let r = dbg.humanStep(); !r.done; r = dbg.humanStep()) {
+    ev = dbg.getCurrentEvent();
+    const top = ev.callStack.at(-1);
+    if (ev.callStack.length === 2 && /operator/.test(top.name)) entered.push(`${top.name}@${top.loc?.line}`);
+  }
+  assert.ok(entered[0]?.startsWith('Node::operator<@24') || entered[0]?.startsWith('operator<@24'), JSON.stringify(entered.slice(0, 3)));
+  assert.ok(entered.some(s => /ByLen::operator\(\)@35|operator\(\)@35/.test(s)), JSON.stringify(entered.filter(s => /\(\)/.test(s)).slice(0, 3)));
+  const env = ev.frameEnvs.at(-1), types = ev.callStack.at(-1).varTypes;
+  assert.deepEqual(vm.entries(env.words).map(([, x]) => vm.literal(x)), ['"fig"', '"kiwi"', '"apple"']);
+  assert.equal(types.words, 'set<string, ByLen>');
+});
+
+test('ADR-036 例 3：比べ方の書き方の誤りは g++ と同じ文面で、使った行で止める', () => {
+  const e = cppError(adapterMain(cmpNode.replace(/^/gm, '    ') + '    priority_queue<Node> pq;\n    pq.push({1, 2});'));
+  assert.equal(e.gcc, "no match for 'operator<' (operand types are 'const Node' and 'const Node')");
+  assert.equal(e.line, 14);   // push の行
+  const cmp = (sig, body) => `#include <iostream>\n#include <queue>\n#include <set>\n#include <vector>\nusing namespace std;\n${cmpNode}struct Cmp {\n    bool operator()${sig} {\n        return true;\n    }\n};\nint main() {\n${body}\n    return 0;\n}\n`;
+  assert.equal(cppError(cmp('(int a, int b)', '    set<int, Cmp> s;\n    s.insert(1);')).gcc, 'static assertion failed: comparison object must be invocable as const');
+  assert.equal(cppError(cmp('(const Node &a, const Node &b) const', '    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(1);')).gcc, "no match for call to '(Cmp) (int&, int&)'");
+});
+
+test('ADR-036 例 4：ラムダ式の比べ方・フィールドのある比べ方の型・比べ方のオブジェクトを渡して作ることは「まだ対応していません」', () => {
+  assert.ok(unsupportedOf(cppError(adapterMain('    auto cmp = [](int a, int b) { return a > b; };\n    priority_queue<int, vector<int>, decltype(cmp)> pq(cmp);\n    pq.push(1);'))));
+  const fields = '#include <queue>\n#include <vector>\nusing namespace std;\nstruct Cmp {\n    int k = 1;\n    bool operator()(int a, int b) const {\n        return a * k > b * k;\n    }\n};\nint main() {\n    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(1);\n    return 0;\n}\n';
+  assert.ok(unsupportedOf(cppError(fields)));
+  const obj = '#include <set>\nusing namespace std;\nstruct Cmp {\n    bool operator()(int a, int b) const {\n        return a > b;\n    }\n};\nint main() {\n    set<int, Cmp> s(Cmp{});\n    s.insert(1);\n    return 0;\n}\n';
+  assert.ok(unsupportedOf(cppError(obj)));
+});
+
+test('ADR-036：greater<構造体> のプログラムを同じプロセスで 2 回動かしても同じ（画面で実行し直すとき。比べ方の型を名前で使い回していた）', () => {
+  const src = adapterMain('    struct Task {\n        int pri;\n        bool operator>(const Task &o) const { return pri > o.pri; }\n    };\n    priority_queue<Task, vector<Task>, greater<Task>> pq;\n    pq.push({3});\n    pq.push({1});\n    cout << pq.top().pri << endl;');
+  assert.equal(cppOut(src), '1\n');
+  assert.equal(cppOut(src), '1\n');
 });

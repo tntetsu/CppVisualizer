@@ -23,6 +23,7 @@
  */
 import { CRuntimeError } from './errors.js';
 import { noteHeapWrite } from './write-tracking.js';
+import { cloneTree, attachTree } from './rbtree.js';
 import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap, isBaseOf } from './types.js';
 
 /** まだ値を入れていない（初期化していない）印。画面では ? */
@@ -136,6 +137,7 @@ export function copyAggregate(v, meta = null) {
   if (Array.isArray(v)) {
     const arr = v.map(x => copyValue(x));
     arr.__c = meta ?? { ctype: v.__c.ctype };
+    if (v.__rb) attachTree(arr, cloneTree(v.__rb, arr));   // 自分で書いた比べ方の set：木の形も写す（ADR-036）
     return arr;
   }
   const fields = {};
@@ -151,6 +153,7 @@ export function assignAggregate(dst, src) {
     const items = src.map(x => copyValue(x));
     dst.length = 0;
     dst.push(...items);
+    if (src.__rb) attachTree(dst, cloneTree(src.__rb, dst)); else if (dst.__rb) dst.__rb = null;   // set の木の形（ADR-036）
     return;
   }
   if (Array.isArray(dst)) {

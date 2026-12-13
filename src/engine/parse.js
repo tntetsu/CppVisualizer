@@ -84,8 +84,10 @@ function stdTemplate(name, args, err, constFirst = false) {
   const count = (want) => {
     if (args.length !== want) throw err(`${name} の < > の中には型を ${want} つ書きます`, `wrong number of template arguments (${args.length}, should be ${want})`);
   };
-  const cmpOf = (t, i) => {   // 比べ方の型引数：less<要素の型>・greater<要素の型>
-    if (t?.kind !== 'cmp') throw err(`${name} の比べ方の型 ${typeName(t)}（less<…>・greater<…> が使えます）`, `the comparison type '${typeName(t)}' of std::${name}`, true);
+  const cmpOf = (t, i) => {   // 比べ方の型引数：less<要素の型>・greater<要素の型>・自分で書いた比べ方の型（構造体。operator() は静的な検査が調べる。ADR-036）
+    if (t?.kind === 'struct' && !t.stdPair && !t.mapPair) return t;
+    if (t?.kind === 'ptr') throw err(`${name} の比べ方に関数へのポインタを使うこと（比べ方の型 struct … { bool operator()(…) const; } が使えます）`, `a function pointer as the comparison type of std::${name}`, true);
+    if (t?.kind !== 'cmp') throw err(`${name} の比べ方の型 ${typeName(t)}（less<…>・greater<…>・operator() を書いた構造体が使えます）`, `the comparison type '${typeName(t)}' of std::${name}`, true);
     if (!sameType(t.of, args[0])) throw err(`要素の型（${typeName(args[0])}）と違う型の比べ方 ${typeName(t)}`, `the comparison type '${typeName(t)}' of std::${name}`, true);
     return t.cmpName;
   };
@@ -405,6 +407,8 @@ class ExprParser {
       if (!tk || tk.t !== 'op') return e;
       if (tk.v === '[') {
         this.next();
+        // m[{1, 2}]（map の pair のキーなど）：まだ（構文エラーとは言わない。ADR-036 で見つけた）
+        if (this.ctx.lang === 'cpp' && this.at('{')) throw this.ctx.unsupported('添字の { }（m[{1, 2}]。キーを変数に入れて m[k] と書きます）', this.peek().from, 'a braced list as a subscript');
         const property = this.parseExpr(1);
         const close = this.expect(']');
         e = this.node('MemberExpression', e.range[0], close.to, { object: e, property, computed: true });
@@ -1414,7 +1418,10 @@ class Converter {
           if (ctx.lang === 'cpp') { words.push({ t: 'base', type: T.auto }); break; }   // C++ の auto（ADR-009 の追記 5a）
           break;
         case 'static': case 'extern': case 'StorageClassSpecifier': case 'register': case 'inline': break;
-        default: throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, s)}）`, s.from, `expected declaration specifiers before '${text(ctx, s)}'`);
+        default:
+          // decltype(x)（ラムダの比べ方 priority_queue<int, vector<int>, decltype(cmp)> など）はまだ（構文エラーとは言わない。ADR-036 で見つけた）
+          if (ctx.lang === 'cpp' && /^decltype\b/.test(text(ctx, s))) throw ctx.unsupported('decltype（ラムダ式の比べ方は、operator() を書いた構造体にします）', s.from, 'decltype');
+          throw ctx.syntaxError(`型の指定が正しくありません（${text(ctx, s)}）`, s.from, `expected declaration specifiers before '${text(ctx, s)}'`);
       }
     }
     // const の有無（参照の宣言が使う。const int &r は式の結果にも結び付けられる。ADR-009 の追記 5a）

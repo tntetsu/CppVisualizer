@@ -92,13 +92,17 @@ export const isVector = (t) => t?.kind === 'vector';
 export const ADAPTERS = { queue: 80, stack: 80, priority_queue: 32, set: 48 };
 const adapterCache = new Map();
 export function adapterType(adapter, of, cmp = 'less') {
-  const key = `${adapter} ${cmp}`;
-  let m = adapterCache.get(key);
-  if (!m) adapterCache.set(key, (m = new Map()));
+  // cmp は 'less'・'greater' か、自分で書いた比べ方の型（operator() を持つ構造体。ADR-036）。鍵は値そのもの
+  let byCmp = adapterCache.get(adapter);
+  if (!byCmp) adapterCache.set(adapter, (byCmp = new Map()));
+  let m = byCmp.get(cmp);
+  if (!m) byCmp.set(cmp, (m = new Map()));
   let t = m.get(of);
   if (!t) m.set(of, (t = Object.freeze(new CType('vector', { of, adapter, cmp: adapter === 'priority_queue' || adapter === 'set' ? cmp : null, size: ADAPTERS[adapter], align: 8 }))));
   return t;
 }
+/** 比べ方が自分で書いたもの（要素の型の operator<・operator> か、比べ方の型の operator()）か。set は赤黒木の形を本物と同じに持つ（ADR-036） */
+export const userOrdered = (t) => (t?.adapter === 'priority_queue' || t?.adapter === 'set') && (typeof t.cmp !== 'string' || (t.of?.kind === 'struct' && !t.of.stdPair && !t.of.mapPair));
 /** queue・stack・priority_queue・set か（ADR-034） */
 export const isAdapter = (t) => t?.kind === 'vector' && !!t.adapter;
 /** vector そのもの（queue などでない） */
@@ -106,16 +110,19 @@ export const isPlainVector = (t) => t?.kind === 'vector' && !t.adapter;
 /** 比べ方の関数オブジェクトの型 less<T>・greater<T>（<functional>。priority_queue・set の型引数。ADR-034） */
 const cmpCache = new Map();
 export function comparatorType(name, of) {
-  const key = `${name} ${typeName(of)}`;
-  let t = cmpCache.get(key);
-  if (!t) cmpCache.set(key, (t = Object.freeze(new CType('cmp', { cmpName: name, of, name: `${name}<${typeName(of)}>`, size: 1, align: 1 }))));
+  // 鍵は要素の型そのもの（名前の文字列にすると、2 回目の実行で前の実行の構造体の型を返してしまう。ADR-036 で見つけた）
+  let m = cmpCache.get(name);
+  if (!m) cmpCache.set(name, (m = new Map()));
+  let t = m.get(of);
+  if (!t) m.set(of, (t = Object.freeze(new CType('cmp', { cmpName: name, of, name: `${name}<${typeName(of)}>`, size: 1, align: 1 }))));
   return t;
 }
 /** 型の書き方：priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>（比べ方が less なら書かない） */
 function adapterName(t) {
   const of = typeName(t.of);
-  if (t.adapter === 'priority_queue') return t.cmp === 'less' ? `priority_queue<${of}>` : `priority_queue<${of}, vector<${of}>, ${t.cmp}<${of}>>`;
-  if (t.adapter === 'set') return t.cmp === 'less' ? `set<${of}>` : `set<${of}, ${t.cmp}<${of}>>`;
+  const cmp = !t.cmp ? null : typeof t.cmp === 'string' ? `${t.cmp}<${of}>` : typeName(t.cmp);   // 自分で書いた比べ方の型はその名前（ADR-036）
+  if (t.adapter === 'priority_queue') return t.cmp === 'less' ? `priority_queue<${of}>` : `priority_queue<${of}, vector<${of}>, ${cmp}>`;
+  if (t.adapter === 'set') return t.cmp === 'less' ? `set<${of}>` : `set<${of}, ${cmp}>`;
   return `${t.adapter}<${of}>`;
 }
 const mapCache = new Map();

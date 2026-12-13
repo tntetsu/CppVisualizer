@@ -1,19 +1,24 @@
-// queue・stack・priority_queue・set（ADR-034）：自分で書いた比べ方の型 はまだ
-#include <iostream>
 #include <queue>
-#include <stack>
 #include <set>
+#include <map>
 #include <vector>
 #include <functional>
 using namespace std;
+struct Node {
+    int d;
+    int v;
+    bool operator<(const Node &o) const {
+        return d < o.d;
+    }
+};
 struct Cmp {
+    int k = 1;
     bool operator()(int a, int b) const {
-        return a > b;
+        return a * k > b * k;
     }
 };
 int main() {
     priority_queue<int, vector<int>, Cmp> pq;
-    pq.push(3);
-    cout << pq.top() << endl;
+    pq.push(1);
     return 0;
 }

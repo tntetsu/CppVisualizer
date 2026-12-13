@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-035 -->
+<!-- 反映済み: ADR-036 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -101,6 +101,8 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 表の次の `queue`・`stack`・`priority_queue`（`less`・`greater`）・`set` を動かした（ADR-034。台帳 XR-049）。値は `vector` と同じ要素の並びで持ち、並びは本物の中身の順（`priority_queue` は libstdc++ と同じ `push_heap`・`pop_heap` で、ヒープの配列の順が gdb と同じに見える。JavaVisualizer の ADR-019 と同じ見せ方。画面の部品は変えない）。空のときの `pop`・`top` は未定義動作として止める。イテレーターを使うもの（`s.find`）・自分で書いた比べ方・`operator<` の構造体の要素・`swap` はまだ。範囲 `for` の外の構造化束縛の宣言はまだのまま（続けるかは田中さんに尋ねる）
 
 続けて、田中さんの確認（「構造化束縛の宣言から進めてください」）を受けて、範囲 for の外の構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`・`auto &[a, b] = p;`・`const auto &[k, v] = f();`）を関数の中で動かした（ADR-035。ADR-029 の決定 6 を変えた）。`auto` は名前ごとの写し、`auto &`・`const auto &` は元の値の部分を指す参照で、右辺が一時的な値なら名前のない箱に写して指す。誤りは g++ と同じ文面、使わない名前の注意も g++ と同じ。関数の外・`static`・`( )`・`{ }` の初期化は「まだ対応していません」。途中で、`vector<vector<pair<int, int>>>` のような 3 重のテンプレートの宣言を式と読んで誤りと言っていた前からの抜けを直した。
+
+続けて、田中さんの確認（「比べ方と operator< の構造体から進めてください」）を受けて、`priority_queue`・`set` に `operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型を使えるようにした（ADR-036。ADR-034 の決定 6 の残り）。比べ方は利用者のコードなので、本物と同じ回数・同じ順に呼ぶ（`priority_queue` は ADR-034 のヒープの手順のまま、`set` は libstdc++ と同じ赤黒木の形を持つ `src/engine/rbtree.js`）。gdb と比べて、比べ方の関数の引数の値の列まで同じ。誤りは g++ と同じ文面（ライブラリの中の誤りは、利用者のプログラムの使った行で比べるようにテストの道具を広げた）。ラムダ式（`decltype`）・関数へのポインタ・フィールドのある比べ方の型は「まだ対応していません」。途中で、`pq.emplace(Node{3, 5})` を誤りと言っていたこと、`decltype`・`m[{1, 2}]` を構文エラーと言っていたことを直した。
 
 ## 5. C の MVP の範囲（Phase 2）
 

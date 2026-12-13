@@ -132,5 +132,19 @@
       "code": "return String(v);",
       "why": "repr に来る値の種類は上ですべて扱っている（守りの行。数・真偽値・文字・ポインタ・箱などは前の行で返る）"
     }
+  ],
+  "src/engine/rbtree.js": [
+    {
+      "code": "let y = x.left;",
+      "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
+    },
+    {
+      "code": "while (y.right) y = y.right;",
+      "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
+    },
+    {
+      "code": "return y;",
+      "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
+    }
   ]
 }

@@ -13,7 +13,7 @@ import { CCompileError } from './errors.js';
 import {
   T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc,
-  isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter,
+  isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, userOrdered,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -1485,7 +1485,10 @@ class Checker {
     const elem = vt.of;
     if (this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, isAdapter(vt) ? 'emplace' : 'emplace_back', e);
     let arg;
-    if (isStruct(elem) || isVector(elem) || isMap(elem) || isStringType(elem)) {
+    // 同じ型の値 1 つ（v.emplace_back(Node{1, 2})・pq.emplace(n)）は、その値を写す（コンストラクタのない構造体でも通る。ADR-036 で見つけた）
+    const same = e.arguments.length === 1 && isStruct(elem) && !e.arguments[0].initList && sameType(decay(this.rvalue(e.arguments[0])), elem);
+    if (same) arg = e.arguments[0];
+    else if (isStruct(elem) || isVector(elem) || isMap(elem) || isStringType(elem)) {
       if (isStruct(elem) && !isPair(elem) && !this.ctorsOf(elem) && e.arguments.length) {
         // g++ の最初のエラーは標準ライブラリの中（new_allocator.h）で、文面は C++17 の ( ) では集成体を作れないこと
         throw this.error(`${typeName(elem)} にはコンストラクタがないので、${isAdapter(vt) ? 'emplace' : 'emplace_back'} に値を並べて渡すことはできません（${isAdapter(vt) ? (vt.adapter === 'set' ? 'insert' : 'push') : 'push_back'}({…}) と書きます）`, e,
@@ -2420,7 +2423,11 @@ class Checker {
         'find', 'equal_range', 'lower_bound', 'upper_bound', 'key_comp', 'value_comp', 'get_allocator'],
     }[A];
     this.orderedElem(t, e);
-    if (name === 'emplace') return this.emplaceBack(e, t);
+    if (name === 'emplace') {
+      const r = this.emplaceBack(e, t);
+      e.userCompare = this.userCompare(t, e);   // 比べ方を使う（ADR-036）
+      return r;
+    }
     const sig = sigs[name];
     if (!sig) {
       if (real.includes(name)) {
@@ -2455,16 +2462,68 @@ class Checker {
           `no matching function for call to '${A !== 'set' && permissive(decay(a.ctype), elem) ? '' : `${gppTypeName(t)}::`}${name}(${at})'`);
       }
     });
+    // 比べ方を使うメソッド（g++ はここで比べ方を確かめる。ADR-036）
+    if ((A === 'priority_queue' && (name === 'push' || name === 'pop')) || (A === 'set' && ['insert', 'erase', 'count'].includes(name))) e.userCompare = this.userCompare(t, e);
     e.adapterMethod = name;
     if (lvalue) e.lvalue = true;
     return ret;
+  }
+
+  /**
+   * priority_queue・set の自分で書いた比べ方（ADR-036）：要素の型の operator<（greater なら operator>）か、比べ方の型の operator()。
+   * 比べ方を使う所（push・pop・insert・erase・count・emplace と、範囲・{ } から作るとき）で確かめる（g++ も宣言だけなら誤りにしない。
+   * 誤りの文面はライブラリの中のもの）。実行に渡す { kind: 'operator' | 'functor', key, owner, params } を返す（数・文字列・pair の less・greater は null）
+   */
+  userCompare(t, at) {
+    if (!userOrdered(t)) return null;
+    const x = t.of, A = t.adapter;
+    const tn = typeName(x).replace(/^struct /, '');
+    if (isStruct(x) && (this.needsDtor(x) || this.methodOwner(x, 'operator=') || this.ctorsOf(x)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, x)))) {
+      throw this.unsupportedError(`コピーのコンストラクタ・デストラクタのあるクラス（${tn}）を ${A} に入れること（ライブラリが作るコピーの呼び出しを、本物どおりに見せられません）`, at,
+        `std::${A} of a class with a user-declared copy constructor or destructor`);
+    }
+    // 引数：要素の値・要素への参照（set は const の参照だけ。要素は const のまま比べる）
+    const param = (p) => (isRef(p) ? sameType(p.to, x) && (p.isConst || A === 'priority_queue') : sameType(p, x) || (isArith(p) && isArith(x)));
+    if (typeof t.cmp !== 'string') {   // 比べ方の型（struct Cmp { bool operator()(…) const; }）
+      const C = t.cmp, cn = gppTypeName(C), K = gppFull(x);
+      const mo = this.methodOwner(C, 'operator()');
+      const good = (mo ? mo.cls.ovs.get('operator()') : []).filter(ov => ov.type.params.length === 2 && ov.type.params.every(param) && (isArith(ov.type.ret) || ov.type.ret === T.bool));
+      if (good.length !== 1) {
+        throw this.error(`比べ方の型 ${typeName(C).replace(/^struct /, '')} には、要素（${tn}）を 2 つ受け取って bool を返す operator() を書きます（例：bool operator()(const ${tn} &a, const ${tn} &b) const）`, at,
+          A === 'priority_queue' ? `no match for call to '(${cn}) (${K}&, ${K}&)'`
+            : `no match for call to '(${cn}) (const ${close(`std::_Rb_tree<${K}, ${K}, ${close(`std::_Identity<${K}`)}, ${cn}, ${close(`std::allocator<${K}`)}`)}::key_type&, const ${K}&)'`);
+      }
+      const ov = good[0];
+      if (A === 'set' && !ov.node?.constMethod) {
+        throw this.error(`set の比べ方の型 ${typeName(C).replace(/^struct /, '')} の operator() には const を付けます（bool operator()(…) const。set は比べ方を const のまま呼びます）`, at,
+          'static assertion failed: comparison object must be invocable as const');
+      }
+      if (C.fields.length || this.needsDtor(C) || !this.accessible(mo, ov.access)) {
+        throw this.unsupportedError(`フィールド・デストラクタのある比べ方の型、private の operator()（${typeName(C).replace(/^struct /, '')}）`, at, `a comparison type with fields, a destructor or a private operator() for std::${A}`);
+      }
+      return { kind: 'functor', key: ov.key ?? 'operator()', owner: mo, params: ov.type.params };
+    }
+    // 要素の型の operator<（less）・operator>（greater）：メンバー（const のもの）か、ふつうの関数
+    const op = t.cmp === 'greater' ? 'operator>' : 'operator<';
+    const mo = this.methodOwner(x, op);
+    const m = mo?.cls.ovs.get(op).find(ov => ov.type.params.length === 1 && param(ov.type.params[0]) && ov.node?.constMethod);
+    const free = this.globals.get(op);
+    const f = !m && free?.kind === 'func' ? (free.overloads?.length ? free.overloads : [{ type: free.type, key: op }]).find(ov => ov.type.params.length === 2 && ov.type.params.every(param)) : null;
+    const ov = m ?? f;
+    if (!ov) {
+      const nonConst = mo && !m;
+      throw this.error(nonConst ? `${tn} の ${op} に const を付けます（${A} は要素を const のまま比べます。bool ${op}(const ${tn} &o) const）`
+        : `${tn} には ${A} で使う比べ方がありません（構造体の中に bool ${op}(const ${tn} &o) const を書くか、比べ方の型を書きます）`, at,
+        `no match for '${op}' (operand types are 'const ${gppTypeName(x)}' and 'const ${gppTypeName(x)}')`);
+    }
+    return { kind: 'operator', key: ov.key ?? op, owner: m ? mo : null, params: ov.type.params };
   }
 
   /** priority_queue・set の要素の型：比べられるもの（数・文字列・first と second が比べられる pair）だけ（ADR-034） */
   orderedElem(t, at) {
     if (t.adapter !== 'priority_queue' && t.adapter !== 'set') return;
     const x = t.of;
-    if (isArith(x) || isStringType(x) || pairComparable(x) || hasTparam(x)) return;
+    if (isArith(x) || isStringType(x) || pairComparable(x) || hasTparam(x) || userOrdered(t)) return;   // 構造体・比べ方の型は ADR-036
     throw this.unsupportedError(`${t.adapter} の要素の型 ${typeName(x)}（数・文字列・pair が使えます）`, at, `std::${t.adapter} of '${gppTypeName(x)}'`);
   }
 
@@ -2480,7 +2539,7 @@ class Checker {
       const items = list.elements;
       if (t.adapter === 'set') {
         for (const x of items) { this.braceExpr(x, t.of); this.initializer(x, t.of, at); }
-        return { kind: 'list', items };
+        return { kind: 'list', items, compare: this.userCompare(t, at) };
       }
       if (!items.length) return { kind: 'empty' };
       if (items.length === 1 && !items[0].initList && sameType(decay(this.rvalue(items[0])), t)) return { kind: 'copy', from: items[0] };
@@ -2493,6 +2552,11 @@ class Checker {
     if (!args?.length) return { kind: 'empty' };
     if (args.some(a => a.initList)) throw this.unsupportedError(`{ } の並びを ( ) に入れて ${t.adapter} を作ること（push で 1 つずつ入れます）`, at, `constructing std::${t.adapter} from a braced list`);
     if (args.length === 1 && sameType(decay(this.rvalue(args[0])), t)) return { kind: 'copy', from: args[0] };
+    // 比べ方のオブジェクトを渡して作る（set<int, Cmp> s(Cmp{})・pq(greater<int>())）はまだ（ADR-036）
+    const ct = typeof t.cmp === 'string' ? null : t.cmp;
+    if (args.length && (ct && sameType(decay(this.rvalue(args.at(-1))), ct) || decay(this.rvalue(args.at(-1)))?.kind === 'cmp')) {
+      throw this.unsupportedError(`比べ方のオブジェクトを渡して ${t.adapter} を作ること（${typeName(t)} の変数は、( ) を書かずに宣言します）`, at, `constructing std::${t.adapter} with a comparison object`);
+    }
     const isIt = (a, m) => a.type === 'CallExpression' && a.vectorMethod === m;
     if (args.length === 2 && (t.adapter === 'set' || t.adapter === 'priority_queue') && this.rvalue(args[0]) === T.iter && this.rvalue(args[1]) === T.iter) {
       if (!isIt(args[0], 'begin') || !isIt(args[1], 'end') || !sameNode(args[0].callee.object, args[1].callee.object)) {
@@ -2500,7 +2564,7 @@ class Checker {
       }
       const from = args[0].callee.object;
       if (!sameType(from.ctype.of, t.of)) throw this.unsupportedError(`要素の型の違う vector（${typeName(from.ctype)}）から ${typeName(t)} を作ること`, at, `constructing '${gppTypeName(t)}' from '${gppTypeName(from.ctype)}'`);
-      return { kind: 'range', from };
+      return { kind: 'range', from, compare: this.userCompare(t, at) };
     }
     throw this.error(`${t.adapter} の ( ) には、写す元の ${t.adapter}${t.adapter === 'set' || t.adapter === 'priority_queue' ? ' か、範囲（v.begin(), v.end()）' : ''}を書きます`, at,
       `no matching function for call to '${gppTypeName(t)}::${t.adapter}(${args.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`);
@@ -2995,8 +3059,9 @@ const permissive = (from, to) => (isPointer(from) && isInteger(to)) || (isIntege
 /** g++ の診断の queue などの型（既定の型引数は書かない：std::queue<int>・std::priority_queue<int, std::vector<int>, std::greater<int> >。ADR-034） */
 function gppAdapter(t, name) {
   const of = name(t.of);
-  if (t.adapter === 'priority_queue' && t.cmp !== 'less') return close(`std::priority_queue<${of}, ${close(`std::vector<${of}`)}, ${close(`std::${t.cmp}<${of}`)}`);
-  if (t.adapter === 'set' && t.cmp !== 'less') return close(`std::set<${of}, ${close(`std::${t.cmp}<${of}`)}`);
+  const cmp = !t.cmp ? null : typeof t.cmp === 'string' ? close(`std::${t.cmp}<${of}`) : name(t.cmp);   // 自分で書いた比べ方の型（ADR-036）
+  if (t.adapter === 'priority_queue' && t.cmp !== 'less') return close(`std::priority_queue<${of}, ${close(`std::vector<${of}`)}, ${cmp}`);
+  if (t.adapter === 'set' && t.cmp !== 'less') return close(`std::set<${of}, ${cmp}`);
   return close(`std::${t.adapter}<${of}`);
 }
 

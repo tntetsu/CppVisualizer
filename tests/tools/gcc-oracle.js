@@ -90,8 +90,21 @@ export function gccWarnings(source, flags, { compile = false, cpp = false } = {}
 
 /** gcc の最初のエラーの行と文面（"main.c:3:5: error: …"） */
 export function firstGccError(stderr) {
-  const m = stderr.match(/main\.c(?:pp)?:(\d+):(\d+): error: (.*)/);
-  return m ? { line: Number(m[1]), message: m[3] } : null;
+  // 最初のエラーが標準ライブラリのヘッダーの中なら（priority_queue<Node> の operator< がないなど。ADR-036）、
+  // 行はその前の「main.cpp:行:桁:   required from here」（利用者のプログラムの中で、そのテンプレートを使った所）
+  const lines = stderr.split('\n');
+  let from = null;
+  for (const l of lines) {
+    const m = l.match(/^(\S+?):(\d+):(\d+): error: (.*)/);
+    if (m) {
+      if (/(^|\/)main\.c(pp)?$/.test(m[1])) return { line: Number(m[2]), message: m[4] };
+      if (from) return { line: from, message: m[4] };
+      continue;
+    }
+    const r = l.match(/^(?:\S*\/)?main\.c(?:pp)?:(\d+):\d+:\s+required from here/);
+    if (r) from = Number(r[1]);
+  }
+  return null;
 }
 
 /**
