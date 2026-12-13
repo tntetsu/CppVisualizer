@@ -91,8 +91,14 @@ export const isVector = (t) => t?.kind === 'vector';
  */
 export const ADAPTERS = { queue: 80, stack: 80, priority_queue: 32, set: 48 };
 const adapterCache = new Map();
+const unorderedSetCache = new Map();
 export function adapterType(adapter, of, cmp = 'less') {
   // cmp は 'less'・'greater' か、自分で書いた比べ方の型（operator() を持つ構造体。ADR-036）。鍵は値そのもの
+  if (cmp === 'hash') {   // unordered_set<T>（ADR-040）：set と同じ種類（adapter は 'set'）に unordered の印。比べ方はない。大きさは libstdc++ と同じ 56
+    let u = unorderedSetCache.get(of);
+    if (!u) unorderedSetCache.set(of, (u = Object.freeze(new CType('vector', { of, adapter: 'set', cmp: null, unordered: true, size: 56, align: 8 }))));
+    return u;
+  }
   let byCmp = adapterCache.get(adapter);
   if (!byCmp) adapterCache.set(adapter, (byCmp = new Map()));
   let m = byCmp.get(cmp);
@@ -102,7 +108,7 @@ export function adapterType(adapter, of, cmp = 'less') {
   return t;
 }
 /** 比べ方が自分で書いたもの（要素の型の operator<・operator> か、比べ方の型の operator()）か。set は赤黒木の形を本物と同じに持つ（ADR-036） */
-export const userOrdered = (t) => (t?.adapter === 'priority_queue' || t?.adapter === 'set') && (typeof t.cmp !== 'string' || (t.of?.kind === 'struct' && !t.of.stdPair && !t.of.mapPair));
+export const userOrdered = (t) => (t?.adapter === 'priority_queue' || t?.adapter === 'set') && !t.unordered && (typeof t.cmp !== 'string' || (t.of?.kind === 'struct' && !t.of.stdPair && !t.of.mapPair));
 /** queue・stack・priority_queue・set か（ADR-034） */
 export const isAdapter = (t) => t?.kind === 'vector' && !!t.adapter;
 /** vector そのもの（queue などでない） */
@@ -120,19 +126,23 @@ export function comparatorType(name, of) {
 /** 型の書き方：priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>（比べ方が less なら書かない） */
 function adapterName(t) {
   const of = typeName(t.of);
+  if (t.unordered) return `unordered_set<${of}>`;   // ADR-040
   const cmp = !t.cmp ? null : typeof t.cmp === 'string' ? `${t.cmp}<${of}>` : typeName(t.cmp);   // 自分で書いた比べ方の型はその名前（ADR-036）
   if (t.adapter === 'priority_queue') return t.cmp === 'less' ? `priority_queue<${of}>` : `priority_queue<${of}, vector<${of}>, ${cmp}>`;
   if (t.adapter === 'set') return t.cmp === 'less' ? `set<${of}>` : `set<${of}, ${cmp}>`;
   return `${t.adapter}<${of}>`;
 }
 const mapCache = new Map();
+const unorderedMapCache = new Map();
 /**
  * C++ の std::map<K, V>（ADR-009 の追記 5c）。値の型。要素は pair<K, V>（first・second の構造体）を、キーの順に並べたもの。
  * 大きさは libstdc++ と同じ 48 バイト
  */
-export function mapType(key, val) {
-  let m = mapCache.get(key);
-  if (!m) mapCache.set(key, (m = new Map()));
+export function mapType(key, val, unordered = false) {
+  // unordered_map<K, V>（ADR-040）：map と同じ種類に unordered の印。要素の並びはハッシュ表のつながりの順。大きさは libstdc++ と同じ 56
+  const cache = unordered ? unorderedMapCache : mapCache;
+  let m = cache.get(key);
+  if (!m) cache.set(key, (m = new Map()));
   let t = m.get(val);
   if (!t) {
     // map の要素の pair（first はキーなので const。ADR-030）。自分で書く pair<K, V>（pairType）とは別の型で、値は写して入れ替えられる（ADR-033）
@@ -140,7 +150,7 @@ export function mapType(key, val) {
     pair.alias = `pair<${typeName(key)}, ${typeName(val)}>`;
     pair.mapPair = true;
     defineStruct(pair, [{ name: 'first', type: key }, { name: 'second', type: val }]);
-    t = Object.freeze(new CType('map', { key, val, pair, size: 48, align: 8 }));
+    t = Object.freeze(new CType('map', { key, val, pair, unordered, size: unordered ? 56 : 48, align: 8 }));
     m.set(val, t);
   }
   return t;
@@ -203,7 +213,8 @@ export function iterType(cont, isConst = false, named = false) {
   if (!t) {
     const to = cont === T.string ? T.char : cont.kind === 'map' ? cont.pair : cont.of;
     const random = cont === T.string || (cont.kind === 'vector' && !cont.adapter);
-    m.set(key, (t = Object.freeze(new CType('iter', { cont, to, isConst, named, random, elemConst: isConst || cont.adapter === 'set', size: 8, align: 8 }))));
+    // forward：unordered_map・unordered_set のイテレーター（前にしか進めない。--it・prev は使えない。ADR-040）
+    m.set(key, (t = Object.freeze(new CType('iter', { cont, to, isConst, named, random, forward: !!cont.unordered, elemConst: isConst || cont.adapter === 'set', size: 8, align: 8 }))));
   }
   return t;
 }
@@ -392,7 +403,7 @@ export function sameType(a, b) {
   if (a.kind === 'ptr') return sameType(a.to, b.to);
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
   if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null);
-  if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val);
+  if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val) && !!a.unordered === !!b.unordered;
   if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
   if (a.kind === 'func') return sameType(a.ret, b.ret) && a.variadic === b.variadic && a.params.length === b.params.length && a.params.every((p, i) => sameType(p, b.params[i]));
@@ -416,7 +427,7 @@ export function typeName(t, name = '') {
     case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
     case 'vector': return `${t.adapter ? adapterName(t) : `vector<${typeName(t.of)}>`}${inner(name)}`;
     case 'closure': return `lambda${inner(name)}`;
-    case 'map': return `map<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
+    case 'map': return `${t.unordered ? 'unordered_map' : 'map'}<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     case 'iter': return `${typeName(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}${inner(name)}`;
     default: return `${t.name}${inner(name)}`;
   }

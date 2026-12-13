@@ -160,5 +160,15 @@
       "code": "throw new CRuntimeError('out-of-bounds', `範囲の外を指すイテレーターが指す要素を使おうとしました（要素は ${n} 個です）`, loc, 'attempt to dereference a singular iterator.');",
       "why": "vector の要素の数を変える操作（push_back・erase・insert・pop_back・clear・resize・代入・swap）はすべて出来事を残し、前に取ったイテレーターは checkIter が先に止める。イテレーターを動かす操作も advanceIter が範囲の外へ出さない。なので、範囲の外を指すイテレーターはできない（守りの行。ADR-038）"
     }
+  ],
+  "src/engine/hashtable.js": [
+    {
+      "code": "st.next = st.n;",
+      "why": "_M_need_rehash の、要素の数が次に増やす数を超えたがバケツの数はまだ足りる場合。次に増やす数はいつもバケツの数と同じに保たれる（最大の負荷率 1.0 を変える max_load_factor はまだ。ADR-040）ので通らないが、本物の手順のとおりに写して残す"
+    },
+    {
+      "code": "return 0;",
+      "why": "同上（_M_need_rehash の、バケツを増やさない側の戻り）"
+    }
   ]
 }

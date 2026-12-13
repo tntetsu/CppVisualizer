@@ -12,6 +12,7 @@ import {
   isPair, userOrdered, isIter, isRandomIter,
 } from './types.js';
 import { makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex } from './iterators.js';
+import { htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
@@ -813,6 +814,7 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'AssignmentExpression': {
       if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // a += b（operator+=。Phase 7c）・a = b（Phase 8）
+      if (node.hashListAssign) return (yield hashListAssign(node, env, rt, d, callDepth));   // unordered の s = {…}（ADR-040）
       const p = yield addrOf(node.left, env, rt, d, callDepth);
       const lt = node.left.ctype;
       if (node.operator === '=') {
@@ -1165,6 +1167,11 @@ function heapOps(v, lt) {
 
 /** set に x を入れる（比べ方の順の位置。同じ値がもうあれば入れない）。入れたら真 */
 function setInsert(v, x, t, loc) {
+  if (t.unordered) {   // unordered_set（ADR-040）：ハッシュ表の位置（libstdc++ と同じ。バケツを増やすときは並びを入れ直す）
+    if (v.some(y => keyCompare(y, x) === 0)) return false;
+    v.splice(htInsertIndex(v, v, (y) => y, x, t.of), 0, x);
+    return true;
+  }
   const lt = elemLess(t, loc);
   let lo = 0, hi = v.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }
@@ -1175,6 +1182,7 @@ function setInsert(v, x, t, loc) {
 
 /** set の中の x の位置（なければ -1） */
 function setFind(v, x, t, loc) {
+  if (t.unordered) return v.findIndex(y => keyCompare(y, x) === 0);   // unordered_set（ADR-040）：等しいもの
   const lt = elemLess(t, loc);
   let lo = 0, hi = v.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }
@@ -1374,6 +1382,15 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
       return i >= 0 ? 1n : 0n;
     }
     case 'clear': v.length = 0; if (v.__rb) v.__rb = newTree(); noteHeapWrite(); return undefined;
+    // ハッシュ表（unordered_set。ADR-040）
+    case 'bucket_count': return BigInt(htBucketCount(v));
+    case 'load_factor': return v.length / htBucketCount(v);
+    case 'reserve': case 'rehash': {
+      const n = Number((yield valueOf(node.arguments[0], T.ulong, env, rt, d, cd)));
+      htRehash(v, v, (y) => y, t.of, name === 'reserve' ? Math.ceil(n) : n);
+      noteHeapWrite();
+      return undefined;
+    }
     // set のイテレーター（ADR-038）
     case 'begin': case 'cbegin': return makeNodeIter(v, 0);
     case 'end': case 'cend': return makeNodeIter(v, v.length);
@@ -1399,6 +1416,7 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
 
 /** set の find・lower_bound・upper_bound（数・文字列・pair の less・greater。比べ方は利用者に見えない）：要素の番号（なければ要素の数） */
 function setBound(v, x, t, name, loc) {
+  if (t.unordered) { const i = setFind(v, x, t, loc); return i < 0 ? v.length : i; }   // unordered_set の find（ADR-040）
   const lt = elemLess(t, loc);
   let lo = 0, hi = v.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (name === 'upper_bound' ? !lt(x, v[mid]) : lt(v[mid], x)) lo = mid + 1; else hi = mid; }
@@ -1579,21 +1597,55 @@ function keyCompare(a, b) {
  */
 function* mapSlot(m, mt, k, insert, loc) {
   let lo = 0, hi = m.items.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (keyCompare(m.items[mid].fields.first, k) < 0) lo = mid + 1; else hi = mid;
+  let found;
+  if (mt.unordered) {   // unordered_map（ADR-040）：等しいキーの要素
+    lo = m.items.findIndex(p => keyCompare(p.fields.first, k) === 0);
+    found = lo >= 0;
+  } else {
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (keyCompare(m.items[mid].fields.first, k) < 0) lo = mid + 1; else hi = mid;
+    }
+    found = lo < m.items.length && keyCompare(m.items[lo].fields.first, k) === 0;
   }
-  const found = lo < m.items.length && keyCompare(m.items[lo].fields.first, k) === 0;
   if (!found) {
     if (!insert) return null;
     const pair = makeStorage(mt.pair, 'zero');
     pair.fields.first = copyValue(k);
     pair.fields.second = yield valueOf(null, mt.val, null, null, 0, 0);
+    if (mt.unordered) lo = htInsertIndex(m, m.items, (p) => p.fields.first, k, mt.key);   // ハッシュ表の位置（ADR-040）
     m.items.splice(lo, 0, pair);
     noteHeapWrite();
   }
   const second = mt.pair.fields[1];
   return makePtr(m, lo * mt.pair.size + second.offset, mt.val);
+}
+
+/**
+ * unordered_map・unordered_set の c = { … }（libstdc++ の operator=(initializer_list)。ADR-040）：{ } の値をすべて作ってから、
+ * 中身を空にし、{ } の要素の数に足りないバケツの数なら増やし（減らさない）、1 つずつ入れる（同じキーは最初のものが残る）
+ */
+function* hashListAssign(node, env, rt, d, cd) {
+  const lt = node.left.ctype;
+  const c = locate((yield addrOf(node.left, env, rt, d, cd)), lt, node.loc).get();
+  const items = (node.right.mapInit ?? node.right.vecInit).items;
+  if (isMap(lt)) {
+    const kv = [];
+    for (const e of items) kv.push([(yield valueOf(e.elements[0], lt.key, env, rt, d, cd)), (yield valueOf(e.elements[1], lt.val, env, rt, d, cd))]);
+    htPrepareAssign(c, c.items, (p) => p.fields.first, lt.key, items.length);
+    for (const [k, v] of kv) {
+      const before = c.items.length;
+      const slot = yield mapSlot(c, lt, k, true, node.loc);
+      if (c.items.length > before) store(slot, lt.val, v, node.loc);
+    }
+  } else {
+    const xs = [];
+    for (const e of items) xs.push((yield valueOf(e, lt.of, env, rt, d, cd)));
+    htPrepareAssign(c, c, (y) => y, lt.of, items.length);
+    for (const x of xs) setInsert(c, x, lt, node.loc);
+  }
+  noteHeapWrite();
+  return c;
 }
 
 /** map の値を作る */
@@ -1626,7 +1678,21 @@ function* mapCall(node, env, rt, d, cd, place = null) {
     // イテレーター（ADR-038）
     case 'begin': case 'cbegin': return makeNodeIter(m, 0);
     case 'end': case 'cend': return makeNodeIter(m, m.items.length);
-    case 'find': { const k = yield key(); const j = bound(k, false); return makeNodeIter(m, j < m.items.length && keyCompare(m.items[j].fields.first, k) === 0 ? j : m.items.length); }
+    case 'find': {
+      const k = yield key();
+      if (mt.unordered) { const j = m.items.findIndex(p => keyCompare(p.fields.first, k) === 0); return makeNodeIter(m, j < 0 ? m.items.length : j); }   // ADR-040
+      const j = bound(k, false);
+      return makeNodeIter(m, j < m.items.length && keyCompare(m.items[j].fields.first, k) === 0 ? j : m.items.length);
+    }
+    // ハッシュ表（unordered_map。ADR-040）
+    case 'bucket_count': return BigInt(htBucketCount(m));
+    case 'load_factor': return m.items.length / htBucketCount(m);
+    case 'reserve': case 'rehash': {
+      const n = Number((yield valueOf(node.arguments[0], T.ulong, env, rt, d, cd)));
+      htRehash(m, m.items, (p) => p.fields.first, mt.key, name === 'reserve' ? Math.ceil(n) : n);
+      noteHeapWrite();
+      return undefined;
+    }
     case 'lower_bound': case 'upper_bound': return makeNodeIter(m, bound((yield key()), name === 'upper_bound'));
     case 'eraseIter': return eraseNode(m, m.items, (yield rv(node.arguments[0], env, rt, d, cd)), node.loc);
     case 'size': return BigInt(m.items.length);
@@ -1642,7 +1708,7 @@ function* mapCall(node, env, rt, d, cd, place = null) {
     }
     case 'at': {
       const p = yield mapSlot(m, mt, (yield key()), false, node.loc);
-      if (!p) throw cppThrowOutOfRange('map::at', node.loc);
+      if (!p) throw cppThrowOutOfRange(mt.unordered ? 'unordered_map::at' : 'map::at', node.loc);
       return place ? (place(p), undefined) : locate(p, mt.val, node.loc).get();
     }
   }
@@ -1798,7 +1864,15 @@ function* iterFnCall(node, env, rt, d, cd) {
   let r;
   if (isRandomIter(t)) r = iterMove(x, k, node.loc);
   else if (isPointer(t)) r = ptrAdd(x, k, node.loc);
-  else { r = x; for (let i = 0; i < Math.abs(k); i++) r = nodeStep(r, Math.sign(k), node.loc); }
+  else {
+    // unordered のイテレーターは前にしか進めない：後ろへ動かすのは未定義動作（-D_GLIBCXX_DEBUG は advance の中の確かめで止まる。ADR-040）
+    if (t.forward && k < 0) {
+      throw new CRuntimeError('out-of-bounds', `${typeName(t.cont)} のイテレーターは前にしか進めないので、${name}${name === 'prev' ? '' : ' で負の数だけ'}後ろへは動かせません（本物では結果が決まりません）`, node.loc,
+        "Assertion '__n >= 0' failed.");
+    }
+    r = x;
+    for (let i = 0; i < Math.abs(k); i++) r = nodeStep(r, Math.sign(k), node.loc);
+  }
   if (place) { store(place, t, r, node.loc); return undefined; }
   return r;
 }

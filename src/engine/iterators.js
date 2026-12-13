@@ -12,6 +12,7 @@
  */
 import { CRuntimeError } from './errors.js';
 import { UNINIT, makePtr, isCppString, isCppMap } from './memory.js';
+import { htRehashes } from './hashtable.js';
 
 /** end() を指す map・set のイテレーターの印 */
 export const END = Object.freeze({ __type__: 'CEnd' });
@@ -149,7 +150,7 @@ function itemsOf(cont) {
 /** map・set のイテレーターを作る（i 番目の要素。i が要素の数なら end()） */
 export function makeNodeIter(cont, i) {
   const xs = itemsOf(cont);
-  return { __type__: 'CNodeIter', cont, item: i >= xs.length ? END : xs[i], swaps: cont.__c?.swaps ?? 0 };
+  return { __type__: 'CNodeIter', cont, item: i >= xs.length ? END : xs[i], swaps: cont.__c?.swaps ?? 0, rehashes: htRehashes(cont) };
 }
 
 /** swap の前に取ったイテレーターを、swap のあとに使った（本物では相手のコンテナへ移って使える。エンジンはまねない） */
@@ -185,6 +186,11 @@ export function nodeIndex(it, loc, verb = 'dereference') {
   if (it === UNINIT) throw new CRuntimeError('uninit', '値を入れていないイテレーターを使おうとしました', loc, `attempt to ${verb} a singular iterator.`);
   const xs = itemsOf(it.cont);
   if ((it.swaps ?? 0) !== (it.cont.__c?.swaps ?? 0)) throw swapUnsupported(loc);
+  // unordered_map・unordered_set：取ったあとにバケツを増やした（再ハッシュ）なら、すべてのイテレーターが使えなくなる（ADR-040。-D_GLIBCXX_DEBUG と同じ）
+  if ((it.rehashes ?? 0) !== htRehashes(it.cont)) {
+    throw new CRuntimeError('dangling', '使えなくなったイテレーターを使おうとしました（要素を入れたときにバケツの数が増えて、並びを入れ直した（再ハッシュ）ので、その前に取ったイテレーターは使えません。もう一度 begin()・find() などで取り直します）', loc,
+      `attempt to ${verb} a singular iterator.`);
+  }
   if (it.item === END) return xs.length;
   const i = xs.indexOf(it.item);
   if (i < 0) {

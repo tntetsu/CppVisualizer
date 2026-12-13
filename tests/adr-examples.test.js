@@ -2016,3 +2016,77 @@ test('ADR-039 例 4：ふつうの関数の begin(r)・end(r)、デストラク�
   assert.ok(unsupportedOf(cppError('struct I {\n    int c;\n    ~I() {}\n    int operator*() { return c; }\n    I &operator++() { ++c; return *this; }\n    bool operator!=(const I &o) const { return c != o.c; }\n};\nstruct R {\n    I begin() { return I{0}; }\n    I end() { return I{1}; }\n};\nint main() {\n    R r;\n    for (int x : r) {}\n    return 0;\n}\n')));
   assert.equal(unsupportedOf(cppError('struct A {\n    enum Color { RED, GREEN };\n};\nint main() {\n    return 0;\n}\n')), 'enums inside a class are not supported yet');
 });
+
+// ── ADR-040：unordered_map・unordered_set（並び・バケツの数が libstdc++ と同じ） ──
+const hashEx1 = `#include <iostream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+using namespace std;
+int main() {
+    unordered_map<string, int> count;
+    string words[] = {"apple", "banana", "apple", "cherry", "banana", "apple"};
+    for (const string &w : words) {
+        count[w]++;
+    }
+    for (const auto &[w, n] : count) {
+        cout << w << " " << n << endl;
+    }
+    unordered_set<int> seen;
+    int xs[] = {5, 3, 18, 5, 1, 31, 3};
+    for (int x : xs) {
+        seen.insert(x);
+    }
+    for (int x : seen) {
+        cout << x << " ";
+    }
+    cout << endl;
+    return 0;
+}
+`;
+
+test('ADR-040 例 1：unordered_map・unordered_set を範囲 for で回す順が、g++ と同じ（小さい順でも入れた順でもない）', () => {
+  assert.equal(cppOut(hashEx1), 'cherry 1\nbanana 2\napple 3\n1 3 31 18 5 \n');
+});
+
+test('ADR-040 例 2：バケツの数は 1 → 13 → 29 と本物と同じに増え、reserve で増やせる。s = { … } は reserve した数を残す', () => {
+  const src = `#include <iostream>
+#include <unordered_set>
+using namespace std;
+int main() {
+    unordered_set<int> s;
+    cout << s.bucket_count() << " ";
+    s.insert(1);
+    cout << s.bucket_count() << " ";
+    for (int i = 2; i <= 14; i++) {
+        s.insert(i);
+    }
+    cout << s.bucket_count() << " ";
+    s.reserve(100);
+    cout << s.bucket_count() << " ";
+    s = {5, 3};
+    cout << s.bucket_count() << " " << s.size() << endl;
+    return 0;
+}
+`;
+  assert.equal(cppOut(src), '1 13 29 103 103 2\n');
+});
+
+test('ADR-040 例 3：変数のビューの型は unordered_map<string, int>、値は本物の並びの順。バケツが増えたあとに前のイテレーターを使うと、理由を説明して止める', () => {
+  const trace = new CDebugger(hashEx1, { lang: 'cpp' }).trace;
+  const last = trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(last.callStack[0].varTypes.count, 'unordered_map<string, int>');
+  assert.equal(last.callStack[0].varTypes.seen, 'unordered_set<int>');
+  const e = cppError('#include <unordered_set>\nusing namespace std;\nint main() {\n    unordered_set<int> s = {1, 2, 3};\n    auto it = s.find(2);\n    for (int i = 10; i < 30; i++) {\n        s.insert(i);\n    }\n    return *it;\n}\n');
+  assert.match(e.message, /再ハッシュ/);
+  assert.equal(e.cause?.loc?.line ?? e.line, 9);
+});
+
+test('ADR-040 例 4：並んでいないので lower_bound はない・イテレーターは -- で戻れない・pair には std::hash がない、を g++ と同じ文面で止める', () => {
+  const H = '#include <unordered_map>\n#include <unordered_set>\n#include <string>\n#include <utility>\nusing namespace std;\n';
+  assert.equal(cppError(`${H}int main() {\n    unordered_map<string, int> m;\n    m.lower_bound("a");\n    return 0;\n}\n`).gcc,
+    "'class std::unordered_map<std::__cxx11::basic_string<char>, int>' has no member named 'lower_bound'");
+  assert.equal(cppError(`${H}int main() {\n    unordered_set<int> s;\n    auto it = s.end();\n    --it;\n    return 0;\n}\n`).gcc,
+    "no match for 'operator--' (operand type is 'std::__detail::_Node_iterator<int, true, false>')");
+  assert.match(cppError(`${H}int main() {\n    unordered_set<pair<int, int>> s;\n    return 0;\n}\n`).gcc, /^use of deleted function 'std::unordered_set<_Value, _Hash, _Pred, _Alloc>::unordered_set\(\)/);
+});

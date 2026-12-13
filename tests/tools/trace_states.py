@@ -79,7 +79,7 @@ def containers():
                     if x.type.strip_typedefs().code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):
                         x = x.referenced_value()
                     n = str(x.type.strip_typedefs().unqualified())
-                    if re.match(r'std::(vector|__cxx11::basic_string|map|set)<', n):
+                    if re.match(r'std::(vector|__cxx11::basic_string|map|set|unordered_map|unordered_set)<', n):
                         out.append(x)
                 except (gdb.error, gdb.MemoryError, RuntimeError):
                     pass
@@ -106,6 +106,23 @@ def iter_repr(v):
                     if p <= cur <= p + int(c['_M_string_length']):
                         return '<it+%d>' % (cur - p)
             return '<it>'
+        if n.startswith('std::__detail::_Node_'):   # unordered_map・unordered_set（ADR-040）：要素のつながりを先頭からたどる
+            cur = int(v['_M_cur'])
+            for c in containers():
+                cn = str(c.type.strip_typedefs().unqualified())
+                if not re.match(r'std::unordered_(map|set)<', cn):
+                    continue
+                h = c['_M_h']
+                if cur == 0 or is_pattern(c):   # まだ作っていないコンテナ（0xFE の並び）はたどらない
+                    continue
+                x, i = h['_M_before_begin']['_M_nxt'], 0
+                while int(x) != 0 and i <= int(h['_M_element_count']):
+                    if int(x) == cur:
+                        return '<it+%d>' % i
+                    x, i = x['_M_nxt'], i + 1
+            if cur == 0:   # end()：つながりの終わり（null）で、どのコンテナのものかは見分けられないので <it+end>（エンジンも同じに書く）
+                return '<it+end>'
+            return '<it?>'
         node = int(v['_M_node'])
         for c in containers():
             cn = str(c.type.strip_typedefs().unqualified())
@@ -139,7 +156,7 @@ def srepr(v, depth=0):
     code = t.code
     if code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):   # C++ の参照：参照先の値（ADR-009）。構造化束縛の宣言で pair を分けた名前は && の参照（ADR-035）
         return srepr(v.referenced_value(), depth)
-    if code == gdb.TYPE_CODE_STRUCT and re.match(r'(__gnu_cxx::__normal_iterator|std::_Rb_tree_(const_)?iterator)<', str(t.unqualified())):   # イテレーター（ADR-038）
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'(__gnu_cxx::__normal_iterator|std::_Rb_tree_(const_)?iterator|std::__detail::_Node_(const_)?iterator)<', str(t.unqualified())):   # イテレーター（ADR-038。unordered は ADR-040）
         return '?' if is_pattern(v) else iter_repr(v)
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::vector<'):   # std::vector：要素を [1, 2]（ADR-009 の追記 5c）
         if is_pattern(v):
@@ -152,7 +169,7 @@ def srepr(v, depth=0):
             return '[' + ', '.join(srepr((start + i).dereference(), depth + 1) for i in range(n)) + ']'
         except gdb.error:
             return '?'
-    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(queue|stack|priority_queue|set)<', str(t.unqualified())):   # queue など：要素を [1, 2]（ADR-034。libstdc++ の表示の仕組みで読む）
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(queue|stack|priority_queue|set|unordered_set)<', str(t.unqualified())):   # queue など（unordered_set は ADR-040）：要素を [1, 2]（ADR-034。libstdc++ の表示の仕組みで読む）
         if is_pattern(v):
             return '?'
         try:
@@ -164,7 +181,7 @@ def srepr(v, depth=0):
         return '<stream>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない
         return '<exception>'
-    if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::map<'):   # std::map：{キー: 値, …}（libstdc++ の表示の仕組みで読む）
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(unordered_)?map<', str(t.unqualified())):   # std::map（unordered_map は ADR-040）：{キー: 値, …}（libstdc++ の表示の仕組みで読む）
         if is_pattern(v):
             return '?'
         try:
@@ -335,7 +352,7 @@ def visible_vars(frame, line, visited):
             except gdb.error:   # まだ読めない（関数の入口で準備の前の this・optimized out）：まだ見えない変数とする
                 continue
             # 作りかけの std::string（宣言の行の途中で止まった。コンストラクタがまだ）：まだ見えない変数とする（ADR-009 の追記 5a）
-            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<', 'std::queue<', 'std::stack<', 'std::priority_queue<', 'std::set<')):
+            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<', 'std::queue<', 'std::stack<', 'std::priority_queue<', 'std::set<', 'std::unordered_map<', 'std::unordered_set<')):
                 continue
             # C++：宣言の行の途中で、まだコンストラクタが済んでいないオブジェクト（フィールドが 0xFE の並び）も、まだ見えない変数とする
             # （new の式の途中で止まった Account *c = new …; の c も同じ。値のない変数は、宣言が済むまで見えない変数とする）

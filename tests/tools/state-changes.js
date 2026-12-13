@@ -24,6 +24,7 @@ export function srepr(v, depth = 0, as = null) {
   if (isPtr(v) && v.gen !== undefined) return `<it+${v.base?.__type__ === 'CppString' ? v.offset : v.offset / Math.max(v.to.size, 1)}>`;
   if (v?.__type__ === 'CNodeIter') {
     const items = v.cont.__type__ === 'CppMap' ? v.cont.items : v.cont;
+    if (v.item?.__type__ === 'CEnd' && v.cont.__c?.ctype?.unordered) return '<it+end>';   // unordered の end()（gdb の側も同じ。ADR-040）
     const i = v.item?.__type__ === 'CEnd' ? items.length : items.indexOf(v.item);
     return i < 0 ? '<it?>' : `<it+${i}>`;
   }

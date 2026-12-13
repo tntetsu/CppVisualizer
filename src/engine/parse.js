@@ -65,6 +65,7 @@ export const CPP_HEADERS = {
   iostream: null, string: null, vector: null, map: null, algorithm: null, utility: null, stdexcept: null, exception: null,
   queue: null, stack: null, set: null, functional: null,   // ADR-034
   iterator: null,   // distance・next・prev・advance（ADR-038）
+  unordered_map: null, unordered_set: null,   // ADR-040
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -73,7 +74,7 @@ export const CPP_HEADERS = {
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 /** C++ の標準ライブラリのテンプレート（vector<int>。ADR-009 の追記 5c） */
-const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set']);   // pair<A, B>（ADR-033）・queue など（ADR-034）
+const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）
 /** 型引数の中だけで使える比べ方の型（priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>。ADR-034） */
 const CMP_TEMPLATES = new Set(['less', 'greater']);
 
@@ -95,6 +96,15 @@ function stdTemplate(name, args, err, constFirst = false) {
   };
   switch (name) {
     case 'map': count(2); return mapType(args[0], args[1]);
+    // unordered_map<K, V>・unordered_set<T>（ADR-040）：ハッシュの型・等しさの型を書くのはまだ
+    case 'unordered_map':
+      if (args.length > 2) throw err('unordered_map の 3 つ目の型引数（ハッシュの型）', 'the hash type of std::unordered_map', true);
+      count(2);
+      return mapType(args[0], args[1], true);
+    case 'unordered_set':
+      if (args.length > 1) throw err('unordered_set の 2 つ目の型引数（ハッシュの型）', 'the hash type of std::unordered_set', true);
+      count(1);
+      return adapterType('set', args[0], 'hash');
     case 'pair': count(2); return constFirst ? mapType(args[0], args[1]).pair : pairType(args[0], args[1]);
     case 'less': case 'greater': count(1); return comparatorType(name, args[0]);
     case 'queue': case 'stack':

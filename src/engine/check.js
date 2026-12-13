@@ -2195,6 +2195,10 @@ class Checker {
           const dummy = { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range };
           return this.operatorCall(e, e.operator, e.prefix ? [e.argument] : [e.argument, dummy]);
         }
+        if (isIter(t) && t.forward && e.operator === '--') {   // unordered のイテレーターは前にしか進めない（ADR-040）
+          throw this.error(`${typeName(t.cont)} のイテレーターは前にしか進めません（-- で戻ることはできません）`, e,
+            e.prefix ? `no match for 'operator--' (operand type is '${gppIterImpl(t)}')` : "no 'operator--(int)' declared for postfix '--' [-fpermissive]");
+        }
         if (isIter(t)) { e.iterUpdate = true; return t; }   // ++it・it--（ADR-038）
         if (!isArith(t) && !isPointer(t)) throw this.error(`${e.operator} は数かポインタの変数に付けます`, e, `wrong type argument to ${e.operator === '++' ? 'increment' : 'decrement'}`);
         return t;
@@ -2204,6 +2208,8 @@ class Checker {
         const lt = this.lvalue(e.left, e.operator, e.right);
         if (e.operator === '=') this.braceExpr(e.right, lt, 'assign');   // p = {1, 2};（ADR-033）
         let rt = this.rvalue(e.right);
+        // s = {1, 2}・m = {{"a", 1}}：unordered は本物の operator=(initializer_list) の手順で入れ直す（バケツの数が写しと違う。ADR-040）
+        if (e.operator === '=' && e.right.braceExpr && lt?.unordered && (e.right.mapInit ?? e.right.vecInit)?.kind === 'list') e.hashListAssign = true;
         if (this.ast.lang === 'cpp' && (e.operator !== '=' || (isStruct(lt) && lt.cls && this.methodOwner(lt, 'operator=')))) {   // a += b（operator+=。Phase 7c）・a = b（operator=。Phase 8）
           const oc = this.operatorCall(e, e.operator, [e.left, e.right]);
           if (oc) return oc;
@@ -2539,6 +2545,7 @@ class Checker {
 
   /** map の初期化：空・{{"a", 1}, {"b", 2}}・写す（ADR-009 の追記 5c） */
   mapInit(mt, args, brace, init, at) {
+    if (mt.unordered) this.hashable(mt, mt.key, at, !init && !args?.length);   // ADR-040
     if (!(isArith(mt.key) || isStringType(mt.key))) {
       const err = this.error(`map のキーにできるのは数と文字列です（${typeName(mt.key)} はまだ対応していません）`, at, `std::map with key type '${gppTypeName(mt.key)}' is not supported yet`);
       err.unsupported = true;
@@ -2571,21 +2578,26 @@ class Checker {
     }
     const iterSigs = {
       begin: [[], iterType(mt, ro, true)], end: [[], iterType(mt, ro, true)], cbegin: [[], iterType(mt, true, true)], cend: [[], iterType(mt, true, true)],
-      find: [[mt.key], iterType(mt, ro, true)], lower_bound: [[mt.key], iterType(mt, ro, true)], upper_bound: [[mt.key], iterType(mt, ro, true)],
+      find: [[mt.key], iterType(mt, ro, true)],
+      ...(mt.unordered ? {} : { lower_bound: [[mt.key], iterType(mt, ro, true)], upper_bound: [[mt.key], iterType(mt, ro, true)] }),
     };
     const sigs = {
       ...iterSigs,
       size: [[], T.ulong], empty: [[], T.bool], clear: [[], T.void], count: [[mt.key], T.ulong], erase: [[mt.key], T.ulong],
       at: [[mt.key], mt.val, true],
+      ...(mt.unordered ? HASH_SIGS : {}),   // バケツ（ADR-040）
     };
     const sig = sigs[name];
+    if (!sig && mt.unordered && !UNORDERED_REAL.includes(name) && !['insert', 'emplace', 'try_emplace', 'insert_or_assign', 'swap', 'equal_range', 'max_size'].includes(name)) {
+      throw this.error(`unordered_map には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${gppFull(mt)}' has no member named '${name}'`);   // lower_bound など（ADR-040）
+    }
     if (!sig) {
       const err = this.error(`map のメソッド ${name} は、まだ対応していません（あるかどうかは m.count(キー) で調べます）`, e, `the std::map member function '${name}' is not supported yet`);
       err.unsupported = true;
       throw err;
     }
     const [params, ret, lvalue] = sig;
-    if ((name === 'clear' || name === 'erase') && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
+    if ((name === 'clear' || name === 'erase' || name === 'reserve' || name === 'rehash') && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
     if (e.arguments.length !== params.length) throw this.error(`m.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(mt)}::${name}'`);
     e.arguments.forEach((a, i) => this.initializer(a, params[i], e));
     e.mapMethod = name;
@@ -2609,7 +2621,8 @@ class Checker {
         // イテレーター（ADR-038）：set のイテレーターの指す要素はいつも const
         begin: [[], iterType(t, !!this.readOnly(e.callee.object), true)], end: [[], iterType(t, !!this.readOnly(e.callee.object), true)],
         cbegin: [[], iterType(t, true, true)], cend: [[], iterType(t, true, true)],
-        find: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)], lower_bound: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)], upper_bound: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)],
+        find: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)],
+        ...(t.unordered ? HASH_SIGS : { lower_bound: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)], upper_bound: [[elem], iterType(t, !!this.readOnly(e.callee.object), true)] }),   // unordered_set はバケツ（ADR-040）
       },
     }[A];
     if (A === 'set' && name === 'erase' && e.arguments.length === 1 && !isBrace(e.arguments[0]) && isIter(this.rvalue(e.arguments[0])) && sameType(decay(e.arguments[0].ctype).cont, t)) {   // s.erase(it)（ADR-038）
@@ -2621,8 +2634,9 @@ class Checker {
     Object.assign(sigs, { size: [[], T.ulong], empty: [[], T.bool] });
     const real = {   // 本物にあるメンバー関数（C++17）
       queue: ['swap', 'emplace'], stack: ['swap', 'emplace'], priority_queue: ['swap', 'emplace'],
-      set: ['begin', 'end', 'cbegin', 'cend', 'rbegin', 'rend', 'crbegin', 'crend', 'max_size', 'emplace', 'emplace_hint', 'swap', 'extract', 'merge',
-        'find', 'equal_range', 'lower_bound', 'upper_bound', 'key_comp', 'value_comp', 'get_allocator'],
+      set: t.unordered ? ['max_size', 'emplace', 'emplace_hint', 'swap', 'extract', 'merge', 'equal_range', ...UNORDERED_REAL]
+        : ['begin', 'end', 'cbegin', 'cend', 'rbegin', 'rend', 'crbegin', 'crend', 'max_size', 'emplace', 'emplace_hint', 'swap', 'extract', 'merge',
+          'find', 'equal_range', 'lower_bound', 'upper_bound', 'key_comp', 'value_comp', 'get_allocator'],
     }[A];
     this.orderedElem(t, e);
     if (name === 'emplace') {
@@ -2637,11 +2651,11 @@ class Checker {
           : A === 'set' && /begin|end/.test(name) ? '（要素は範囲 for で順に読みます）' : '';
         throw this.unsupportedError(`${A} のメソッド ${name}${hint}`, e, `the std::${A} member function '${name}'`);
       }
-      throw this.error(`${A} には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${gppTypeName(t)}' has no member named '${name}'`);
+      throw this.error(`${t.unordered ? 'unordered_set' : A} には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${t.unordered ? gppFull(t) : gppTypeName(t)}' has no member named '${name}'`);
     }
     const [params, ret, lvalue] = sig;
-    if (['push', 'pop', 'insert', 'erase', 'clear'].includes(name) && this.readOnly(e.callee.object)) {   // ADR-025
-      if (A === 'set' && name !== 'clear') {   // set の insert・erase は多重定義があるので、g++ は合うものがない、と書く
+    if (['push', 'pop', 'insert', 'erase', 'clear', 'reserve', 'rehash'].includes(name) && this.readOnly(e.callee.object)) {   // ADR-025
+      if (A === 'set' && (name === 'insert' || name === 'erase')) {   // set の insert・erase は多重定義があるので、g++ は合うものがない、と書く
         throw this.error(`${this.sourceOf(e.callee.object)} は const の set なので、中身を書き換える ${name} は使えません`, e,
           `no matching function for call to '${gppTypeName(t)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')}) const'`);
       }
@@ -2730,8 +2744,26 @@ class Checker {
     return { kind: 'operator', key: ov.key ?? op, owner: m ? mo : null, params: ov.type.params };
   }
 
+  /**
+   * unordered_map のキー・unordered_set の要素の型：std::hash のあるもの（数・文字・bool・string）だけ（ADR-040）。
+   * pair・構造体は std::hash がないので g++ は誤りにする（中身のない宣言なら、g++ と同じ「使えない既定のコンストラクタ」の文面。
+   * ほかの作り方の文面はまだまねないので「まだ対応していません」）
+   */
+  hashable(t, k, at, plain) {
+    if (isArith(k) || isStringType(k) || hasTparam(k)) return;
+    const what = isMap(t) ? 'unordered_map のキー' : 'unordered_set の要素';
+    if (plain && (isStruct(k) || isVector(k))) {
+      const K = gppFull(k), V = isMap(t) ? close(`std::pair<const ${K}, ${gppFull(t.val)}`) : K;
+      throw this.error(`${typeName(k)} には std::hash（ハッシュの値を作る決まり）がないので、${what}にできません（map・set なら使えます）`, at,
+        isMap(t) ? `use of deleted function 'std::unordered_map<_Key, _Tp, _Hash, _Pred, _Alloc>::unordered_map() [with _Key = ${K}; _Tp = ${gppFull(t.val)}; _Hash = ${close(`std::hash<${K}`)}; _Pred = ${close(`std::equal_to<${K}`)}; _Alloc = ${close(`std::allocator<${V}`)}]'`
+          : `use of deleted function 'std::unordered_set<_Value, _Hash, _Pred, _Alloc>::unordered_set() [with _Value = ${K}; _Hash = ${close(`std::hash<${K}`)}; _Pred = ${close(`std::equal_to<${K}`)}; _Alloc = ${close(`std::allocator<${K}`)}]'`);
+    }
+    throw this.unsupportedError(`${what}の型 ${typeName(k)}（std::hash のない型。数・文字・string が使えます）`, at, `std::${isMap(t) ? 'unordered_map' : 'unordered_set'} of '${gppTypeName(k)}'`);
+  }
+
   /** priority_queue・set の要素の型：比べられるもの（数・文字列・first と second が比べられる pair）だけ（ADR-034） */
   orderedElem(t, at) {
+    if (t.unordered) return this.hashable(t, t.of, at, false);   // unordered_set（ADR-040）
     if (t.adapter !== 'priority_queue' && t.adapter !== 'set') return;
     const x = t.of;
     if (isArith(x) || isStringType(x) || pairComparable(x) || hasTparam(x) || userOrdered(t)) return;   // 構造体・比べ方の型は ADR-036
@@ -2743,6 +2775,7 @@ class Checker {
    * { kind: 'empty' | 'list' | 'copy' | 'range', … } を返す（実行が作る）
    */
   adapterInit(t, args, brace, init, at) {
+    if (t.unordered) this.hashable(t, t.of, at, !init && !args?.length);   // ADR-040
     this.orderedElem(t, at);
     if (t.cmp?.kind === 'lambda') return this.lambdaAdapterInit(t, args, brace, init, at);
     if (init?.type === 'ConstructExpression' && sameType(init.ctype, t)) { args = init.args; brace = init.brace; init = null; }
@@ -3377,6 +3410,11 @@ function convRank(a, p) {
   return Infinity;
 }
 
+/** unordered_map・unordered_set のバケツのメソッド（ADR-040） */
+const HASH_SIGS = { bucket_count: [[], T.ulong], load_factor: [[], T.float], reserve: [[T.ulong], T.void], rehash: [[T.ulong], T.void] };
+/** unordered_map・unordered_set の本物にあるメンバー関数のうち、map・set にないもの（ないメソッドと「まだ」を分ける。ADR-040） */
+const UNORDERED_REAL = ['begin', 'end', 'cbegin', 'cend', 'find', 'max_load_factor', 'hash_function', 'key_eq', 'bucket', 'bucket_size', 'max_bucket_count', 'get_allocator'];
+
 /** g++ の診断の型の書き方（int*・const char*。ポインタの * の前に空白を置かない） */
 export function gppTypeName(t) {
   if (isStringType(t)) return 'std::string';
@@ -3384,8 +3422,8 @@ export function gppTypeName(t) {
   if (t?.kind === 'lambda') return lambdaGpp(t.lambda);   // decltype(cmp)（ADR-037）
   if (isAdapter(t)) return gppAdapter(t, gppTypeName);   // ADR-034
   if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
-  if (isMap(t)) return `std::map<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
-  if (isPair(t)) return `std::pair<${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033
+  if (isMap(t)) return `std::${t.unordered ? 'unordered_map' : 'map'}<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
+  if (isPair(t)) return `std::pair<${t.mapPair ? 'const ' : ''}${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033（map の要素はキーが const。ADR-040 で見つけた）
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
   return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool');
 }
@@ -3395,6 +3433,10 @@ export function gppTypeName(t) {
  * std::_Rb_tree_const_iterator<int>（set はいつも const）・std::_Rb_tree_iterator<std::pair<const K, V> >
  */
 function gppIterImpl(t) {
+  if (t.forward) {   // unordered（ADR-040）：std::__detail::_Node_iterator<値の型, 要素が const か, ハッシュを覚えるか>
+    const u = unorderedParts(t.cont);
+    return close(`std::__detail::_Node_${t.isConst ? 'const_' : ''}iterator<${u.V}, ${u.constIters}, ${u.cache}`);
+  }
   if (t.random) return close(`__gnu_cxx::__normal_iterator<${t.isConst ? 'const ' : ''}${gppFull(t.to)}*, ${gppFull(t.cont)}`);
   const pair = isMap(t.cont) ? close(`std::pair<const ${gppFull(t.cont.key)}, ${gppFull(t.cont.val)}`) : gppFull(t.to);
   return close(`std::_Rb_tree_${t.elemConst ? 'const_' : ''}iterator<${pair}`);
@@ -3404,11 +3446,26 @@ function gppIterImpl(t) {
 function iterTypedefQuoted(t) {
   const n = `${gppFull(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}`;
   if (t.random) return `'${n}'`;
+  if (t.forward) {   // unordered（ADR-040）：{aka 'std::__detail::_Insert_base<…>::iterator'}
+    const u = unorderedParts(t.cont), K = u.K, V = u.V;
+    const base = close(`std::__detail::_Insert_base<${K}, ${V}, ${close(`std::allocator<${V}`)}, std::__detail::${isMap(t.cont) ? '_Select1st' : '_Identity'}, ${close(`std::equal_to<${K}`)}, ${close(`std::hash<${K}`)}, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<${u.cache}, ${u.constIters}, true>`);
+    return `'${n}' {aka '${base}::${t.isConst ? 'const_iterator' : 'iterator'}'}`;
+  }
   const K = isMap(t.cont) ? gppFull(t.cont.key) : gppFull(t.cont.of);
   const V = isMap(t.cont) ? close(`std::pair<const ${K}, ${gppFull(t.cont.val)}`) : K;
   const sel = isMap(t.cont) ? close(`std::_Select1st<${V}`) : close(`std::_Identity<${K}`);
   const cmp = isMap(t.cont) || t.cont.cmp === 'less' ? close(`std::less<${K}`) : typeof t.cont.cmp === 'string' ? close(`std::${t.cont.cmp}<${K}`) : gppFull(t.cont.cmp);
   return `'${n}' {aka '${close(`std::_Rb_tree<${K}, ${V}, ${sel}, ${cmp}, ${close(`std::allocator<${V}`)}`)}::${t.elemConst ? 'const_iterator' : 'iterator'}'}`;
+}
+
+/**
+ * unordered_map・unordered_set の、g++ の診断に出る中の型の部品（ADR-040）：K はキーの型、V は要素の型（map は pair<const K, V>）、
+ * constIters は要素がいつも const か（set）、cache はハッシュの値を覚えるか（libstdc++ はハッシュが速くない string のとき覚える）
+ */
+function unorderedParts(c) {
+  const K = isMap(c) ? gppFull(c.key) : gppFull(c.of);
+  const V = isMap(c) ? close(`std::pair<const ${K}, ${gppFull(c.val)}`) : K;
+  return { K, V, constIters: !isMap(c), cache: isStringType(isMap(c) ? c.key : c.of) };
 }
 
 /** g++ の診断の、関数の引数の並びの型（名前で書いたイテレーターは std::vector<int>::iterator。ADR-038） */
@@ -3423,6 +3480,7 @@ const permissive = (from, to) => (isPointer(from) && isInteger(to)) || (isIntege
 /** g++ の診断の queue などの型（既定の型引数は書かない：std::queue<int>・std::priority_queue<int, std::vector<int>, std::greater<int> >。ADR-034） */
 function gppAdapter(t, name) {
   const of = name(t.of);
+  if (t.unordered) return close(`std::unordered_set<${of}`);   // ADR-040
   const cmp = !t.cmp ? null : typeof t.cmp === 'string' ? close(`std::${t.cmp}<${of}`) : name(t.cmp);   // 自分で書いた比べ方の型（ADR-036）
   if (t.adapter === 'priority_queue' && t.cmp !== 'less') return close(`std::priority_queue<${of}, ${close(`std::vector<${of}`)}, ${cmp}`);
   if (t.adapter === 'set' && t.cmp !== 'less') return close(`std::set<${of}, ${cmp}`);
@@ -3434,8 +3492,8 @@ export function gppFull(t) {
   if (isStringType(t)) return 'std::__cxx11::basic_string<char>';
   if (isAdapter(t)) return gppAdapter(t, gppFull);   // ADR-034
   if (isVector(t)) return close(`std::vector<${gppFull(t.of)}`);
-  if (isMap(t)) return close(`std::map<${gppFull(t.key)}, ${gppFull(t.val)}`);
-  if (isPair(t)) return close(`std::pair<${gppFull(t.fields[0].type)}, ${gppFull(t.fields[1].type)}`);
+  if (isMap(t)) return close(`std::${t.unordered ? 'unordered_map' : 'map'}<${gppFull(t.key)}, ${gppFull(t.val)}`);
+  if (isPair(t)) return close(`std::pair<${t.mapPair ? 'const ' : ''}${gppFull(t.fields[0].type)}, ${gppFull(t.fields[1].type)}`);
   return gppTypeName(t);
 }
 

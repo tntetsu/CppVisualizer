@@ -130,6 +130,13 @@ const cppCases = [
   ['別々の set のイテレーターを比べる（ADR-038）', cpp('    set<int> a = {1}, b = {1};\n    if (a.begin() == b.begin()) cout << 1 << endl;', '#include <set>'), 'pointer', 7],
   ['始めと終わりが逆の find の範囲（ADR-038）', cpp('    int a[3] = {1, 2, 3};\n    find(a + 2, a, 1);', '#include <vector>\n#include <algorithm>'), 'out-of-bounds', 8],
   ['別々の配列のポインタの find の範囲（ADR-038）', cpp('    int a[2] = {1, 2}, b[2] = {3, 4};\n    find(a, b + 2, 1);', '#include <vector>\n#include <algorithm>'), 'pointer', 8],
+  // unordered_map・unordered_set（ADR-040）：再ハッシュのあとのイテレーター・消した要素・end()・後ろへ動かす
+  ['要素を入れてバケツが増えた（再ハッシュ）あとの unordered_set のイテレーター（ADR-040）', cpp('    unordered_set<int> s = {1, 2, 3};\n    auto it = s.find(2);\n    for (int i = 10; i < 30; i++) s.insert(i);\n    cout << *it << endl;', '#include <unordered_set>'), 'dangling', 9, /再ハッシュ/],
+  ['reserve で再ハッシュしたあとの unordered_map のイテレーター（ADR-040）', cpp('    unordered_map<int, int> m = {{1, 2}};\n    auto it = m.begin();\n    m.reserve(100);\n    cout << it->second << endl;', '#include <unordered_map>'), 'dangling', 9, /再ハッシュ/],
+  ['erase で消した unordered_set の要素のイテレーター（ADR-040）', cpp('    unordered_set<int> s = {1, 2};\n    auto it = s.find(2);\n    s.erase(2);\n    cout << *it << endl;', '#include <unordered_set>'), 'dangling', 9],
+  ['unordered_map の find が見つけなかったときの end() の ->（ADR-040）', cpp('    unordered_map<int, int> m;\n    cout << m.find(5)->second << endl;', '#include <unordered_map>'), 'out-of-bounds', 7],
+  ['別々の unordered_set のイテレーターを比べる（ADR-040）', cpp('    unordered_set<int> a = {1}, b = {1};\n    if (a.begin() == b.begin()) cout << 1 << endl;', '#include <unordered_set>'), 'pointer', 7],
+  ['unordered_set のイテレーターを prev で後ろへ動かす（ADR-040）', cpp('    unordered_set<int> s = {1, 2};\n    auto it = prev(s.end());', '#include <unordered_set>\n#include <iterator>'), 'out-of-bounds', 8, /前にしか進めない/],
 ];
 for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {

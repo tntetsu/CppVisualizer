@@ -24,6 +24,7 @@
 import { CRuntimeError } from './errors.js';
 import { noteHeapWrite } from './write-tracking.js';
 import { cloneTree, attachTree, attachComparator } from './rbtree.js';
+import { copyHt } from './hashtable.js';
 import { vecChange } from './iterators.js';
 import { T, isArray, isStruct, isInteger, isCharType, isFloating, isPointer, typeName, sameType, isVector, isMap, isBaseOf } from './types.js';
 
@@ -122,7 +123,9 @@ export const isCppString = (v) => v?.__type__ === 'CppString';
 /** std::map の値（ADR-009 の追記 5c）：{ __type__: 'CppMap', __c, items: pair の構造体の並び（キーの順） } */
 export const isCppMap = (v) => v?.__type__ === 'CppMap';
 export function copyMap(v, meta = null) {
-  return { __type__: 'CppMap', __c: meta ?? { ctype: v.__c.ctype }, items: v.items.map(p => copyAggregate(p)) };
+  const m = { __type__: 'CppMap', __c: meta ?? { ctype: v.__c.ctype }, items: v.items.map(p => copyAggregate(p)) };
+  if (v.__ht) copyHt(m, v);   // unordered_map：バケツの数も写す（ADR-040）
+  return m;
 }
 /** 写した値（配列・構造体・vector・string・map は中身を写す） */
 export function copyValue(x) {
@@ -140,6 +143,7 @@ export function copyAggregate(v, meta = null) {
     arr.__c = meta ?? { ctype: v.__c.ctype };
     if (v.__rb) attachTree(arr, cloneTree(v.__rb, arr));   // 自分で書いた比べ方の set：木の形も写す（ADR-036）
     if (v.__cmp) attachComparator(arr, v.__cmp);   // 比べ方のラムダ式（ADR-037。キャプチャは値を書き換えないので同じものを持つ）
+    if (v.__ht) copyHt(arr, v);   // unordered_set：バケツの数も写す（ADR-040）
     return arr;
   }
   const fields = {};
@@ -150,7 +154,7 @@ export function copyAggregate(v, meta = null) {
 /** 構造体・配列の中身を、別の同じ型の値の中身で置き換える（箱は同じまま） */
 export function assignAggregate(dst, src) {
   noteHeapWrite();   // 中身を書き換える（write-tracking.js。台帳 XR-019）
-  if (isCppMap(dst)) { dst.items = src.items.map(p => copyAggregate(p)); return; }   // std::map の代入
+  if (isCppMap(dst)) { dst.items = src.items.map(p => copyAggregate(p)); copyHt(dst, src); return; }   // std::map の代入（unordered_map はバケツの数も。ADR-040）
   if (Array.isArray(dst) && isVector(dst.__c?.ctype)) {   // std::vector の代入：要素の数も変わる。中身を写す
     const items = src.map(x => copyValue(x));
     if (dst.__c?.ctype?.kind === 'vector') vecChange(dst, 0, items.length, '代入');   // v = w：前のイテレーターはすべて使えなくなる（ADR-038）
@@ -158,6 +162,7 @@ export function assignAggregate(dst, src) {
     dst.push(...items);
     if (src.__rb) attachTree(dst, cloneTree(src.__rb, dst)); else if (dst.__rb) dst.__rb = null;   // set の木の形（ADR-036）
     if (src.__cmp) attachComparator(dst, src.__cmp);   // 比べ方のラムダ式（ADR-037）
+    copyHt(dst, src);   // unordered_set のバケツの数（ADR-040）
     return;
   }
   if (Array.isArray(dst)) {
