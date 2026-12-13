@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.4.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.5.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.4.js';
+import { run } from './cpp-interpreter-0.1.5.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.4.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.4.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.4.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.5.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.5.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.5.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.4'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.5'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -278,7 +278,7 @@ Trace values are the engine's internal representations, which are not promised. 
 | Function pointer, function called | `{"type": "function", "name": "add"}` (built-in functions such as `printf` too, by name only) |
 | `std::string` | `{"type": "string", "value": "hi"}` |
 | `std::vector` (box) | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
-| `queue`, `stack`, `priority_queue`, `set` (box; from the next release) | Same shape as `vector` (`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`). `items` are in the same order as on screen (`queue` from the front, `stack` from the bottom, `priority_queue` in heap-array order, `set` in comparison order; [ADR-034](adr/ADR-034-queue-stack-set.md)) |
+| `queue`, `stack`, `priority_queue`, `set` (box; from 0.1.5) | Same shape as `vector` (`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`). `items` are in the same order as on screen (`queue` from the front, `stack` from the bottom, `priority_queue` in heap-array order, `set` in comparison order; [ADR-034](adr/ADR-034-queue-stack-set.md)) |
 | `std::map` (box) | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}` (in key order) |
 | Iterator (the value of `v.begin()`) | `{"type": "iterator", "class": "vector<int>::iterator", "index": 0}` |
 | Lambda | `{"type": "lambda", "name": "lambda#1"}` |
@@ -314,8 +314,8 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | Standard functions not on the supported list (`strtok`, `sscanf`, `strtol` and others; see "Counting the standard library" below) | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions not on the supported list (see "Counting the standard library" below; 0.1.0 reported `isblank` and others as undeclared) | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …), `acosh`, `erf` and others | Unsupported |
-| `#include <deque>` | C++ | Headers: `<unordered_map>`, `<unordered_set>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (the last four from the next release) and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
-| `set<int> s = {1, 2};\n    auto it = s.find(1);` | C++ | Members of `set` that use iterators (`find`, `begin`, `lower_bound` and others), the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from the next release ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4) | Unsupported |
+| `#include <deque>` | C++ | Headers: `<unordered_map>`, `<unordered_set>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (the last four from 0.1.5) and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
+| `set<int> s = {1, 2};\n    auto it = s.find(1);` | C++ | Members of `set` that use iterators (`find`, `begin`, `lower_bound` and others), the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from 0.1.5 ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4) | Unsupported |
 | `struct Cmp { bool operator()(int a, int b) const { return a > b; } };\nint main() { priority_queue<int, vector<int>, Cmp> pq; return 0; }` | C++ | User-written comparison types, and structs with `operator<` as elements of `priority_queue` and `set` (`less<T>` and `greater<T>` work; [ADR-034](adr/ADR-034-queue-stack-set.md)) | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map` | Unsupported |
 | `#include <thread>` | C++ | Threads | Unsupported |
@@ -370,7 +370,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next release | — | `queue`, `stack`, `priority_queue` (`less`, `greater`) and `set` work (`<queue>`, `<stack>`, `<set>`, `<functional>`; [ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` in 0.1.4). Their value JSON has the same shape as `vector` (`{"type": "list", …}`). A braced list in a range-based `for` (`for (int x : {1, 2})`) is reported as `Unsupported` instead of a syntax error |
+| 0.1.5 | 2026-12-13 | `queue`, `stack`, `priority_queue` (`less`, `greater`) and `set` work (`<queue>`, `<stack>`, `<set>`, `<functional>`; [ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` in 0.1.4). Their value JSON has the same shape as `vector` (`{"type": "list", …}`). A braced list in a range-based `for` (`for (int x : {1, 2})`) is reported as `Unsupported` instead of a syntax error |
 | 0.1.4 | 2026-12-13 | `pair` (`make_pair`, comparisons, `sort` without a comparison function), `{ }` inside expressions (`return {a, b};`, `v.push_back({x, y})`, `p = {1, 2}`, `f({1, 2})`) and `v.emplace_back(…)` work ([ADR-033](adr/ADR-033-pair.md); 0.1.3 gives `Unsupported`, and a syntax error for `{ }` inside expressions). The value JSON of a `pair` has the same shape as a struct (`{"type": "struct", …}`, type name `pair<int, int>`) |
 | 0.1.3 | 2026-12-12 | C++ variadic functions (`...` in plain functions, `<cstdarg>`) work ([ADR-032](adr/ADR-032-cpp-variadic-functions.md); 0.1.2 gives `Unsupported`). The value JSON has the same shapes as in C |
 | 0.1.2 | 2026-12-12 | C variadic functions (`...`, `<stdarg.h>`) work ([ADR-031](adr/ADR-031-variadic-functions.md); 0.1.1 gives `Unsupported`). The value JSON has the variable `...` and `va_list` pointers (same shapes as other pointers and arrays) |
