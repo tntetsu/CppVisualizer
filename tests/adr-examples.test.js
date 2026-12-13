@@ -1877,3 +1877,142 @@ test('ADR-038 例 4：逆向きのイテレーター（rbegin）・範囲の ins
   assert.equal(cppError(iterMain('    set<int> a = {1}, b = {2};\n    auto it = a.begin();\n    swap(a, b);\n    cout << *it << endl;')).cause.kind, 'unsupported');
   assert.equal(cppOut(iterMain('    set<int> a = {1}, b = {2};\n    swap(a, b);\n    auto it = a.begin();\n    cout << *it << endl;')), '2\n');
 });
+
+// ── ADR-039：自分のクラスを範囲 for で回す（begin()・end()。イテレーターはクラスの中のクラス・ポインタ・vector のイテレーター） ──
+const rangeEx1 = `#include <iostream>
+#include <vector>
+#include <string>
+using namespace std;
+class Range {
+    int lo, hi;
+public:
+    Range(int a, int b) : lo(a), hi(b) {}
+    struct Iter {
+        int cur;
+        int operator*() const { return cur; }
+        Iter &operator++() { ++cur; return *this; }
+        bool operator!=(const Iter &o) const { return cur != o.cur; }
+    };
+    Iter begin() const { return Iter{lo}; }
+    Iter end() const { return Iter{hi}; }
+};
+class Bag {
+    int data[3] = {3, 1, 4};
+public:
+    using iterator = int *;
+    iterator begin() { return data; }
+    iterator end() { return data + 3; }
+};
+class Team {
+    vector<string> names;
+public:
+    Team() {
+        names.push_back("ann");
+        names.push_back("bob");
+    }
+    auto begin() const { return names.begin(); }
+    auto end() const { return names.end(); }
+};
+int main() {
+    int sum = 0;
+    for (int x : Range(1, 4)) {
+        sum += x;
+    }
+    Bag b;
+    for (int &x : b) {
+        x *= 10;
+    }
+    Range::Iter it = Range(5, 9).begin();
+    ++it;
+    cout << sum << " " << *b.begin() << " " << *it << endl;
+    for (const string &s : Team()) {
+        cout << s << " ";
+    }
+    cout << endl;
+    return 0;
+}
+`;
+
+test('ADR-039 例 1：クラスの中のイテレーターのクラス・ポインタ（using iterator = int *）・auto で vector のイテレーターを返す begin()・end() のクラスを、範囲 for で回せる（g++ と同じ出力）', () => {
+  assert.equal(cppOut(rangeEx1), '6 30 6\nann bob \n');
+  // クラスの中のイテレーターのクラスは、外のクラスの private のメンバーを使える（g++ と同じ）
+  const box = `#include <iostream>
+using namespace std;
+class Box {
+    int data[3] = {7, 8, 9};
+public:
+    struct Iter {
+        const Box *box;
+        int i;
+        int operator*() const { return box->data[i]; }
+        Iter &operator++() { ++i; return *this; }
+        bool operator!=(const Iter &o) const { return i != o.i; }
+    };
+    Iter begin() const { return Iter{this, 0}; }
+    Iter end() const { return Iter{this, 3}; }
+};
+int main() {
+    Box b;
+    for (int x : b) {
+        cout << x << " ";
+    }
+    cout << endl;
+    return 0;
+}
+`;
+  assert.equal(cppOut(box), '7 8 9 \n');
+});
+
+test('ADR-039 例 2：範囲 for の begin()・end()・operator!=・operator*・operator++ は、自分で書いた関数として呼ばれ、呼び出しが見える。隠れた変数（__begin など）は変数に出ない', () => {
+  const src = `struct Range {
+    struct Iter {
+        int cur;
+        int operator*() const { return cur; }
+        Iter &operator++() { ++cur; return *this; }
+        bool operator!=(const Iter &o) const { return cur != o.cur; }
+    };
+    Iter begin() const { return Iter{1}; }
+    Iter end() const { return Iter{3}; }
+};
+int main() {
+    Range r;
+    int sum = 0;
+    for (int x : r) {
+        sum += x;
+    }
+    return sum;
+}
+`;
+  const trace = new CDebugger(src, { lang: 'cpp' }).trace;
+  const calls = [];
+  for (const e of trace) {
+    const top = e.callStack.at(-1);
+    if (e.callStack.length === 2 && calls.at(-1)?.id !== top.callId) calls.push({ id: top.callId, name: top.name });
+  }
+  assert.deepEqual(calls.map(c => c.name), ['Range::begin', 'Range::end', 'Range::Iter::operator!=', 'Range::Iter::operator*',
+    'Range::Iter::operator++', 'Range::Iter::operator!=', 'Range::Iter::operator*', 'Range::Iter::operator++', 'Range::Iter::operator!=']);
+  const names = new Set(trace.filter(e => e.callStack.length === 1).flatMap(e => Object.keys(e.frameEnvs.at(-1) ?? {})));
+  assert.deepEqual([...names].sort(), ['r', 'sum', 'x']);
+  // for の行の式の評価に、コンパイラが作る式（__begin != __end・++__begin・*__begin）は出ない
+  const forLine = new Set(trace.filter(e => e.callStack.length === 1 && e.loc?.line === 14).map(e => e.nodeType));
+  assert.deepEqual([...forLine].sort(), ['BlockStatement', 'ForOfStatement', 'Identifier', 'LoopBinding', 'RangeCheck']);
+  // クラスの中のクラスの型の名前は Range::Iter（g++・gdb と同じ）
+  assert.equal(new CDebugger(src.replace('    return sum;', '    Range::Iter i = r.begin();\n    return sum;'), { lang: 'cpp' }).trace.filter(e => e.callStack.length === 1).at(-1).callStack[0].varTypes.i, 'Range::Iter');
+});
+
+test('ADR-039 例 3：イテレーターのクラスの演算子が足りない・値を返す operator* を参照で受け取る・決まる前の auto の戻り値は、g++ と同じ文面で止める', () => {
+  const iter = (ops, loop) => `struct Iter {\n    int cur;\n${ops}\n};\nstruct Range {\n    Iter begin() const { return Iter{0}; }\n    Iter end() const { return Iter{2}; }\n};\nint main() {\n    Range r;\n${loop}\n    return 0;\n}\n`;
+  const deref = '    int operator*() const { return cur; }', inc = '    Iter &operator++() { ++cur; return *this; }', ne = '    bool operator!=(const Iter &o) const { return cur != o.cur; }';
+  assert.equal(cppError(iter([deref, ne].join('\n'), '    for (int x : r) {}')).gcc, "no match for 'operator++' (operand type is 'Iter')");
+  assert.equal(cppError(iter([inc, ne].join('\n'), '    for (int x : r) {}')).gcc, "no match for 'operator*' (operand type is 'Iter')");
+  assert.equal(cppError(iter([deref, inc].join('\n'), '    for (int x : r) {}')).gcc, "no match for 'operator!=' (operand types are 'Iter' and 'Iter')");
+  assert.equal(cppError(iter([deref, inc, ne].join('\n'), '    for (int &x : r) {}')).gcc, "cannot bind non-const lvalue reference of type 'int&' to an rvalue of type 'int'");
+  assert.equal(cppError('auto f();\nint main() {\n    return f();\n}\nauto f() {\n    return 1;\n}\n').gcc, "use of 'auto f()' before deduction of 'auto'");
+});
+
+test('ADR-039 例 4：ふつうの関数の begin(r)・end(r)、デストラクタを書いたイテレーターのクラス、クラスの中の enum は「まだ対応していません」', () => {
+  const bag = 'struct Bag {\n    int d[2] = {1, 2};\n};\n';
+  assert.equal(unsupportedOf(cppError(`${bag}int *begin(Bag &b) { return b.d; }\nint *end(Bag &b) { return b.d + 2; }\nint main() {\n    Bag b;\n    for (int x : b) {}\n    return 0;\n}\n`)), 'range-based for with non-member begin and end is not supported yet');
+  assert.ok(unsupportedOf(cppError('struct I {\n    int c;\n    ~I() {}\n    int operator*() { return c; }\n    I &operator++() { ++c; return *this; }\n    bool operator!=(const I &o) const { return c != o.c; }\n};\nstruct R {\n    I begin() { return I{0}; }\n    I end() { return I{1}; }\n};\nint main() {\n    R r;\n    for (int x : r) {}\n    return 0;\n}\n')));
+  assert.equal(unsupportedOf(cppError('struct A {\n    enum Color { RED, GREEN };\n};\nint main() {\n    return 0;\n}\n')), 'enums inside a class are not supported yet');
+});

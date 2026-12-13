@@ -439,7 +439,7 @@ class ExprParser {
   }
 
   parsePrimary() {
-    const tk = this.next();
+    let tk = this.next();
     switch (tk.t) {
       case 'id':
         // va_arg(ap, int)：2 つ目は型（<stdarg.h> のマクロ。ADR-031）。呼び出しの形にして、型を vaType に持たせる
@@ -458,6 +458,12 @@ class ExprParser {
         if (this.ctx.lang === 'cpp' && this.at('<') && this.ctx.funcTemplates.has(tk.v) && !this.ctx.isTypeName(tk.v)) {
           const templateArgs = this.typeArgList();
           return this.node('Identifier', tk.from, this.toks[this.i - 1].to, { name: tk.v, templateArgs });
+        }
+        // Range::Iter{1}・List::Iterator(p)：クラスの中のクラスの名前（ADR-039）。名前をつなげて 1 つの型の名前として読む
+        while (this.ctx.lang === 'cpp' && this.at('::') && this.peek(1)?.t === 'id' && this.ctx.structs.get(`${tk.v}::${this.peek(1).v}`)?.enclosing) {
+          this.next();
+          const inner = this.next();
+          tk = { ...tk, v: `${tk.v}::${inner.v}`, to: inner.to };   // 字句そのものは書き換えない（読み直すことがある）
         }
         if (this.ctx.lang === 'cpp' && this.ctx.typedefs.get(tk.v)?.cls && (this.at('(') || this.at('{'))) {
           // Counter(5)・Counter{1, 2}：クラスのオブジェクトを作る式（ADR-009 の追記 5b）
@@ -1056,6 +1062,8 @@ export function parse(source, { lang = 'c' } = {}) {
   // ラムダ式（Phase 6b）：本体は文なので、式の解析器（ExprParser）は読めない。式の中の [ の位置から、木の節を引いて変換する
   ctx.lambdas = new Map();
   ctx.lambdaVars = new Map();   // auto で宣言したラムダ式の変数の名前 → ラムダ式の節（decltype(cmp)。ADR-037）
+  ctx.nestedSpecs = new Map();   // クラスの中のクラスの struct { … } の位置 → 型（ADR-039）
+  ctx.memberTypes = new Map();   // クラスの中の型の別名 R::iterator → 型（ADR-039）
   ctx.converter = conv;
   if (lang === 'cpp') tree.iterate({ enter: (n) => { if (n.name === 'LambdaExpression') ctx.lambdas.set(n.from, n.node); } });
   const body = [];
@@ -1070,7 +1078,7 @@ export function parse(source, { lang = 'c' } = {}) {
 /** 多重定義できる演算子（Phase 7c・8。ADR-012）。() は関数オブジェクト（gdb の道具がラムダ式と見分けられない）、型変換はまだ */
 export const OVERLOADABLE = new Set(['operator+', 'operator-', 'operator*', 'operator/', 'operator%', 'operator==', 'operator!=', 'operator<', 'operator>',
   'operator<=', 'operator>=', 'operator+=', 'operator-=', 'operator*=', 'operator/=', 'operator<<', 'operator!',
-  'operator[]', 'operator=', 'operator++', 'operator--', 'operator()']);   // [] = ++ --：参照を返す関数（Phase 8）。()：関数オブジェクト（ADR-014）
+  'operator[]', 'operator=', 'operator++', 'operator--', 'operator()', 'operator->']);   // [] = ++ --：参照を返す関数（Phase 8）。()：関数オブジェクト（ADR-014）。->：自分で書いたイテレーター（ADR-039）
 
 /**
  * 配置のうえで C の構造体と同じ単純なクラスか（g++ の「レイアウトのための POD」）：基底クラス・仮想関数・コンストラクタ・
@@ -1404,6 +1412,8 @@ class Converter {
             const cont = ht ?? ((hn === 'std::string' || (hn === 'string' && ctx.usingStd && !ctx.typedefs.has('string'))) ? T.string : null);
             if (cont && (cont === T.string || (cont.kind === 'vector' && (!cont.adapter || cont.adapter === 'set')) || cont.kind === 'map')) { words.push({ t: 'base', type: iterType(cont, !!im[1], true) }); break; }
           }
+          if (ctx.lang === 'cpp' && ctx.structs.get(name)?.enclosing) { words.push({ t: 'base', type: ctx.structs.get(name) }); break; }   // Range::Iter（クラスの中のクラス。ADR-039）
+          if (ctx.lang === 'cpp' && ctx.memberTypes.has(name)) { words.push({ t: 'base', type: ctx.memberTypes.get(name) }); break; }   // R::iterator（クラスの中の型の別名。ADR-039）
           throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
         }
         case 'TypeIdentifier': {
@@ -1422,7 +1432,7 @@ class Converter {
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
           break;
         }
-        case 'StructSpecifier': case 'ClassSpecifier': words.push({ t: 'base', type: this.structSpec(s) }); break;
+        case 'StructSpecifier': case 'ClassSpecifier': words.push({ t: 'base', type: ctx.nestedSpecs.get(s.from) ?? this.structSpec(s) }); break;   // クラスの中のクラスは読んだもの（ADR-039）
         case 'EnumSpecifier': words.push({ t: 'base', type: this.enumSpec(s) }); break;
         case 'UnionSpecifier': throw ctx.unsupported('共用体（union）', s.from, 'unions');
         case 'const': case 'volatile': case 'TypeQualifier': break;
@@ -1486,6 +1496,7 @@ class Converter {
       let access = isClass ? 'private' : 'public';
       const items = cls ? kids(list).filter(k => !['{', '}', ';'].includes(k.name)) : kids(list).filter(k => k.name === 'FieldDeclaration');
       if (cls) st.cls = cls;   // メンバー関数の本体を読む前に（本体の中で型の名前を使う）
+      const nestedSaved = [];   // クラスの中のクラスの短い名前（クラスの終わりで元に戻す。ADR-039）
       for (const fd of items) {
         if (cls && fd.name === 'AccessSpecifier') { access = text(ctx, fd).replace(':', '').trim(); continue; }
         if (cls && fd.name === 'FunctionDefinition') {
@@ -1493,6 +1504,43 @@ class Converter {
           cls.methods.push(m);
           cls.access.set(m.methodName, access);
           continue;
+        }
+        // クラスの中の型の別名（using iterator = int *;・typedef int *iterator;。ADR-039）：外からは R::iterator、クラスの中では iterator
+        if (cls && (fd.name === 'AliasDeclaration' || fd.name === 'TypeDefinition')) {
+          const before = new Map(ctx.typedefs);
+          if (fd.name === 'TypeDefinition') this.typedef(fd);
+          else {
+            const nameNode = kids(fd).find(k => k.name === 'TypeIdentifier');
+            const td = kids(fd).find(k => k.name === 'TypeDescriptor');
+            if (!nameNode || !td) throw ctx.unsupported(`クラスの中の ${text(ctx, fd).slice(0, 30)}`, fd.from, 'this kind of class member');
+            ctx.typedefs.set(text(ctx, nameNode), this.typeDescriptor(td));
+          }
+          for (const [name, type] of ctx.typedefs) {
+            if (before.get(name) === type) continue;
+            nestedSaved.push([name, before.get(name)]);
+            ctx.memberTypes.set(`${st.tag}::${name}`, type);
+          }
+          continue;
+        }
+        if (cls && fd.name === 'FieldDeclaration' && kids(fd).some(k => k.name === 'EnumSpecifier' && kids(k).some(c => c.name === 'EnumeratorList'))) {
+          throw ctx.unsupported('クラスの中の enum', fd.from, 'enums inside a class');
+        }
+        // クラスの中のクラス（struct Iter { … };・struct Node { … } *head;。ADR-039）：型の名前は Range::Iter（gdb・g++ と同じ）。
+        // クラスの中（メンバー関数の本体も）では Iter だけで書ける
+        if (cls && fd.name === 'FieldDeclaration') {
+          const spec = kids(fd).find(k => (k.name === 'StructSpecifier' || k.name === 'ClassSpecifier') && kids(k).some(c => c.name === 'FieldDeclarationList'));
+          const tagNode = spec && kids(spec).find(k => k.name === 'TypeIdentifier');
+          if (tagNode) {
+            const short = text(ctx, tagNode);
+            const inner = tagType(ctx, 'struct', `${st.tag}::${short}`, spec.from);
+            inner.shortName = short;
+            inner.enclosing = st;
+            nestedSaved.push([short, ctx.typedefs.get(short)]);
+            ctx.typedefs.set(short, inner);
+            this.structSpec(spec, inner.tag);
+            ctx.nestedSpecs.set(spec.from, inner);
+            if (!kids(fd).some(k => this.isDeclarator(k))) continue;
+          }
         }
         if (cls && fd.name !== 'FieldDeclaration') throw ctx.unsupported(`クラスの中の ${text(ctx, fd).split('\n')[0].slice(0, 30)}`, fd.from, 'this kind of class member');
         if (cls && kids(fd).some(k => k.name === 'FunctionDeclarator')) {
@@ -1540,6 +1588,7 @@ class Converter {
           if (cls) cls.access.set(name, access);
         }
       }
+      for (const [short, prev] of nestedSaved.reverse()) { if (prev) ctx.typedefs.set(short, prev); else ctx.typedefs.delete(short); }
       // 仮想関数のあるクラス（Phase 7）：先頭に仮想関数の表へのポインタ（8 バイト）がある
       st.polymorphic = !!cls && (cls.methods.some(m => m.virtual) || cls.protos.some(p => p.virtual) || !!base?.polymorphic);
       if (st.polymorphic && base && !base.polymorphic) {
@@ -1624,6 +1673,8 @@ class Converter {
     let name = d.name;
     // クラステンプレートの実体（ADR-018）：コンストラクタ・デストラクタの名前 Stack・~Stack は、実体の名前 Stack<int> と同じに扱う
     if (owner.templateName && (name === owner.templateName || name === `~${owner.templateName}`)) name = name.replace(owner.templateName, owner.tag);
+    // クラスの中のクラス（ADR-039）：コンストラクタ・デストラクタの名前 Iter・~Iter は、型の名前 Range::Iter と同じに扱う
+    else if (owner.shortName && (name === owner.shortName || name === `~${owner.shortName}`)) name = name.replace(owner.shortName, owner.tag);
     const isCtor = name === owner.tag, isDtor = name === `~${owner.tag}`;
     const virt = ks.slice(0, di).some(k => k.name === 'virtual');
     const constMethod = /\)\s*const\b/.test(text(ctx, ks[di]));   // int get() const（g++ の文面に const を付ける）

@@ -319,8 +319,11 @@ class Checker {
   /** メンバーを使えるか（private：宣言したクラスの中だけ。protected：そのクラスと派生クラスの中だけ） */
   accessible(owner, access) {
     if (!access || access === 'public') return true;
-    const here = this.fn?.owner ?? null;
-    return here === owner || (access === 'protected' && isBaseOf(owner, here));
+    // クラスの中のクラスのメンバー関数は、外のクラスの private も使える（C++11。ADR-039）
+    for (let here = this.fn?.owner ?? null; here; here = here.enclosing) {
+      if (here === owner || (access === 'protected' && isBaseOf(owner, here))) return true;
+    }
+    return false;
   }
 
   declare(name, info, node) {
@@ -368,7 +371,7 @@ class Checker {
       }
     }
     for (const item of this.ast.body) {
-      if (item.type === 'FunctionDeclaration') this.functionDef(item);
+      if (item.type === 'FunctionDeclaration') { if (!item.bodyChecked) this.functionDef(item); }   // auto の戻り値の関数は、呼び出しで先に調べたことがある（ADR-039）
       else if (item.type === 'VariableDeclaration') this.varDecl(item);
     }
     // static のデータメンバーを使ったのに、クラスの外の定義（int Counter::count = 0;）がない：g++ のリンクのエラー（ADR-023）
@@ -588,7 +591,7 @@ class Checker {
     if (!viable.length) {
       throw this.error(`関数 ${name} に、引数（${argText}）に合うものがありません`, at, `no matching function for call to '${name}(${argText})'`);
     }
-    if (ovs.length === 1) return viable[0].ov;
+    if (ovs.length === 1) return this.deduced(viable[0].ov, at);
     const better = (x, y) => x.ranks.every((r, i) => r <= y.ranks[i]) && x.ranks.some((r, i) => r < y.ranks[i]);
     const best = viable.filter(x => viable.every(y => y === x || better(x, y)));
     const bad = best.length === 1 ? best[0].ranks.findIndex(r => r === 3) : -1;
@@ -600,7 +603,52 @@ class Checker {
     if (best.length !== 1) {
       throw this.error(`関数 ${name} の呼び出しで、どの ${name} を呼ぶか決まりません（引数の型を合わせます）`, at, `call of overloaded '${name}(${argText})' is ambiguous`);
     }
-    return best[0].ov;
+    return this.deduced(best[0].ov, at);
+  }
+
+  /**
+   * auto の戻り値の関数（auto begin() { return v.begin(); }。ADR-039）：呼び出しを調べる所で戻り値の型がまだ決まっていなければ、
+   * 先に本体を調べて return から決める（メンバー関数は、クラスの中のどこから呼んでもよい。g++ と同じ）。
+   * 本体のない宣言・自分の本体の中から呼ぶ（return より前の再帰）は、g++ と同じく決まる前の使用
+   */
+  deduced(ov, at) {
+    if (!autoRet(ov.type.ret)) return ov;
+    const node = ov.node;
+    const sig = () => `${typeName(ov.type.ret)} ${node?.owner ? `${node.owner.tag}::` : ''}${node?.methodName ?? node?.id?.name}(${ov.type.params.map(gppTypeName).join(', ')})`;
+    if (node?.deducing && node.autoDeduced) { ov.type = node.ctype; return ov; }   // 最初の return で決まった後の再帰（g++ も通す）
+    // 本体のない宣言・本体より前の呼び出し・決まる前の再帰：g++ は、本体を読む前に戻り値の型を使った、と言う
+    if (!node || !ov.defined || node.deducing || (at?.range && node.range && at.range[0] < node.range[0])) {
+      throw this.error(`${node?.methodName ?? node?.id?.name} の戻り値の型（auto）が、まだ決まっていません（使う前に、return のある本体を書きます）`, at, `use of '${sig()}' before deduction of 'auto'`);
+    }
+    const saved = { fn: this.fn, scopes: this.scopes, returns: this.returns, lambdaCtx: this.lambdaCtx, callAt: this.callAt };
+    this.scopes = []; this.lambdaCtx = null; this.callAt = null;
+    node.deducing = true;
+    try { this.functionDef(node); } finally { node.deducing = false; Object.assign(this, saved); }
+    node.bodyChecked = true;
+    ov.type = node.ctype;
+    return ov;
+  }
+
+  /** auto の戻り値の関数の return（ADR-039）：最初の return で型を決め、あとの return は同じ型でなければ g++ と同じく誤り */
+  deduceReturn(s) {
+    const fn = this.fn;
+    const t = s.argument ? this.rvalue(s.argument) : T.void;
+    const byRef = isRef(fn.autoReturn);
+    let d = isIter(t) ? iterType(t.cont, t.isConst) : decay(t);   // auto は名前を落とす（g++ の文面。ADR-038）
+    if (byRef) d = ref(t, fn.autoReturn.isConst);
+    if (fn.autoDeduced && !sameType(fn.returnType, d)) {
+      throw this.error(`関数 ${fn.id.name} の return の型が、${typeName(fn.returnType)} と ${typeName(d)} で違います（auto の戻り値は、すべての return で同じ型にします）`, s,
+        `inconsistent deduction for auto return type: '${gppTypeName(fn.returnType)}' and then '${gppTypeName(d)}'`);
+    }
+    if (!fn.autoDeduced) this.setReturnType(fn, d);
+    fn.autoDeduced = true;
+  }
+
+  /** 関数の戻り値の型を決める（auto の戻り値。ADR-039）。関数の型は共有されているので、新しく作る */
+  setReturnType(fn, ret) {
+    fn.returnType = ret;
+    const t = func(ret, fn.ctype.params, fn.ctype.variadic);
+    fn.ctype = t;
   }
 
   /**
@@ -770,7 +818,9 @@ class Checker {
     for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst, selfConst: !!p.selfConst }, p);
     if (fn.isCtor) this.initList(fn);
     this.returns = [];
+    if (autoRet(fn.returnType)) fn.autoReturn = fn.returnType;   // ADR-039
     this.block(fn.body, true);
+    if (fn.autoReturn && !fn.autoDeduced) this.setReturnType(fn, T.void);   // return のない auto の関数は void
     this.returnMoves(fn, this.returns);
     this.returns = null;
     this.scopes.pop();
@@ -1046,6 +1096,7 @@ class Checker {
           this.fn.returnType = deduced;
           return;
         }
+        if (this.fn.autoReturn) this.deduceReturn(s);   // auto の戻り値（ADR-039）
         const ret = this.fn.returnType;
         if (isRef(ret) && !isStream(ret.to)) {   // 参照を返す関数（Phase 8）：return のあとは、関数が終わっても残る変数
           if (!s.argument) throw this.error(`関数 ${this.fn.id.name} は参照を返す関数です（return のあとに変数を書きます）`, s, "'return' with no value, in function returning non-void");
@@ -1093,12 +1144,23 @@ class Checker {
       throw this.error(`${rt.adapter} は範囲 for で繰り返せません（${rt.adapter === 'queue' ? 'front() を読んで pop()' : 'top() を読んで pop()'} をくり返します）`, s.right,
         `no matching function for call to 'begin(${gppTypeName(rt)}&)'`);
     }
-    const elem = isArray(rt) || isVector(rt) ? rt.of : isStringType(rt) ? T.char : isMap(rt) ? rt.pair : null;
+    // begin()・end() を書いたクラス（ADR-039）：要素は *__begin の型
+    const user = this.ast.lang === 'cpp' && isStruct(rt) && rt.cls && this.methodOwner(rt, 'begin') && this.methodOwner(rt, 'end') ? this.userRange(s, rt) : null;
+    const elem = user ? user.ctype : isArray(rt) || isVector(rt) ? rt.of : isStringType(rt) ? T.char : isMap(rt) ? rt.pair : null;
+    // ふつうの関数の begin(r)・end(r)（g++ は引数の型から探して使う）はまだ（ADR-039）
+    if (!elem && isStruct(rt) && this.globals.get('begin')?.kind === 'func' && this.globals.get('end')?.kind === 'func') {
+      throw this.unsupportedError(`ふつうの関数の begin(${this.sourceOf(s.right)})・end(${this.sourceOf(s.right)}) を使う範囲 for（クラスのメンバー関数 begin()・end() にします）`, s.right, 'range-based for with non-member begin and end');
+    }
     if (!elem) throw this.error(`範囲 for で繰り返せるのは配列と文字列です（${typeName(rt)} は繰り返せません）`, s.right, `'begin' was not declared in this scope`);
-    if (s.bindNames) { this.forOfBinding(s, elem); return; }
+    if (user && !user.lvalue && (isRef(s.varType) && !s.varType.isConst)) {   // for (int &x : r) の operator* が値を返す
+      const to = s.varType.to === T.auto ? elem : s.varType.to;
+      throw this.error(`${typeName(rt)} の要素（*${this.sourceOf(s.right)} の値）は一時的な値なので、書き換えられる参照（${typeName(to)} &）では受け取れません（値か const の参照で受け取ります）`, s.right,
+        `cannot bind non-const lvalue reference of type '${gppTypeName(to)}&' to an rvalue of type '${gppTypeName(elem)}'`);
+    }
+    if (s.bindNames) { this.forOfBinding(s, elem, user); return; }
     let vt = s.varType;
     // const の vector・文字列・配列（ADR-025）。set の要素はいつも const（並びの順を保つため。ADR-034）
-    const ro = this.ast.lang === 'cpp' && (!!this.readOnly(s.right) || isAdapter(rt));
+    const ro = this.ast.lang === 'cpp' && (user ? user.lvalue && !!this.readOnly(user) : !!this.readOnly(s.right) || isAdapter(rt));
     if (vt === T.auto) vt = elem;
     else if (isRef(vt) && vt.to === T.auto) vt = ref(elem, vt.isConst || ro);   // for (auto &x : v) の x は const の参照
     if (isRef(vt) && ro && !vt.isConst && sameType(vt.to, elem)) {
@@ -1125,15 +1187,47 @@ class Checker {
   }
 
   /**
+   * begin()・end() を書いたクラスの範囲 for（ADR-039）。C++ の決まりどおり auto &&__range = 範囲; auto __begin = __range.begin();
+   * auto __end = __range.end(); for (; __begin != __end; ++__begin) { 変数 = *__begin; … } と読み、隠れた式（RangeTemp の変数を使う）を
+   * ふつうの式として調べる（ポインタ・vector のイテレーター・自分で書いたイテレーターのクラスが、そのまま同じ規則で通る）。
+   * 返すのは *__begin の式（ctype が要素の型、lvalue が参照・ポインタの先か）
+   */
+  userRange(s, rt) {
+    const at = s.right;
+    const base = { loc: at.loc, end: at.end, range: at.range, noRecord: true };
+    const tmp = (slot, ctype, constRange = null) => ({ ...base, type: 'RangeTemp', slot, ctype, lvalue: true, constRange, text: this.sourceOf(at) });
+    const constRange = this.readOnly(at);
+    const call = (name) => {
+      const obj = tmp('range', rt, constRange);
+      const e = { ...base, type: 'CallExpression', arguments: [], callee: { ...base, type: 'MemberExpression', object: obj, property: { ...base, type: 'Identifier', name }, computed: false, arrow: false } };
+      e.ctype = decay(this.methodCall(e, this.methodOwner(rt, name), obj, false, name));
+      if (isStruct(e.ctype) && (this.needsDtor(e.ctype) || userCopyCtor(e.ctype))) {
+        throw this.unsupportedError(`デストラクタ・写すコンストラクタを書いたイテレーターのクラス（${typeName(e.ctype)}）の範囲 for`, at, 'range-based for with an iterator class that has a destructor or a copy constructor');
+      }
+      return e;
+    };
+    s.rangeBegin = call('begin');
+    s.rangeEnd = call('end');
+    const B = s.rangeBegin.ctype, E = s.rangeEnd.ctype;
+    s.rangeCond = { ...base, type: 'BinaryExpression', operator: '!=', left: tmp('begin', B), right: tmp('end', E) };
+    this.expr(s.rangeCond);
+    s.rangeInc = { ...base, type: 'UpdateExpression', operator: '++', prefix: true, argument: tmp('begin', B) };
+    this.expr(s.rangeInc);
+    s.rangeDeref = { ...base, type: 'UnaryExpression', operator: '*', argument: tmp('begin', B) };
+    this.expr(s.rangeDeref);
+    return s.rangeDeref;
+  }
+
+  /**
    * 範囲 for の構造化束縛（for (auto &[k, v] : m)。ADR-029）。要素（map の pair・構造体・配列）を分けて、名前ごとに
    * 要素の中の場所を受け持たせる。auto & なら要素の中を指す参照、auto なら写し。map のキー（first）は const
    */
-  forOfBinding(s, elem) {
+  forOfBinding(s, elem, user = null) {
     const names = s.bindNames;
     const at = { loc: s.left.loc };
     const parts = this.decomposeParts(names, elem, at);
     const byRef = isRef(s.varType);
-    const ro = byRef && !!this.readOnly(s.right);   // const の vector・map：参照で受け取っても書き換えられない（ADR-025）
+    const ro = byRef && !!this.readOnly(user ?? s.right);   // const の vector・map：参照で受け取っても書き換えられない（ADR-025）
     s.elemType = elem;
     s.bindParts = parts;
     this.scopes.push(new Map());
@@ -1296,6 +1390,10 @@ class Checker {
    * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
    */
   convertible(e, to, at, what, arg, toConst) {
+    // void の関数の結果を値として使う（gcc・g++ の文面。ADR-039 で見つけた。これまでは incompatible types … from type 'void'）
+    if (isVoid(decay(e.ctype ?? this.expr(e))) && !isVoid(to)) {
+      throw this.error('void の関数の結果（値を返さない関数の呼び出し）は、値として使えません', e, what === 'arg' ? 'invalid use of void expression' : 'void value not ignored as it ought to be');
+    }
     // クラスの値 → 数（型変換の演算子。ADR-015）：operator int() の呼び出しにしてから、ふつうに変換する
     if (isArith(to) && this.convertClass(e, to, 'implicit', at)) return this.convertible(e, to, at, what, arg, toConst);
     // 多重定義した関数の名前（twice・&twice）を関数へのポインタに入れる：型の合うものを選ぶ（g++ と同じ。Phase 6a）
@@ -1411,18 +1509,22 @@ class Checker {
           : what === 'return' ? `returning ${g(from)} from a function with incompatible return type ${g(to)}`
             : `${head} incompatible pointer type ${g(from)}`);
     }
+    // C++：g++ の文面（ポインタと整数は -fpermissive の誤り、指す先の違うポインタは cannot convert。ADR-039 で見つけた。これまでは gcc の文面だった）
+    const cppEn = this.ast.lang !== 'cpp' ? null
+      : intPtr ? `invalid conversion from '${gppTypeName(from)}' to '${gppTypeName(to)}' [-fpermissive]`
+        : isPointer(to) && isPointer(from) ? `cannot convert '${gppTypeName(from)}' to '${gppTypeName(to)}'${{ init: ' in initialization', assign: ' in assignment', return: ' in return', arg: '' }[what]}` : null;
     if (isPointer(to) && isPointer(from)) {
       throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません（指す先の型が違います）`, at,
-        what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' from incompatible pointer type`
+        cppEn ?? (what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' from incompatible pointer type`
           : what === 'return' ? `returning ${g(from)} from a function with incompatible return type ${g(to)}`
-            : `${head} incompatible pointer type ${g(from)}`);
+            : `${head} incompatible pointer type ${g(from)}`));
     }
     if (intPtr) {
       const hint = isPointer(to) ? '（アドレスを入れるには & を付けます）' : '（指す先の値を使うには * を付けます）';
       throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません${hint}`, at,
-        what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' makes ${intPtr} without a cast`
+        cppEn ?? (what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' makes ${intPtr} without a cast`
           : what === 'return' ? `returning ${g(from)} from a function with return type ${g(to)} makes ${intPtr} without a cast`
-            : `${head} ${g(from)} makes ${intPtr} without a cast`);
+            : `${head} ${g(from)} makes ${intPtr} without a cast`));
     }
     throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません`, at,
       what === 'arg' ? `incompatible type for argument ${arg.index} of '${arg.fn}'` : `incompatible types when ${what === 'return' ? 'returning' : what === 'init' ? 'initializing' : 'assigning to'} type ${g(to)} from type ${g(from)}`);
@@ -1585,6 +1687,7 @@ class Checker {
    */
   readOnly(e) {
     const cpp = this.ast.lang === 'cpp';
+    if (e.type === 'RangeTemp') return e.constRange;   // 範囲 for の __range（const の範囲。ADR-039）
     if (e.type === 'Identifier') {
       if (e.thisField) {
         if (!this.fn?.constMethod) return null;
@@ -1602,6 +1705,8 @@ class Checker {
       if (!b.isConst || isPointer(t)) return null;
       return b.param ? { what: 'parameter', name: e.name, ja: `${e.name} は const の引数` } : { what: 'variable', name: e.name, ja: `${e.name} は const の変数` };
     }
+    // const の参照を返すメンバー関数・演算子の結果（b.get() = 3・*it = 3 の operator*() が const int & を返す。ADR-039 で見つけた）
+    if ((e.method || e.opCall) && e.refConst) return { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は const の参照を返す関数の結果` };
     if (e.type === 'CallExpression' && e.adapterMethod === 'top' && e.callee.object.ctype.adapter === 'priority_queue') {   // pq.top()：いつも const（ADR-034）
       return { what: 'location', name: this.gccText(e), ja: `${this.sourceOf(e)} は priority_queue の先頭（書き換えると並びの順が崩れるので const）` };
     }
@@ -1750,6 +1855,14 @@ class Checker {
       }
       return `${obj}${full}::${lib.fn}(${arg})`;
     }
+    // メンバー関数・メンバーの演算子の呼び出し（b.B::get()・it.Iter::operator*()。ADR-039）
+    if (cpp && e.type === 'CallExpression' && e.method?.obj) {
+      return `${this.gccText(e.method.obj)}${e.method.arrow ? '->' : '.'}${e.method.owner.tag}::${e.callee.property.name}(${e.arguments.map(a => this.gccText(a)).join(', ')})`;
+    }
+    if (cpp && e.opCall?.owner && e.opCall.obj) {
+      const name = e.type === 'UnaryExpression' ? `operator${e.operator}` : e.type === 'UpdateExpression' ? `operator${e.operator}` : null;
+      if (name && !e.opCall.args.length) return `${this.gccText(e.opCall.obj)}.${e.opCall.owner.tag}::${name}()`;
+    }
     if (e.type === 'Literal' && e.raw != null) return e.raw;
     if (e.type === 'BinaryExpression') return `${this.gccText(e.left)} ${e.operator} ${this.gccText(e.right)}`;
     if (e.type === 'UnaryExpression' && e.operator === '*') return this.derefText(e.argument, null);   // ADR-026
@@ -1809,6 +1922,7 @@ class Checker {
 
   exprType(e) {
     switch (e.type) {
+      case 'RangeTemp': return e.ctype;   // 範囲 for の隠れた変数（ADR-039）
       case 'Literal':
         if (e.isString) e.lvalue = true;
         return e.ctype;
@@ -1925,6 +2039,12 @@ class Checker {
           st = decay(st).to;
         } else if (e.arrow) {
           st = decay(st);
+          // it->x（operator->() を書いたクラス。ADR-039）：(it.operator->())->x と読む。返したものがまたクラスなら、その operator-> を続けて呼ぶ（C++ の決まり）
+          for (let n = 0; isStruct(st) && st.cls && this.methodOwner(st, 'operator->') && n < 8; n++) {
+            const inner = { type: 'UnaryExpression', operator: '->', argument: e.object, loc: e.object.loc, end: e.object.end, range: e.object.range, arrowCall: true };
+            st = decay(this.operatorCall(inner, '->', [e.object]));
+            e.object = inner;
+          }
           if (!isPointer(st) || !isStruct(st.to)) throw this.error(`-> は構造体へのポインタに付けます（${typeName(st)} には付けられません）`, e, `invalid type argument of '->' (have '${typeName(st)}')`);
           st = st.to;
         } else if (!isStruct(st)) {
@@ -2045,7 +2165,7 @@ class Checker {
           return ptr(t);
         }
         let t = this.rvalue(e.argument);
-        if ((op === '-' || op === '!' || op === '+') && this.ast.lang === 'cpp') {   // -v・!v（operator-()。Phase 7c）
+        if ((op === '-' || op === '!' || op === '+' || op === '*') && this.ast.lang === 'cpp') {   // -v・!v（operator-()。Phase 7c）・*it（自分で書いたイテレーターの operator*()。ADR-039）
           const oc = this.operatorCall(e, op, [e.argument]);
           if (oc) return oc;
           t = decay(e.argument.ctype);   // 型変換の演算子で数にしたとき（ADR-015）
@@ -2350,7 +2470,7 @@ class Checker {
    * ostream & を返す関数（operator<<）は、これまでどおりストリームの値
    */
   callResult(e, ret) {
-    if (isRef(ret) && !isStream(ret.to)) { e.refReturn = true; e.lvalue = true; return ret.to; }
+    if (isRef(ret) && !isStream(ret.to)) { e.refReturn = true; e.lvalue = true; if (ret.isConst) e.refConst = true; return ret.to; }
     return isRef(ret) ? ret.to : ret;
   }
 
@@ -3050,6 +3170,9 @@ class Checker {
       e.callee.fnKey = ov.key;
     }
     if (!isFunc(ft)) throw this.error(`${e.callee.name} は関数ではありません`, e, `called object '${e.callee.name}' is not a function or function pointer`);
+    if (finfo?.overloads?.length === 1 && autoRet(finfo.overloads[0].type.ret)) {   // auto の戻り値（ADR-039）：まだなら本体から決める
+      ft = e.callee.ctype = finfo.type = this.deduced(finfo.overloads[0], e).type;
+    }
     if (finfo?.overloads) {
       // C++ の関数：既定値のある引数は省ける
       const ov = finfo.overloads.length > 1 ? finfo.overloads.find(o => o.key === e.callee.fnKey) : finfo.overloads[0];
@@ -3357,4 +3480,9 @@ export function isNullConstant(e) {
 export function check(ast) {
   new Checker(ast).run();
   return ast;
+}
+
+/** auto・auto & の戻り値の型か（まだ本体から決めていない。ADR-039） */
+function autoRet(t) {
+  return t === T.auto || (isRef(t) && t.to === T.auto);
 }

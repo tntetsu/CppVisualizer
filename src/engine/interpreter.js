@@ -86,7 +86,7 @@ class CRecorder extends TrackingRecorder {
   muted = 0;
 
   enter(node, env, depth, callDepth) {
-    if (this.muted) return null;
+    if (this.muted || node.noRecord) return null;   // noRecord：コンパイラが作る式（範囲 for の __begin != __end など。ADR-039）
     return super.enter(node, env, depth, callDepth);
   }
 
@@ -482,6 +482,7 @@ function* addrOf(node, env, rt, d, cd) {
     return p;
   }
   switch (node.type) {
+    case 'RangeTemp': return rangeTemp(node, env);   // 範囲 for の隠れた変数（ADR-039）
     case 'Identifier': {
       if (node.thisField) {   // メンバー関数の中のフィールド（this->count）
         const tp = thisOf(env);
@@ -769,6 +770,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'LambdaExpression': return (yield makeClosure(node, env, rt, d, callDepth));
     case 'ConstructExpression': return (yield construct(node, env, rt, d, callDepth));
     case 'PairConvert': return convert((yield val(node.argument)), decay(node.argument.ctype), node.ctype, node.loc);   // ADR-033
+    case 'RangeTemp': return load(rangeTemp(node, env), node.ctype, node.loc);   // 範囲 for の隠れた変数（ADR-039）
     case 'Identifier': {
       if (node.thisField) return load((yield addrOf(node, env, rt, d, callDepth)), node.ctype, node.loc);   // this-> を省いたフィールド
       if (node.stream) return rt.streams[node.stream];
@@ -1868,7 +1870,12 @@ function* cppFuncCall(node, env, rt, d, cd) {
 function* forOf(node, env, rt, d, cd) {
   const t = node.right.ctype;
   let elemAt, count;
-  if (isStringType(t)) {
+  // ループの変数のスコープは 1 つ。各回の記録の中で次の値に入れ替える（記録の始まりでは前の回の値が見える。gdb と同じ）
+  const lenv = new CScope(env, 'block');
+  let user = null;   // begin()・end() を書いたクラス（ADR-039）
+  if (node.rangeBegin) {
+    user = yield userRange(node, env, lenv, rt, d, cd);
+  } else if (isStringType(t)) {
     const tok = rt.recorder.enter(node.right, env, d, cd);
     const s = node.right.lvalue ? locate((yield addrOf(node.right, env, rt, d, cd)), T.string, node.right.loc).get() : (yield rv(node.right, env, rt, d, cd));
     rt.recorder.exit(tok, s);
@@ -1892,15 +1899,12 @@ function* forOf(node, env, rt, d, cd) {
   }
   const vt = node.varType, elem = node.elemType, name = node.left.name;
   const binding = { type: 'LoopBinding', loc: node.left.loc, end: node.left.end, range: node.left.range };
-  // ループの変数のスコープは 1 つ。各回の記録の中で次の値に入れ替える（記録の始まりでは前の回の値が見える。gdb と同じ）
-  const lenv = new CScope(env, 'block');
   // 各回の前と最後に「次の要素があるか」を調べる（C の for の条件に当たる。範囲の式の所。gdb も for の行に戻って調べる）
   const check = { type: 'RangeCheck', loc: node.right.loc, end: node.right.end, range: node.right.range };
   try {
     const target = isRef(vt) ? vt.to : vt;
     // i 番目の要素の値（見せる値と、変数に置く値）
-    const bindingAt = (i) => {
-      const p = elemAt(i);
+    const bindingAt = (p) => {
       if (isRef(vt) && sameTypeOrConst(vt, elem)) return { shown: load(p, elem, node.left.loc), bound: { __type__: 'CRef', ptr: p, to: vt.to } };
       const shown = convert(load(p, elem, node.left.loc), elem, target, node.left.loc);
       if (!isRef(vt)) return { shown, bound: shown };
@@ -1917,8 +1921,7 @@ function* forOf(node, env, rt, d, cd) {
     };
     // 構造化束縛（for (auto &[k, v] : m)。ADR-029）：要素の中の場所を名前ごとに。auto & なら参照、auto なら写し
     const parts = node.bindParts;
-    const bindAll = (i) => {
-      const p = elemAt(i);
+    const bindAll = (p) => {
       const shown = load(p, elem, node.left.loc);
       const set = () => parts.forEach((part, j) => {
         const mp = part.field ? makePtr(p.base, p.offset + part.field.offset, part.type) : makePtr(p.base, p.offset + part.index * Math.max(part.type.size, 1), part.type);
@@ -1928,12 +1931,17 @@ function* forOf(node, env, rt, d, cd) {
       return { shown, set };
     };
     for (let i = 0; ; i++) {
-      if (!rt.recorder.record(check, lenv, d, cd, () => i < count())) break;
+      if (user) {
+        // begin()・end() のクラス：for の行で ++__begin（2 回目から）と __begin != __end を評価する（operator++・operator!= を呼ぶ）。
+        // 調べる記録はその間にまたがる（gdb も、本体の後に for の行に戻ってから operator++ に入る）
+        if (!(yield userRangeCheck(node, check, i, lenv, rt, d, cd))) break;
+      } else if (!rt.recorder.record(check, lenv, d, cd, () => i < count())) break;
+      const p = user ? (yield user.at()) : elemAt(i);
       if (parts) {
-        const { shown, set } = bindAll(i);
+        const { shown, set } = bindAll(p);
         rt.recorder.record(binding, lenv, d, cd, () => { set(); return shown; });
       } else {
-        const { shown, bound } = bindingAt(i);
+        const { shown, bound } = bindingAt(p);
         rt.recorder.record(binding, lenv, d, cd, () => { setVar(name, vt, bound); return shown; });
       }
       const r = yield evaluate(node.body, lenv, rt, d, cd);
@@ -1949,6 +1957,61 @@ function* forOf(node, env, rt, d, cd) {
   }
   return undefined;
 }
+/**
+ * begin()・end() を書いたクラスの範囲 for（ADR-039）。C++ の決まりどおり、auto &&__range = 範囲; auto __begin = __range.begin();
+ * auto __end = __range.end(); と読む。隠れた変数は lenv.hidden に置く（変数のビューには出さない。gdb も __for_begin などを見せない）。
+ * begin()・end()・operator!=・operator++・operator* は、利用者の関数としてフレームを作って呼ぶ
+ */
+function* userRange(node, env, lenv, rt, d, cd) {
+  const t = node.right.ctype;
+  const hidden = (lenv.hidden = new Map());
+  const tok = rt.recorder.enter(node.right, env, d, cd);
+  let rp;
+  if (node.right.lvalue) rp = yield addrOf(node.right, env, rt, d, cd);
+  else rp = makePtr((yield rv(node.right, env, rt, d, cd)), 0, t);   // 一時的なオブジェクト：ループの終わりまで残す
+  rt.recorder.exit(tok, locate(rp, t, node.right.loc).get());
+  hidden.set('range', rp);
+  // 値を入れる箱（クラスの値は、返したオブジェクトそのものを置き場にする）
+  const place = (v, type) => {
+    if (isStruct(type)) return makePtr(v, 0, type);
+    const boxType = array(type, 1);
+    const box = makeStorage(boxType, 'zero', rt.alloc.meta(boxType, 'stack', null));
+    box[0] = v;
+    return makePtr(box, 0, type);
+  };
+  hidden.set('begin', place((yield rv(node.rangeBegin, lenv, rt, d, cd)), node.rangeBegin.ctype));
+  hidden.set('end', place((yield rv(node.rangeEnd, lenv, rt, d, cd)), node.rangeEnd.ctype));
+  const deref = node.rangeDeref;
+  return {
+    // *__begin の場所（参照・ポインタの先なら、その場所。値を返す operator* なら、写した値の箱）
+    *at() {
+      if (deref.lvalue) return yield addrOf(deref, lenv, rt, d, cd);
+      return place((yield rv(deref, lenv, rt, d, cd)), deref.ctype);
+    },
+  };
+}
+
+/** 範囲 for（begin()・end() のクラス）の各回の初めの調べ：2 回目からは ++__begin、それから __begin != __end（ADR-039） */
+function* userRangeCheck(node, check, i, lenv, rt, d, cd) {
+  const tok = rt.recorder.enter(check, lenv, d, cd);
+  let more;
+  try {
+    if (i > 0) (yield rv(node.rangeInc, lenv, rt, d, cd));
+    more = truthy((yield rv(node.rangeCond, lenv, rt, d, cd)));
+  } catch (e) {
+    if (e instanceof ExitSignal || e instanceof CppThrow) rt.recorder.exit(tok, undefined);
+    throw e;
+  }
+  rt.recorder.exit(tok, more);
+  return more;
+}
+
+/** 範囲 for の隠れた変数の場所（いちばん近い範囲 for のもの） */
+function rangeTemp(node, env) {
+  for (let e = env; e; e = e.parent) if (e.hidden?.has(node.slot)) return e.hidden.get(node.slot);
+  throw new Error(`範囲 for の隠れた変数 ${node.slot} がない`);
+}
+
 const sameTypeOrConst = (vt, elem) => vt.to === elem || typeName(vt.to) === typeName(elem);
 
 // ── クラス（ADR-009 の追記 5b） ──

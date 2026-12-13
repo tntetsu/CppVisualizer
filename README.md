@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-038 -->
+<!-- 反映済み: ADR-039 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -58,13 +58,13 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 まだ使えないもの：関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、`goto`、ファイルの読み書き。
 
-**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`、範囲 `for`（構造化束縛 `for (auto &[k, v] : m)` も）、構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`）、可変長引数の関数（`<cstdarg>`）、`string`、`vector`（`emplace_back` も）、`map`、`pair`（`make_pair`・比較。`return {a, b};` のような式の中の `{ }` も）、`queue`・`stack`・`priority_queue`（`greater` も）・`set`（`operator<` を書いた構造体・比べ方の型・ラムダ式の比べ方 `decltype(cmp)` も）、イテレーター（`auto it = v.begin();`・`m.find(k)`・`v.erase(it)`。`end()` の要素を使う・使えなくなったイテレーターを使うのは未定義動作として止める）、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`・`find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`、`<iterator>` の `distance`・`next`・`prev`・`advance`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj` など）、例外（`try`／`catch`／`throw` と標準の例外）。
+**C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`（関数の戻り値の `auto` も）、範囲 `for`（構造化束縛 `for (auto &[k, v] : m)` も。`begin()`・`end()` を書いた自分のクラスも回せる）、構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`）、可変長引数の関数（`<cstdarg>`）、`string`、`vector`（`emplace_back` も）、`map`、`pair`（`make_pair`・比較。`return {a, b};` のような式の中の `{ }` も）、`queue`・`stack`・`priority_queue`（`greater` も）・`set`（`operator<` を書いた構造体・比べ方の型・ラムダ式の比べ方 `decltype(cmp)` も）、イテレーター（`auto it = v.begin();`・`m.find(k)`・`v.erase(it)`。`end()` の要素を使う・使えなくなったイテレーターを使うのは未定義動作として止める）、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`・`find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`、`<iterator>` の `distance`・`next`・`prev`・`advance`、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ・クラスの中のクラス・`using iterator = int *;`）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj`・イテレーターの `*it`・`it->x` など）、例外（`try`／`catch`／`throw` と標準の例外）。
 
 参照を返す関数（`int &first(…)`・`Vec &operator+=`・`operator[]`・`operator=`・`++`）、関数オブジェクト（`operator()` を書いたクラス。`sort` の比べ方にも渡せる）、型変換の演算子（`operator int()`・`explicit operator bool()`）、static のメンバー（`static int count;`・`Counter::total()`）、キャストの `int(x)`・`static_cast<int>(x)` も使えます。
 
 テンプレート（`template <typename T>`）：関数テンプレート（`maxOf(3, 5)` のように引数から型を決める・`maxOf<double>(…)` と書く）と、クラステンプレート（`Stack<int>`。メンバー関数はクラスの中で定義）が使えます。コールスタックには `maxOf<int>` のように決まった型が付き、変数は実際の型（`int a`）で表示します。
 
-まだ使えないもの：多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、逆向きのイテレーター（`rbegin`）・条件の関数を渡すアルゴリズム（`find_if`）、`deque`・`unordered_map` などほかのコンテナ。
+まだ使えないもの：多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、逆向きのイテレーター（`rbegin`）・条件の関数を渡すアルゴリズム（`find_if`）・ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`、クラスの中の `enum`、`deque`・`unordered_map` などほかのコンテナ。
 
 ## ライブラリとして使う（c-interpreter・cpp-interpreter）
 

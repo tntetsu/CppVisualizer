@@ -55,6 +55,10 @@
     {
       "code": "throw new CRuntimeError('unsupported', `${A} のメソッド ${name} は、まだ対応していません`, node.loc, `std::${A}::${name} is not supported yet`);",
       "why": "静的な検査（adapterMethod）が通したメソッドは、上の case ですべて扱っている（守りの行。ADR-034）"
+    },
+    {
+      "code": "throw new Error(`範囲 for の隠れた変数 ${node.slot} がない`);",
+      "why": "RangeTemp は check.js の userRange が範囲 for の中にだけ作り、その範囲 for の userRange が先に隠れた変数を置く（守りの行。ADR-039）"
     }
   ],
   "src/engine/memory.js": [
