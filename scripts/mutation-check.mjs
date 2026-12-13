@@ -477,6 +477,26 @@ const MUTATIONS = [
   { name: 'size_t：string::npos の値を size_t の最大より 1 小さくする', file: 'src/engine/parse.js',
     from: '{ value: 18446744073709551615n, raw:', to: '{ value: 18446744073709551614n, raw:', test: 'tests/oracle.test.js' },
 
+  // multiset（ADR-042）
+  { name: 'multiset：同じ値を、同じ値の前に入れる', file: 'src/engine/interpreter.js',
+    from: '  while (lo < hi) { const mid = (lo + hi) >> 1; if (!lt(x, v[mid])) lo = mid + 1; else hi = mid; }\n  return lo;', to: '  while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }\n  return lo;', test: 'tests/ub.test.js' },
+  { name: 'multiset：自分で書いた比べ方で、同じ値なら左へ進む', file: 'src/engine/interpreter.js',
+    from: '      while (n) { y = n; n = lt(k, at(n)) ? n.left : n.right; }', to: '      while (n) { y = n; n = !lt(at(n), k) ? n.left : n.right; }', test: 'tests/adr-examples.test.js' },
+  { name: 'multiset：erase(x) で同じ値を 1 つだけ消す', file: 'src/engine/interpreter.js',
+    from: '        if (name === \'erase\' && hi > lo) { v.splice(lo, hi - lo); spliceIds(v, lo, hi - lo); noteHeapWrite(); }', to: '        if (name === \'erase\' && hi > lo) { v.splice(lo, 1); spliceIds(v, lo, 1); noteHeapWrite(); }', test: 'tests/oracle.test.js' },
+  { name: 'multiset：count を、あれば 1 にする', file: 'src/engine/interpreter.js',
+    from: '        return BigInt(hi - lo);', to: '        return BigInt(Math.min(hi - lo, 1));', test: 'tests/oracle.test.js' },
+  { name: 'multiset：insert で印を足さない（イテレーターが別の要素を指す）', file: 'src/engine/interpreter.js',
+    from: '        v.splice(i, 0, x);\n        spliceIds(v, i, 0, 1);', to: '        v.splice(i, 0, x);', test: 'tests/adr-examples.test.js' },
+  { name: 'multiset：erase(it) で印を外さない', file: 'src/engine/interpreter.js',
+    from: '  spliceIds(items, k, 1);   // multiset（ADR-042）', to: '', test: 'tests/ub.test.js' },
+  { name: 'multiset：イテレーターを印でなく値で見分ける', file: 'src/engine/iterators.js',
+    from: '  if (isCppMap(cont) || !cont.__ids) return itemsOf(cont);', to: '  return itemsOf(cont);', test: 'tests/ub.test.js' },
+  { name: 'multiset：記録の写しに印を写さない', file: 'src/engine/iterators.js',
+    from: '  if (src.__ids) setIds(dst, src.__ids.map(x => clone(x)));', to: '', test: 'tests/line-state.test.js' },
+  { name: 'multiset：set と multiset を同じ型と見る', file: 'src/engine/types.js',
+    from: ' && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi;', to: ' && (a.cmp ?? null) === (b.cmp ?? null);', test: 'tests/compile-errors.test.js' },
+
   // C の可変長引数（ADR-031。台帳 XR-052）
   { name: '可変長引数：渡した数より多く va_arg で読んでも止めない', file: 'src/engine/interpreter.js',
     from: '      if (i >= box.length) {', to: '      if (false) {', test: 'tests/ub.test.js' },

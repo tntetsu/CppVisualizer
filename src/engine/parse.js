@@ -76,7 +76,7 @@ export const CPP_HEADERS = {
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 /** C++ の標準ライブラリのテンプレート（vector<int>。ADR-009 の追記 5c） */
-const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）
+const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）
 /** 型引数の中だけで使える比べ方の型（priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>。ADR-034） */
 const CMP_TEMPLATES = new Set(['less', 'greater']);
 
@@ -113,10 +113,10 @@ function stdTemplate(name, args, err, constFirst = false) {
       if (args.length > 1) throw err(`${name} の 2 つ目の型引数（中の入れ物の型）`, `the container type of std::${name}`, true);
       count(1);
       return adapterType(name, args[0]);
-    case 'set':
-      if (args.length > 2) throw err('set の 3 つ目の型引数', 'the allocator type of std::set', true);
+    case 'set': case 'multiset':   // multiset（ADR-042）は set と同じ形に multi の印
+      if (args.length > 2) throw err(`${name} の 3 つ目の型引数`, `the allocator type of std::${name}`, true);
       if (!args.length) count(1);
-      return adapterType('set', args[0], args[1] ? cmpOf(args[1], 1) : 'less');
+      return adapterType('set', args[0], args[1] ? cmpOf(args[1], 1) : 'less', name === 'multiset');
     case 'priority_queue':
       if (args.length > 3 || !args.length) throw err('priority_queue の < > の中には型を 1 つから 3 つ書きます', `wrong number of template arguments (${args.length}, should be at least 1)`);
       if (args[1] && !(args[1].kind === 'vector' && !args[1].adapter && sameType(args[1].of, args[0]))) {

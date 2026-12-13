@@ -62,7 +62,7 @@ function iterView(v, literal) {
     return { text: `→${name}[${literal(v.item.fields.first)}]`, ptr: makePtr(cont, it.index * pt.size, pt) };
   }
   const et = cont.__c.ctype.of;
-  return { text: `→${name}{${literal(v.item)}}`, ptr: makePtr(cont, it.index * Math.max(et.size, 1), et) };
+  return { text: `→${name}{${literal(cont[it.index])}}`, ptr: makePtr(cont, it.index * Math.max(et.size, 1), et) };
 }
 
 /**

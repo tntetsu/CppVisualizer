@@ -92,19 +92,22 @@ export const isVector = (t) => t?.kind === 'vector';
 export const ADAPTERS = { queue: 80, stack: 80, priority_queue: 32, set: 48 };
 const adapterCache = new Map();
 const unorderedSetCache = new Map();
-export function adapterType(adapter, of, cmp = 'less') {
+const multisetCache = new Map();
+export function adapterType(adapter, of, cmp = 'less', multi = false) {
   // cmp は 'less'・'greater' か、自分で書いた比べ方の型（operator() を持つ構造体。ADR-036）。鍵は値そのもの
   if (cmp === 'hash') {   // unordered_set<T>（ADR-040）：set と同じ種類（adapter は 'set'）に unordered の印。比べ方はない。大きさは libstdc++ と同じ 56
     let u = unorderedSetCache.get(of);
     if (!u) unorderedSetCache.set(of, (u = Object.freeze(new CType('vector', { of, adapter: 'set', cmp: null, unordered: true, size: 56, align: 8 }))));
     return u;
   }
-  let byCmp = adapterCache.get(adapter);
-  if (!byCmp) adapterCache.set(adapter, (byCmp = new Map()));
+  // multiset<T>（ADR-042）：set と同じ種類（adapter は 'set'）に multi の印。同じ値を何度でも入れられる。大きさは set と同じ 48
+  const cache = multi ? multisetCache : adapterCache;
+  let byCmp = cache.get(adapter);
+  if (!byCmp) cache.set(adapter, (byCmp = new Map()));
   let m = byCmp.get(cmp);
   if (!m) byCmp.set(cmp, (m = new Map()));
   let t = m.get(of);
-  if (!t) m.set(of, (t = Object.freeze(new CType('vector', { of, adapter, cmp: adapter === 'priority_queue' || adapter === 'set' ? cmp : null, size: ADAPTERS[adapter], align: 8 }))));
+  if (!t) m.set(of, (t = Object.freeze(new CType('vector', { of, adapter, cmp: adapter === 'priority_queue' || adapter === 'set' ? cmp : null, ...(multi ? { multi: true } : {}), size: ADAPTERS[adapter], align: 8 }))));
   return t;
 }
 /** 比べ方が自分で書いたもの（要素の型の operator<・operator> か、比べ方の型の operator()）か。set は赤黒木の形を本物と同じに持つ（ADR-036） */
@@ -129,7 +132,8 @@ function adapterName(t) {
   if (t.unordered) return `unordered_set<${of}>`;   // ADR-040
   const cmp = !t.cmp ? null : typeof t.cmp === 'string' ? `${t.cmp}<${of}>` : typeName(t.cmp);   // 自分で書いた比べ方の型はその名前（ADR-036）
   if (t.adapter === 'priority_queue') return t.cmp === 'less' ? `priority_queue<${of}>` : `priority_queue<${of}, vector<${of}>, ${cmp}>`;
-  if (t.adapter === 'set') return t.cmp === 'less' ? `set<${of}>` : `set<${of}, ${cmp}>`;
+  const sn = t.multi ? 'multiset' : 'set';   // multiset（ADR-042）
+  if (t.adapter === 'set') return t.cmp === 'less' ? `${sn}<${of}>` : `${sn}<${of}, ${cmp}>`;
   return `${t.adapter}<${of}>`;
 }
 const mapCache = new Map();
@@ -402,7 +406,7 @@ export function sameType(a, b) {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'ptr') return sameType(a.to, b.to);
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
-  if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null);
+  if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi;
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val) && !!a.unordered === !!b.unordered;
   if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ

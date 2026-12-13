@@ -35,7 +35,7 @@ function iterRepr(it, v, show) {
   if (it.end) return `${name}.end()`;
   if (it.erased) return `${name}.?`;
   if (!it.node) return `→${name}[${it.index}]`;
-  return isCppMap(it.cont) ? `→${name}[${show(v.item.fields.first)}]` : `→${name}{${show(v.item)}}`;
+  return isCppMap(it.cont) ? `→${name}[${show(v.item.fields.first)}]` : `→${name}{${show(v.cont[it.index])}}`;
 }
 
 /** 見せかけのアドレス（ADR-002。本物のアドレスとは違うが、実行のたびに同じ） */

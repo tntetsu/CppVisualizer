@@ -137,6 +137,9 @@ const cppCases = [
   ['unordered_map の find が見つけなかったときの end() の ->（ADR-040）', cpp('    unordered_map<int, int> m;\n    cout << m.find(5)->second << endl;', '#include <unordered_map>'), 'out-of-bounds', 7],
   ['別々の unordered_set のイテレーターを比べる（ADR-040）', cpp('    unordered_set<int> a = {1}, b = {1};\n    if (a.begin() == b.begin()) cout << 1 << endl;', '#include <unordered_set>'), 'pointer', 7],
   ['unordered_set のイテレーターを prev で後ろへ動かす（ADR-040）', cpp('    unordered_set<int> s = {1, 2};\n    auto it = prev(s.end());', '#include <unordered_set>\n#include <iterator>'), 'out-of-bounds', 8, /前にしか進めない/],
+  // multiset（ADR-042）：同じ値が並んでも、消した要素のイテレーターだけが使えなくなる
+  ['erase(it) で消した multiset の要素のイテレーター（ADR-042）', cpp('    multiset<int> s = {2, 2, 2};\n    auto it = next(s.begin());\n    s.erase(it);\n    cout << *it << endl;', '#include <set>\n#include <iterator>'), 'dangling', 10, /erase/],
+  ['erase(x) で同じ値をすべて消した multiset のイテレーター（ADR-042）', cpp('    multiset<int> s = {1, 2, 2};\n    auto it = prev(s.end());\n    s.erase(2);\n    cout << *it << endl;', '#include <set>\n#include <iterator>'), 'dangling', 10, /erase/],
 ];
 for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {
@@ -226,4 +229,14 @@ test('捕まえられなかった例外：g++ と同じ terminate の文面（AD
   try { runC(cpp('    throw runtime_error("boom");', '#include <stdexcept>'), { lang: 'cpp' }); } catch (e) { err = e; }
   assert.equal(err.cause.english, "terminate called after throwing an instance of 'std::runtime_error'\n  what():  boom");
   assert.match(err.message, /例外（std::runtime_error）が投げられましたが、どの catch でも捕まえられませんでした（what\(\): boom）/);
+});
+
+test('ADR-042：multiset で 1 つを erase(it) しても、同じ値のほかの要素のイテレーターは使える（本物と同じ）', () => {
+  const src = cpp('    multiset<int> s = {2, 2, 2};\n    auto it = s.begin();\n    auto jt = next(it);\n    s.erase(it);\n    cout << *jt << " " << distance(s.begin(), jt) << endl;', '#include <set>\n#include <iterator>');
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), '2 0\n');
+});
+
+test('ADR-042：multiset の insert が返すイテレーターは、同じ値の後ろに入れた要素を指す（g++ と同じ 2）', () => {
+  const src = cpp('    multiset<int> s = {2, 2};\n    auto it = s.insert(2);\n    cout << distance(s.begin(), it) << endl;', '#include <set>\n#include <iterator>');
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), '2\n');
 });

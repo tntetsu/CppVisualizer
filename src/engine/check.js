@@ -2511,6 +2511,9 @@ class Checker {
   deduceAuto(d) {
     if (!d.init || d.init.initList) throw this.error(`auto の変数 ${d.id.name} には、型を決める初期化子が要ります`, d, `declaration of 'auto ${d.id.name}' has no initializer`);
     const t = this.expr(d.init);
+    if (d.init.adapterMethod === 'insert' && t === T.void) {   // auto r = s.insert(x);（set の insert の戻り値はまだ。ADR-042 で見つけた）
+      throw this.unsupportedError('set の insert の戻り値（入ったかどうかは、入れる前に s.count(x) で調べます）', d.init, "the return value of std::set::insert");
+    }
     const fnRef = d.init.type === 'UnaryExpression' && d.init.operator === '&' ? d.init.argument : d.init;
     if (fnRef.overloadSet) throw this.error(`多重定義した関数 ${fnRef.name} は、auto では型が決まりません（関数へのポインタの型を書きます）`, d.init, `unable to deduce 'auto' from '${this.sourceOf(d.init)}'`);
     d.ctype = isRef(d.ctype) ? ref(t, d.ctype.isConst) : isIter(t) ? iterType(t.cont, t.isConst) : decay(t);   // auto は名前を落とす（g++ の文面。ADR-038）
@@ -2617,7 +2620,7 @@ class Checker {
       stack: { push: [[elem], T.void], pop: [[], T.void], top: [[], elem, true] },
       priority_queue: { push: [[elem], T.void], pop: [[], T.void], top: [[], elem, true] },   // top は const の参照（readOnly）
       set: {
-        insert: [[elem], T.void], erase: [[elem], T.ulong], count: [[elem], T.ulong], clear: [[], T.void],
+        insert: [[elem], t.multi ? iterType(t, false, true) : T.void], erase: [[elem], T.ulong], count: [[elem], T.ulong], clear: [[], T.void],   // multiset の insert は入れた要素のイテレーター（ADR-042）
         // イテレーター（ADR-038）：set のイテレーターの指す要素はいつも const
         begin: [[], iterType(t, !!this.readOnly(e.callee.object), true)], end: [[], iterType(t, !!this.readOnly(e.callee.object), true)],
         cbegin: [[], iterType(t, true, true)], cend: [[], iterType(t, true, true)],
@@ -2649,14 +2652,15 @@ class Checker {
       if (real.includes(name)) {
         const hint = A === 'set' && ['find', 'lower_bound', 'upper_bound', 'equal_range'].includes(name) ? '（あるかどうかは s.count(x) で調べます）'
           : A === 'set' && /begin|end/.test(name) ? '（要素は範囲 for で順に読みます）' : '';
-        throw this.unsupportedError(`${A} のメソッド ${name}${hint}`, e, `the std::${A} member function '${name}'`);
+        const An = t.multi ? 'multiset' : A;   // ADR-042
+        throw this.unsupportedError(`${An} のメソッド ${name}${hint}`, e, `the std::${An} member function '${name}'`);
       }
-      throw this.error(`${t.unordered ? 'unordered_set' : A} には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${t.unordered ? gppFull(t) : gppTypeName(t)}' has no member named '${name}'`);
+      throw this.error(`${t.unordered ? 'unordered_set' : t.multi ? 'multiset' : A} には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${t.unordered ? gppFull(t) : gppTypeName(t)}' has no member named '${name}'`);
     }
     const [params, ret, lvalue] = sig;
     if (['push', 'pop', 'insert', 'erase', 'clear', 'reserve', 'rehash'].includes(name) && this.readOnly(e.callee.object)) {   // ADR-025
       if (A === 'set' && (name === 'insert' || name === 'erase')) {   // set の insert・erase は多重定義があるので、g++ は合うものがない、と書く
-        throw this.error(`${this.sourceOf(e.callee.object)} は const の set なので、中身を書き換える ${name} は使えません`, e,
+        throw this.error(`${this.sourceOf(e.callee.object)} は const の ${t.multi ? 'multiset' : 'set'} なので、中身を書き換える ${name} は使えません`, e,
           `no matching function for call to '${gppTypeName(t)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')}) const'`);
       }
       throw this.discardsError(e.callee.object, name, e);
@@ -3483,7 +3487,8 @@ function gppAdapter(t, name) {
   if (t.unordered) return close(`std::unordered_set<${of}`);   // ADR-040
   const cmp = !t.cmp ? null : typeof t.cmp === 'string' ? close(`std::${t.cmp}<${of}`) : name(t.cmp);   // 自分で書いた比べ方の型（ADR-036）
   if (t.adapter === 'priority_queue' && t.cmp !== 'less') return close(`std::priority_queue<${of}, ${close(`std::vector<${of}`)}, ${cmp}`);
-  if (t.adapter === 'set' && t.cmp !== 'less') return close(`std::set<${of}, ${cmp}`);
+  if (t.adapter === 'set' && t.cmp !== 'less') return close(`std::${t.multi ? 'multiset' : 'set'}<${of}, ${cmp}`);
+  if (t.multi) return close(`std::multiset<${of}`);   // ADR-042
   return close(`std::${t.adapter}<${of}`);
 }
 

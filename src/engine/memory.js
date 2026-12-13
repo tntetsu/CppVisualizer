@@ -161,6 +161,7 @@ export function assignAggregate(dst, src) {
     dst.length = 0;
     dst.push(...items);
     if (src.__rb) attachTree(dst, cloneTree(src.__rb, dst)); else if (dst.__rb) dst.__rb = null;   // set の木の形（ADR-036）
+    if (dst.__ids) dst.__ids = null;   // multiset：代入の前のイテレーターは使えない（印を捨てる。ADR-042）
     if (src.__cmp) attachComparator(dst, src.__cmp);   // 比べ方のラムダ式（ADR-037）
     copyHt(dst, src);   // unordered_set のバケツの数（ADR-040）
     return;

@@ -25,7 +25,7 @@ export function srepr(v, depth = 0, as = null) {
   if (v?.__type__ === 'CNodeIter') {
     const items = v.cont.__type__ === 'CppMap' ? v.cont.items : v.cont;
     if (v.item?.__type__ === 'CEnd' && v.cont.__c?.ctype?.unordered) return '<it+end>';   // unordered の end()（gdb の側も同じ。ADR-040）
-    const i = v.item?.__type__ === 'CEnd' ? items.length : items.indexOf(v.item);
+    const i = v.item?.__type__ === 'CEnd' ? items.length : (v.cont.__ids ?? items).indexOf(v.item);   // multiset は要素ごとの印で見分ける（ADR-042）
     return i < 0 ? '<it?>' : `<it+${i}>`;
   }
   if (isPtr(v)) return '<ptr>';

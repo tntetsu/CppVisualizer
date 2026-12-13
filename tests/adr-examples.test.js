@@ -2137,3 +2137,65 @@ test('ADR-041 例 3：ヘッダーが足りないときは、本物と同じ文�
   assert.match(e.message, /<stddef\.h> を #include します/);
   assert.equal(cppError('#include <iostream>\nint main() {\n    std::int32_t x = 1;\n    return x;\n}\n').gcc, "'int32_t' is not a member of 'std'");
 });
+
+// ── ADR-042：multiset（同じ値の並び・イテレーターが本物と同じ） ──
+const msEx1 = `#include <iostream>
+#include <set>
+#include <iterator>
+using namespace std;
+int main() {
+    multiset<int> scores = {70, 85, 70, 92, 85, 70};
+    scores.insert(85);
+    cout << scores.size() << " " << scores.count(70) << " " << scores.count(85) << endl;
+    auto it = scores.find(85);
+    auto jt = scores.insert(70);
+    cout << *it << " " << distance(scores.begin(), it) << " " << distance(scores.begin(), jt) << endl;
+    cout << *jt << " ";
+    scores.erase(it);
+    cout << scores.count(85) << endl;
+    size_t removed = scores.erase(70);
+    cout << removed << " " << scores.size() << endl;
+    for (int x : scores) {
+        cout << x << " ";
+    }
+    cout << endl;
+    return 0;
+}
+`;
+
+test('ADR-042 例 1：multiset は同じ値も並べ、erase(it) は 1 つだけ、erase(x) はすべて消す（g++ と同じ）', () => {
+  assert.equal(cppOut(msEx1), '7 3 3\n85 4 3\n70 2\n4 3\n85 85 92 \n');
+});
+
+test('ADR-042 例 2：変数のビューの型は multiset<int>。erase(it) で消した要素のイテレーターを使うと止め、同じ値のほかの要素のイテレーターは使える', () => {
+  const trace = new CDebugger(msEx1, { lang: 'cpp' }).trace;
+  const last = trace.filter(e => e.callStack.length === 1).at(-1);
+  assert.equal(last.callStack[0].varTypes.scores, 'multiset<int>');
+  const e = cppError('#include <set>\n#include <iterator>\nusing namespace std;\nint main() {\n    multiset<int> s = {2, 2, 2};\n    auto it = s.begin();\n    auto jt = next(it);\n    s.erase(it);\n    int a = *jt;\n    return *it + a;\n}\n');
+  assert.equal(e.cause?.loc?.line ?? e.line, 10);
+  assert.match(e.message, /erase で消した/);
+});
+
+test('ADR-042 例 3：operator< の構造体の multiset は、比べ方で同じ要素を入れた順に並べる（g++ と同じ）', () => {
+  const src = `#include <iostream>
+#include <set>
+#include <string>
+using namespace std;
+struct Job {
+    int prio;
+    string name;
+    bool operator<(const Job &o) const { return prio < o.prio; }
+};
+int main() {
+    multiset<Job> jobs;
+    jobs.insert({2, "write"});
+    jobs.insert({1, "read"});
+    jobs.insert({2, "test"});
+    jobs.insert({1, "plan"});
+    for (const Job &j : jobs) cout << j.prio << j.name << " ";
+    cout << endl;
+    return 0;
+}
+`;
+  assert.equal(cppOut(src), '1read 1plan 2write 2test \n');
+});

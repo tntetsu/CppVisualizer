@@ -11,7 +11,7 @@ import {
   T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
   isPair, userOrdered, isIter, isRandomIter,
 } from './types.js';
-import { makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex } from './iterators.js';
+import { makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
 import { htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
@@ -34,6 +34,8 @@ export const MAX_CALL_DEPTH = 3000;
 function cCloneHook(val, clone, seen) {
   // std::string（ADR-009 の追記 5a）：その時点の中身。同じ string を指す値（set<string> のイテレーターの要素。ADR-038）は同じ写しに
   if (isCppString(val)) { const c = val.copy(); seen.set(val, c); return c; }
+  // multiset の要素を見分ける印（ADR-042）：同じ印は同じ写しに（イテレーターの item と、並びの印の写しが同じ物になるように）
+  if (val?.__type__ === 'CNodeId') { const c = { __type__: 'CNodeId' }; seen.set(val, c); return c; }
   if (isCppMap(val)) {   // std::map：要素（pair）を写す。同じ map を指す値は同じ写しに
     const c = { __type__: 'CppMap', __c: { ...val.__c }, items: [] };
     seen.set(val, c);
@@ -52,6 +54,7 @@ function cCloneHook(val, clone, seen) {
     seen.set(val, c);
     for (const x of val) c.push(clone(x));
     c.__c = { ...val.__c };
+    cloneIds(val, c, clone);   // multiset のイテレーターが要素を見分ける印（ADR-042）
     return c;
   }
   return undefined;
@@ -1172,12 +1175,37 @@ function setInsert(v, x, t, loc) {
     v.splice(htInsertIndex(v, v, (y) => y, x, t.of), 0, x);
     return true;
   }
+  if (t.multi) {   // multiset（ADR-042）
+    const i = multiInsertIndex(v, x, t, loc);
+    v.splice(i, 0, x);
+    spliceIds(v, i, 0, 1);
+    return true;
+  }
   const lt = elemLess(t, loc);
   let lo = 0, hi = v.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }
   if (lo < v.length && !lt(x, v[lo])) return false;
   v.splice(lo, 0, x);
   return true;
+}
+
+/** multiset に x を入れる位置：同じ値の後ろ（_M_insert_equal は、同じ値なら右へ進む。ADR-042） */
+function multiInsertIndex(v, x, t, loc) {
+  const lt = elemLess(t, loc);
+  let lo = 0, hi = v.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (!lt(x, v[mid])) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** set・multiset の中の x と同じ値の範囲 [lo, hi)（multiset の erase・count。ADR-042） */
+function setRange(v, x, t, loc) {
+  const lt = elemLess(t, loc);
+  let lo = 0, hi = v.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (lt(v[mid], x)) lo = mid + 1; else hi = mid; }
+  let end = lo;
+  hi = v.length;
+  while (end < hi) { const mid = (end + hi) >> 1; if (!lt(x, v[mid])) end = mid + 1; else hi = mid; }
+  return [lo, end];
 }
 
 /** set の中の x の位置（なければ -1） */
@@ -1256,6 +1284,7 @@ function setSync(v, tree) {
   const ns = inorder(tree);
   v.length = 0;
   ns.forEach((n, i) => { n.idx = i; v.push(n.val); });
+  if (v.__ids) ensureIds(v, ns.map(n => (n.id ??= { __type__: 'CNodeId' })));   // multiset のイテレーターは木の節の印で要素を見分ける（ADR-042）
   noteHeapWrite();
 }
 
@@ -1263,11 +1292,27 @@ function setSync(v, tree) {
  * 自分で書いた比べ方の set に x を入れる（ADR-036。bits/stl_tree.h の _M_get_insert_unique_pos と _M_insert_。
  * atEnd：end() を手がかりに入れる（{ } と範囲から作るとき。_M_get_insert_hint_unique_pos）。同じ値がもうあれば入れない
  */
-function setInsertUser(v, t, x, lt, rt, atEnd) {
+function setInsertUser(v, t, x, lt, rt, atEnd) {   // 入れたら入れた節（setSync のあとの idx が並びの位置）、入れなければ false
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
   const k = boxPlace(x, et, rt);
   let p;
+  if (t.multi) {   // multiset（ADR-042）：_M_get_insert_equal_pos（同じ値なら右へ）。end() の手がかりは _M_get_insert_hint_equal_pos
+    pos: {
+      if (atEnd && v.length > 0) {
+        const r = rightmost(tree);
+        if (!lt(k, at(r))) { p = r; break pos; }
+      }
+      let n = tree.root, y = null;
+      while (n) { y = n; n = lt(k, at(n)) ? n.left : n.right; }
+      p = y;
+    }
+    const insertLeft = p === null || lt(k, at(p));
+    const node = { val: x, idx: -1 };
+    insertAndRebalance(tree, insertLeft, node, p);
+    setSync(v, tree);
+    return node;
+  }
   pos: {
     if (atEnd && v.length > 0) {
       const r = rightmost(tree);
@@ -1291,6 +1336,17 @@ function setInsertUser(v, t, x, lt, rt, atEnd) {
 
 /** 自分で書いた比べ方の set の erase(x)（equal_range で範囲を探して外す。消した数を返す。ADR-036） */
 function setEraseUser(v, t, x, lt, rt) {
+  const tree = setTree(v);
+  const [first, last] = equalRangeUser(v, t, x, lt, rt);
+  const before = v.length;
+  if (first === leftmost(tree) && last === null) attachTree(v, newTree());   // _M_erase_aux：全部なら clear()
+  else for (let z = first; z !== last;) { const nz = next(z); eraseAndRebalance(tree, z); z = nz; }
+  setSync(v, v.__rb);
+  return BigInt(before - v.length);
+}
+
+/** 自分で書いた比べ方の set・multiset の equal_range（bits/stl_tree.h のとおりに比べ方を呼ぶ）：[最初の節, 終わりの節（null は end()）] */
+function equalRangeUser(v, t, x, lt, rt) {
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
   const k = boxPlace(x, et, rt);
@@ -1312,15 +1368,17 @@ function setEraseUser(v, t, x, lt, rt) {
     }
   }
   if (!found) first = last = y;
-  const before = v.length;
-  if (first === leftmost(tree) && last === null) attachTree(v, newTree());   // _M_erase_aux：全部なら clear()
-  else for (let z = first; z !== last;) { const nz = next(z); eraseAndRebalance(tree, z); z = nz; }
-  setSync(v, v.__rb);
-  return BigInt(before - v.length);
+  return [first, last];
 }
 
 /** 自分で書いた比べ方の set の count(x)（find：_M_lower_bound のあと、もう 1 度比べる。ADR-036） */
 function setCountUser(v, t, x, lt, rt) {
+  if (t.multi) {   // multiset（ADR-042）：equal_range の範囲の数（_Rb_tree::count）
+    const [first, last] = equalRangeUser(v, t, x, lt, rt);
+    let c = 0n;
+    for (let z = first; z !== last; z = next(z)) c++;
+    return c;
+  }
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
   const k = boxPlace(x, et, rt);
@@ -1345,6 +1403,11 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
   const empty = () => new CRuntimeError('out-of-bounds', `空の ${A} の ${name} を使おうとしました（使う前に empty() で確かめます）`, node.loc, `${name}() called on empty std::${A}`);
   // 自分で書いた比べ方（ADR-036）：本物と同じ順に呼ぶ。priority_queue のヒープの手順・set の木の手順に渡す
   const lt = node.userCompare ? userLess(node.userCompare, t, rt, d, cd, node.loc, v) : null;
+  // multiset：同じ値が並ぶので、イテレーターは要素ごとの印で見分ける（自分で書いた比べ方なら木の節。ADR-042）
+  if (t.multi && !v.__ids) {
+    if (lt) ensureIds(v, inorder(setTree(v)).map(n => (n.id ??= { __type__: 'CNodeId' }))); else ensureIds(v);
+    noteHeapWrite();   // 印を付けたのも書き換え（記録の写しを作り直す）
+  }
   const pqOps = () => (lt ? userHeapOps(v, t, lt, rt) : heapOps(v, elemLess(t, node.loc)));
   switch (name) {
     case 'size': return BigInt(v.length);
@@ -1370,6 +1433,14 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
       return elemAt(name === 'front' || A === 'priority_queue' ? 0 : v.length - 1);   // priority_queue の top は先頭（const。静的な検査が書き換えを止める）
     case 'insert': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
+      if (t.multi) {   // multiset（ADR-042）：入れた要素のイテレーターを返す
+        if (lt) return makeNodeIter(v, setInsertUser(v, t, x, lt, rt, false).idx);
+        const i = multiInsertIndex(v, x, t, node.loc);
+        v.splice(i, 0, x);
+        spliceIds(v, i, 0, 1);
+        noteHeapWrite();
+        return makeNodeIter(v, i);
+      }
       if (lt) setInsertUser(v, t, x, lt, rt, false);
       else if (setInsert(v, x, t, node.loc)) noteHeapWrite();
       return undefined;
@@ -1377,11 +1448,16 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
     case 'erase': case 'count': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
       if (lt) return name === 'erase' ? setEraseUser(v, t, x, lt, rt) : setCountUser(v, t, x, lt, rt);
+      if (t.multi) {   // multiset（ADR-042）：同じ値をすべて消す・数える
+        const [lo, hi] = setRange(v, x, t, node.loc);
+        if (name === 'erase' && hi > lo) { v.splice(lo, hi - lo); spliceIds(v, lo, hi - lo); noteHeapWrite(); }
+        return BigInt(hi - lo);
+      }
       const i = setFind(v, x, t, node.loc);
       if (name === 'erase' && i >= 0) { v.splice(i, 1); noteHeapWrite(); }
       return i >= 0 ? 1n : 0n;
     }
-    case 'clear': v.length = 0; if (v.__rb) v.__rb = newTree(); noteHeapWrite(); return undefined;
+    case 'clear': spliceIds(v, 0, v.length); v.length = 0; if (v.__rb) v.__rb = newTree(); noteHeapWrite(); return undefined;
     // ハッシュ表（unordered_set。ADR-040）
     case 'bucket_count': return BigInt(htBucketCount(v));
     case 'load_factor': return v.length / htBucketCount(v);
@@ -1457,6 +1533,7 @@ function nodeEraseCheck(cont, it, loc) {
 function eraseNode(cont, items, it, loc) {
   const k = nodeEraseCheck(cont, it, loc);
   items.splice(k, 1);
+  spliceIds(items, k, 1);   // multiset（ADR-042）
   noteHeapWrite();
   return makeNodeIter(cont, k);
 }

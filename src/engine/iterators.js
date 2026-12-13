@@ -147,9 +147,41 @@ function itemsOf(cont) {
   return isCppMap(cont) ? cont.items : cont;
 }
 
+/**
+ * イテレーターが要素を見分ける印の並び（ADR-042）。ふつうは要素そのもの（map の pair・set の値。set の値は同じものが 2 つない）。
+ * multiset は同じ値が並ぶので、要素ごとの印の並び（__ids）で見分ける。印の数が要素の数と合わないとき
+ * （印を直さずに中身を変えた）は、印を作り直す（前のイテレーターは「使えなくなった」になる。黙って別の要素を指さない）
+ */
+function idsOf(cont) {
+  if (isCppMap(cont) || !cont.__ids) return itemsOf(cont);
+  if (cont.__ids.length !== cont.length) setIds(cont, cont.map(() => ({ __type__: 'CNodeId' })));
+  return cont.__ids;
+}
+
+function setIds(cont, ids) {
+  // __c と同じく数え上げに出る（共通コアの写しの共有（ADR-018）が、前の写しと比べるときに印の並びも見るように）
+  cont.__ids = ids;
+}
+
+/** multiset の要素の並びに、見分ける印を付ける（まだなければ。ids：自分で書いた比べ方の木の節が持つ印の並び。ADR-042） */
+export function ensureIds(cont, ids = null) {
+  if (ids) { setIds(cont, ids); return; }
+  if (!cont.__ids) setIds(cont, cont.map(() => ({ __type__: 'CNodeId' })));
+}
+
+/** multiset の要素の並びを splice したときに、印の並びも同じに直す（印がなければ何もしない。ADR-042） */
+export function spliceIds(cont, i, del, add = 0) {
+  if (cont.__ids) cont.__ids.splice(i, del, ...Array.from({ length: add }, () => ({ __type__: 'CNodeId' })));
+}
+
+/** 写しに印の並びを付ける（記録の写し。clone は同じ印を同じ写しにする。ADR-042） */
+export function cloneIds(src, dst, clone) {
+  if (src.__ids) setIds(dst, src.__ids.map(x => clone(x)));
+}
+
 /** map・set のイテレーターを作る（i 番目の要素。i が要素の数なら end()） */
 export function makeNodeIter(cont, i) {
-  const xs = itemsOf(cont);
+  const xs = idsOf(cont);
   return { __type__: 'CNodeIter', cont, item: i >= xs.length ? END : xs[i], swaps: cont.__c?.swaps ?? 0, rehashes: htRehashes(cont) };
 }
 
@@ -168,7 +200,7 @@ export const isNodeIter = (v) => v?.__type__ === 'CNodeIter';
  */
 export function iterInfo(v) {
   if (isNodeIter(v)) {
-    const xs = itemsOf(v.cont);
+    const xs = idsOf(v.cont);
     // トレースの値は記録のときに写すので、end() の印は END そのものでなく写し（__type__ で見る）
     if (v.item?.__type__ === 'CEnd') return { cont: v.cont, index: xs.length, end: true, erased: false, node: true };
     const i = xs.indexOf(v.item);
@@ -184,7 +216,7 @@ export function iterInfo(v) {
 /** map・set のイテレーターの、要素の番号（end() は要素の数）。指す要素を消していたら未定義動作として止める */
 export function nodeIndex(it, loc, verb = 'dereference') {
   if (it === UNINIT) throw new CRuntimeError('uninit', '値を入れていないイテレーターを使おうとしました', loc, `attempt to ${verb} a singular iterator.`);
-  const xs = itemsOf(it.cont);
+  const xs = idsOf(it.cont);
   if ((it.swaps ?? 0) !== (it.cont.__c?.swaps ?? 0)) throw swapUnsupported(loc);
   // unordered_map・unordered_set：取ったあとにバケツを増やした（再ハッシュ）なら、すべてのイテレーターが使えなくなる（ADR-040。-D_GLIBCXX_DEBUG と同じ）
   if ((it.rehashes ?? 0) !== htRehashes(it.cont)) {
