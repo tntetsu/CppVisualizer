@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.8.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.9.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.8.js';
+import { run } from './cpp-interpreter-0.1.9.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.8.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.8.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.8.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.9.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.9.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.9.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.8'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.9'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -280,7 +280,7 @@ Trace values are the engine's internal representations, which are not promised. 
 | `std::vector` (box) | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
 | `queue`, `stack`, `priority_queue`, `set` (box; from 0.1.5) | Same shape as `vector` (`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`). `items` are in the same order as on screen (`queue` from the front, `stack` from the bottom, `priority_queue` in heap-array order, `set` in comparison order; [ADR-034](adr/ADR-034-queue-stack-set.md)) |
 | `std::map` (box) | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}` (in key order) |
-| Iterator (the value of `v.begin()` or `m.find(k)`; from the next release) | `{"type": "iterator", "class": "vector<int>::iterator", "target": box, "index": 0}`. `target` is the container it points into (a box for `vector`, `map` and `set`; `{"type": "string", …}` for `string`), `index` is the element position (`end()` is the number of elements; a `map` or `set` iterator whose element was erased has `null` and `"erased": true`). `class` always ends in `::iterator` (the value cannot tell `const_iterator` apart; the declared type is in the event's `types`). `repr` gives the same text as the screen: `→v[1]`, `→m["b"]`, `→s{4}`, `v.end()` |
+| Iterator (the value of `v.begin()` or `m.find(k)`; from 0.1.9) | `{"type": "iterator", "class": "vector<int>::iterator", "target": box, "index": 0}`. `target` is the container it points into (a box for `vector`, `map` and `set`; `{"type": "string", …}` for `string`), `index` is the element position (`end()` is the number of elements; a `map` or `set` iterator whose element was erased has `null` and `"erased": true`). `class` always ends in `::iterator` (the value cannot tell `const_iterator` apart; the declared type is in the event's `types`). `repr` gives the same text as the screen: `→v[1]`, `→m["b"]`, `→s{4}`, `v.end()` |
 | Lambda | `{"type": "lambda", "name": "lambda#1"}` |
 | Exception object | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
 | `cout`, `cin`, `endl` | `{"type": "stream", "name": "cout"}`, `{"type": "manipulator", "name": "endl"}` |
@@ -315,16 +315,16 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | Standard functions not on the supported list (see "Counting the standard library" below; 0.1.0 reported `isblank` and others as undeclared) | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | Likewise: the `float` and `long double` versions in `math.h` (`sinf`, `sqrtf`, …), `acosh`, `erf` and others | Unsupported |
 | `#include <deque>` | C++ | Headers: `<unordered_map>`, `<unordered_set>`, `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (the last four from 0.1.5) and the C++ names of the C headers (`<cstdio>` and so on) | Unsupported |
-| `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `equal_range` and `rbegin` of `set`, the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from 0.1.5 ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4). `find`, `begin`, `end`, `lower_bound`, `upper_bound` and `erase(it)` work from the next release ([ADR-038](adr/ADR-038-iterators.md)) | Unsupported |
+| `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `equal_range` and `rbegin` of `set`, the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from 0.1.5 ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4). `find`, `begin`, `end`, `lower_bound`, `upper_bound` and `erase(it)` work from 0.1.9 ([ADR-038](adr/ADR-038-iterators.md)) | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | Function pointers and comparison types with fields as the comparison of `priority_queue` and `set`, and constructing them with a comparison object (structs with `operator<` as elements and comparison types with `operator()` work; [ADR-036](adr/ADR-036-user-comparators.md). Up to 0.1.6 they are `Unsupported`. Lambdas as the comparison, `decltype(cmp)` constructed with `pq(cmp)`, work from 0.1.8; [ADR-037](adr/ADR-037-lambda-comparators.md)) | Unsupported |
 | `#include <unordered_map>` | C++ | `unordered_map` | Unsupported |
 | `#include <thread>` | C++ | Threads | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | The member function `swap` of `pair`, `get<0>(p)`, `tuple`, and `pair p(1, 2);` without `< >` ([ADR-033](adr/ADR-033-pair.md); `pair` and `make_pair` work from 0.1.4; up to 0.1.3, using `pair` on its own is `Unsupported`) | Unsupported |
 | `struct P { int x; int y; };\nP p = {1, 2};\nauto [a, b] = p;\nint main() { return a; }` | C++ | Structured binding declarations outside functions or with `static`, and `auto [a, b](p);` / `auto [a, b]{p};` (`auto [a, b] = p;` and `auto& [a, b] = p;` inside a function work; [ADR-035](adr/ADR-035-structured-binding-declarations.md). Up to 0.1.5 they are `Unsupported` inside functions too. For range-based `for`, see [ADR-029](adr/ADR-029-structured-bindings.md); in 0.1.0 they crash with an engine bug even there) | Unsupported |
-| `vector<int> v = {3, 1};\n    auto it = v.rbegin();` | C++ | Reverse iterators (`rbegin`, `rend`, `reverse_iterator`) and `insert` of a range or of `{ … }`. Storing `vector`, `string`, `map` and `set` iterators in variables works from the next release ([ADR-038](adr/ADR-038-iterators.md); `Unsupported` up to 0.1.8; with `auto`, 0.1.0 reported a type error). A `string` iterator used after characters are added is not detected as invalid | Unsupported |
+| `vector<int> v = {3, 1};\n    auto it = v.rbegin();` | C++ | Reverse iterators (`rbegin`, `rend`, `reverse_iterator`) and `insert` of a range or of `{ … }`. Storing `vector`, `string`, `map` and `set` iterators in variables works from 0.1.9 ([ADR-038](adr/ADR-038-iterators.md); `Unsupported` up to 0.1.8; with `auto`, 0.1.0 reported a type error). A `string` iterator used after characters are added is not detected as invalid | Unsupported |
 | `#include <stdexcept>\nint main() { std::out_of_range e("bad"); return 0; }` | C++ | Making an exception object as a variable (`throw out_of_range("…")` and `catch` work; 0.1.0 reported a type error) | Unsupported |
-| `vector<int> v;\n    v.shrink_to_fit();` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below; `emplace_back` works from 0.1.4; `reserve`, `capacity`, `erase`, `insert`, `begin`, `end` and others from the next release) | Unsupported |
-| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find_if(v.begin(), v.end(), [](int x) { return x > 1; }) == v.end(); }` | C++ | `<algorithm>` and `<numeric>` functions other than `sort`, `reverse`, `max`, `min`, `swap` and, from the next release, `find`, `count`, `max_element`, `min_element`, `lower_bound`, `upper_bound` and `binary_search` ([ADR-038](adr/ADR-038-iterators.md)). Forms that take a predicate or comparison (`find_if`, `max_element(…, cmp)`) are not supported yet either (0.1.0 reported `find` and others as undeclared; up to 0.1.8, `std::find_if` was reported as not a member of `std`) | Unsupported |
+| `vector<int> v;\n    v.shrink_to_fit();` | C++ | Member functions of `vector`, `string` and `map` not there yet (see "Counting the standard library" below; `emplace_back` works from 0.1.4; `reserve`, `capacity`, `erase`, `insert`, `begin`, `end` and others from 0.1.9) | Unsupported |
+| `#include <algorithm>\n#include <vector>\nint main() { std::vector<int> v = {1, 2}; return std::find_if(v.begin(), v.end(), [](int x) { return x > 1; }) == v.end(); }` | C++ | `<algorithm>` and `<numeric>` functions other than `sort`, `reverse`, `max`, `min`, `swap` and, from 0.1.9, `find`, `count`, `max_element`, `min_element`, `lower_bound`, `upper_bound` and `binary_search` ([ADR-038](adr/ADR-038-iterators.md)). Forms that take a predicate or comparison (`find_if`, `max_element(…, cmp)`) are not supported yet either (0.1.0 reported `find` and others as undeclared; up to 0.1.8, `std::find_if` was reported as not a member of `std`) | Unsupported |
 | `int x = 0;\n    auto f = [x]() mutable { return ++x; };` | C++ | `mutable` lambdas | Unsupported |
 | `struct A { int a; };\nstruct B { int b; };\nstruct D : A, B { };` | C++ | Multiple inheritance | Unsupported |
 | `template <typename... T> void f(T... xs) { }` | C++ | Variadic templates (0.1.0 said "non-type template parameters") | Unsupported |
@@ -370,7 +370,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next release | — | Iterators of `vector`, `string`, `map` and `set` can be stored in variables and used (`*it`, `it->first`, `++it`, `it + n`, `it2 - it1`, `v.erase(it)`, `v.insert(it, x)`, `m.find(k)`, `s.lower_bound(x)`, `v.reserve(n)`, `v.capacity()`, `find`, `count`, `max_element`, `min_element`, `lower_bound`, `upper_bound` and `binary_search` of `<algorithm>`, and `distance`, `next`, `prev` and `advance` of `<iterator>`; [ADR-038](adr/ADR-038-iterators.md); 0.1.8 gives `Unsupported`). Dereferencing `end()`, using an iterator invalidated by `push_back` and the like, and comparing iterators of different containers give an `UndefinedBehavior` with the `-D_GLIBCXX_DEBUG` wording (capacity grows as in libstdc++). The `iterator` value JSON gains the container it points into (`target`). `std::find_if` and the like, which were reported as not a member of `std`, now give `Unsupported` |
+| 0.1.9 | 2026-12-13 | Iterators of `vector`, `string`, `map` and `set` can be stored in variables and used (`*it`, `it->first`, `++it`, `it + n`, `it2 - it1`, `v.erase(it)`, `v.insert(it, x)`, `m.find(k)`, `s.lower_bound(x)`, `v.reserve(n)`, `v.capacity()`, `find`, `count`, `max_element`, `min_element`, `lower_bound`, `upper_bound` and `binary_search` of `<algorithm>`, and `distance`, `next`, `prev` and `advance` of `<iterator>`; [ADR-038](adr/ADR-038-iterators.md); 0.1.8 gives `Unsupported`). Dereferencing `end()`, using an iterator invalidated by `push_back` and the like, and comparing iterators of different containers give an `UndefinedBehavior` with the `-D_GLIBCXX_DEBUG` wording (capacity grows as in libstdc++). The `iterator` value JSON gains the container it points into (`target`). `std::find_if` and the like, which were reported as not a member of `std`, now give `Unsupported`. Some traces differ from 0.1.8 (outputs and the number of stops do not): `v.begin()` and the like are evaluated as values (so building a `priority_queue` or `set` from a range adds events), and pointers and references to a `vector` element now have the element as `target` and `key` |
 | 0.1.8 | 2026-12-13 | Lambdas work as the comparison of `priority_queue` and `set` (`decltype(cmp)` of `auto cmp = [](…) { … };`), constructed by passing the lambda, as in `pq(cmp)` and `s(cmp)` ([ADR-037](adr/ADR-037-lambda-comparators.md); 0.1.7 gives `Unsupported`). The lambda is called the same number of times and in the same order as the real library, and appears in the trace. The `class` of the value JSON is written as `priority_queue<int, vector<int>, decltype(cmp)>`. Constructing one without passing the lambda gives a `CompileError` with the same message as g++ |
 | 0.1.7 | 2026-12-13 | `priority_queue` and `set` accept structs with `operator<` as elements (`operator>` for `greater`) and comparison types with `operator()` ([ADR-036](adr/ADR-036-user-comparators.md); 0.1.6 gives `Unsupported`). The comparison is called the same number of times and in the same order as the real library, and appears in the trace (`set` compares along the same red-black tree as libstdc++). The `class` of the value JSON names the comparison type, as in `set<string, ByLen>`. `pq.emplace(Node{3, 5})` (one value of the same type for a struct without constructors) was a `CompileError`; fixed. `decltype` and a braced subscript (`m[{1, 2}]`) are now `Unsupported` instead of a `CompileError` (syntax error) |
 | 0.1.6 | 2026-12-13 | Structured binding declarations outside range-based `for` (`auto [q, r] = divmod(17, 5);`, `auto& [a, b] = p;`, `const auto& [k, v] = f();`, inside functions) work ([ADR-035](adr/ADR-035-structured-binding-declarations.md); 0.1.5 gives `Unsupported`). A declaration with three nested templates such as `vector<vector<pair<int, int>>>` was misread as an expression and reported as an error; fixed |
