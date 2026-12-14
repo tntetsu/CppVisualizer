@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.13.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.14.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.13.js';
+import { run } from './cpp-interpreter-0.1.14.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.13.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.13.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.13.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.14.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.14.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.14.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.13.mjs main.cpp --trace out.json   # トレース�
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.10'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.14'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -314,7 +314,7 @@ int main(void) {
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など。下の「標準ライブラリの数え上げ」） | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | 使える関数の一覧にない標準の関数（下の「標準ライブラリの数え上げ」。0.1.0 では `isblank` などが「宣言されていません」と言った） | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
-| `#include <list>` | C++ | ヘッダー：`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（この 4 つは 0.1.5 から）・`<iterator>`（0.1.9 から）・`<unordered_map>`・`<unordered_set>`（この 2 つは 0.1.11 から。[ADR-040](adr/ADR-040-unordered-containers.md)）・`<deque>`（次の版から。[ADR-043](adr/ADR-043-deque.md)） と C のヘッダーの C++ の名前（`<cstdio>` など。`<cstdint>` は 0.1.12 から） | Unsupported |
+| `#include <list>` | C++ | ヘッダー：`<list>`・`<array>`・`<numeric>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<memory>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（この 4 つは 0.1.5 から）・`<iterator>`（0.1.9 から）・`<unordered_map>`・`<unordered_set>`（この 2 つは 0.1.11 から。[ADR-040](adr/ADR-040-unordered-containers.md)）・`<deque>`（0.1.14 から。[ADR-043](adr/ADR-043-deque.md)） と C のヘッダーの C++ の名前（`<cstdio>` など。`<cstdint>` は 0.1.12 から） | Unsupported |
 | `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `set` の `equal_range`・`rbegin`・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 0.1.5 から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`）。`find`・`begin`・`end`・`lower_bound`・`upper_bound`・`erase(it)` は0.1.9 から（[ADR-038](adr/ADR-038-iterators.md)） | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | `priority_queue`・`set` の比べ方に、関数へのポインタ・フィールドのある比べ方の型を使うことと、比べ方のオブジェクトを渡して作ること（`operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型は使える。[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 までは `Unsupported`。ラムダ式の比べ方 `decltype(cmp)` を `pq(cmp)` で作ることは 0.1.8 から使える。[ADR-037](adr/ADR-037-lambda-comparators.md)） | Unsupported |
 | `unordered_set<int> s = {1, 2};\n    auto b = s.bucket(1);` | C++ | `unordered_map`・`unordered_set` の `bucket`・`bucket_size`・`max_load_factor`、`unordered_map` の `insert`・`emplace`（`map` と同じ）、自分で書いたハッシュの型（3 つ目の型引数）、`unordered_multimap`・`unordered_multiset`。`unordered_map`・`unordered_set` は 0.1.11 から使える（[ADR-040](adr/ADR-040-unordered-containers.md)。0.1.10 までは `Unsupported`） | Unsupported |
@@ -372,7 +372,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | `deque` が使える（[ADR-043](adr/ADR-043-deque.md)。0.1.13 までは `Unsupported`）。`push_front`・`pop_front`・`emplace_front` のほかは `vector` と同じ。先頭に足しても、前に取った参照・ポインタは同じ要素を指したまま（本物と同じ）。使えなくなったイテレーター・消した要素を指す参照は `UndefinedBehavior`（`-D_GLIBCXX_DEBUG` と同じ所で止める）。値の JSON は `vector` と同じ形で、`class` は `deque<int>` など。`vector<int> w(v.begin(), v.end())`（イテレーターの範囲から作る）を、誤った `CompileError` でなく動くようにした。`v == w`（`vector` どうしの比べる演算）を、誤った `CompileError` でなく `Unsupported` にした |
+| 0.1.14 | 2026-12-14 | `deque` が使える（[ADR-043](adr/ADR-043-deque.md)。0.1.13 までは `Unsupported`）。`push_front`・`pop_front`・`emplace_front` のほかは `vector` と同じ。先頭に足しても、前に取った参照・ポインタは同じ要素を指したまま（本物と同じ）。使えなくなったイテレーター・消した要素を指す参照は `UndefinedBehavior`（`-D_GLIBCXX_DEBUG` と同じ所で止める）。値の JSON は `vector` と同じ形で、`class` は `deque<int>` など。`vector<int> w(v.begin(), v.end())`（イテレーターの範囲から作る）を、誤った `CompileError` でなく動くようにした。`v == w`（`vector` どうしの比べる演算）を、誤った `CompileError` でなく `Unsupported` にした |
 | 0.1.13 | 2026-12-14 | `multiset` が使える（[ADR-042](adr/ADR-042-multiset.md)。0.1.12 までは `Unsupported`）。同じ値は libstdc++ と同じく同じ値の後ろに入れる（自分で書いた比べ方は本物と同じ順に呼ぶ）。`count(x)` は同じ値の数、`erase(x)` は同じ値をすべて消し、`insert` は入れた要素のイテレーターを返す。値の JSON は `set` と同じ形で、`class` は `multiset<int>` など。イテレーターは同じ値の要素を見分ける（`erase(it)` で消した要素のイテレーターだけが `UndefinedBehavior`）。`set` の `auto r = s.insert(x);` を、誤った `CompileError` でなく `Unsupported` にした |
 | 0.1.12 | 2026-12-14 | `size_t`・`ptrdiff_t` と `<stdint.h>`（C++ は `<cstdint>` も）の `int32_t`・`uint8_t`・`int64_t` などの型と `INT32_MAX`・`SIZE_MAX` などのマクロが使える（[ADR-041](adr/ADR-041-standard-typedefs.md)。0.1.11 までは `size_t` が `two or more data types in declaration specifiers` の `SyntaxError`、`<stdint.h>` は `Unsupported`）。どのヘッダーでどの名前が使えるかは gcc・g++ と同じ（C++ では `<iostream>` だけで `size_t`・`int32_t` が使え、`std::int32_t` は `<cstdint>` だけ）。値の JSON の `type` は元の型（`size_t` は `unsigned long`）。C++ の `string::npos`・`std::string::npos` も使える（0.1.11 までは誤った `SyntaxError`） |
 | 0.1.11 | 2026-12-14 | `unordered_map`・`unordered_set` が使える（[ADR-040](adr/ADR-040-unordered-containers.md)。0.1.10 までは `Unsupported`）。範囲 `for` で回す順・`bucket_count()` は libstdc++ と同じ（ハッシュ・バケツの数の増え方・入れる位置をまねる）。値の JSON は `map`・`set` と同じ形で、`class` が `unordered_map<string, int>` など、要素は本物の並びの順。メソッドは `map`・`set` と同じものと `bucket_count`・`load_factor`・`reserve`・`rehash`。イテレーターは前にしか進めない（`--it` は `CompileError`、`prev` は `UndefinedBehavior`）。バケツが増えた（再ハッシュ）あとに前のイテレーターを使うのは `-D_GLIBCXX_DEBUG` と同じ文面の `UndefinedBehavior`。`map` の要素を合わない型で受けるときの `CompileError` の英語を g++ と同じ `'std::pair<const int, int>'` にした |
