@@ -51,9 +51,13 @@ function engineReport(src, lang = 'cpp') {
  */
 function assertSameRace(mine, real) {
   const m = { ...mine, name: real.name === null ? null : mine.name.replace(/[[.].*$/, '') };
-  const swapped = { ...m, write: m.prevWrite, line: m.prevLine, prevWrite: m.write, prevLine: m.line };
-  if (real.line === m.prevLine && real.prevLine === m.line && real.line !== real.prevLine) assert.deepEqual(swapped, real);
-  else assert.deepEqual(m, real);
+  if (real.line === m.prevLine && real.prevLine === m.line && real.line !== real.prevLine) {
+    // 行が入れ替わったとき、読み書きの種類は入れ替わることも、そのままのこともある（x += 1 のような読んで書く行では、
+    // 後から動いたスレッドの最初の読み出しが知らされる。CI の run 49303398373）
+    const kinds = [[m.prevWrite, m.write], [m.write, m.prevWrite]];
+    assert.ok(kinds.some(([w, pw]) => real.write === w && real.prevWrite === pw), `読み書きの種類が違う：${JSON.stringify({ mine: m, real })}`);
+    assert.equal(real.name, m.name);
+  } else assert.deepEqual(m, real);
 }
 
 const HEAD = '#include <iostream>\n#include <thread>\n#include <mutex>\nusing namespace std;\n';
