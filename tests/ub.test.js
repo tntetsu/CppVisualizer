@@ -152,6 +152,15 @@ const cppCases = [
   ['map のキーの比べ方（operator<）で、値を入れていないメンバーを読む（ADR-044）', cpp('    map<P, int> m;\n    m[{1, 2}] = 1;\n    P q;\n    q.x = 1;\n    m[q] = 2;', '#include <map>\nstruct P {\n    int x;\n    int y;\n    bool operator<(const P &o) const {\n        return y < o.y;\n    }\n};'), 'uninit', 9],
   ['構造体のキーの map の find が見つけなかったときの end() の ->（ADR-044）', cpp('    map<P, int> m;\n    m[{1}] = 2;\n    m[{9}] = 3;\n    cout << m.find({5})->second << endl;', '#include <map>\nstruct P {\n    int x;\n    bool operator<(const P &o) const {\n        return x < o.x;\n    }\n};'), 'out-of-bounds', 15],
   ['erase(キー) で消した pair のキーの要素のイテレーター（ADR-044）', cpp('    map<pair<int, int>, int> m;\n    m[{1, 2}] = 1;\n    auto it = m.find({1, 2});\n    m.erase({1, 2});\n    cout << it->second << endl;', '#include <map>'), 'dangling', 10, /erase/],
+  // 関数を渡すアルゴリズム・<numeric>（ADR-045）
+  ['transform の書き込む先の vector が短い（ADR-045）', cpp('    vector<int> a = {1, 2, 3}, b(2);\n    transform(a.begin(), a.end(), b.begin(), [](int x) { return x; });', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'out-of-bounds', 10, /vector の範囲の外/],
+  ['copy の書き込む先が読む範囲の中（ADR-045）', cpp('    vector<int> a = {1, 2, 3, 4};\n    copy(a.begin(), a.begin() + 3, a.begin() + 1);', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'other', 10, /copy_backward/],
+  ['accumulate の int の足し算があふれる（ADR-045）', cpp('    vector<int> a = {INT_MAX, 1};\n    int s = accumulate(a.begin(), a.end(), 0);', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'overflow', 10],
+  ['iota で増やす値があふれる（ADR-045）', cpp('    vector<int> v(3);\n    iota(v.begin(), v.end(), INT_MAX - 1);', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'overflow', 10],
+  ['lcm の結果が int に入らない（ADR-045）', cpp('    int x = lcm(INT_MAX, INT_MAX - 1);', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'overflow', 9, /lcm の結果/],
+  ['gcd の引数 INT_MIN の絶対値が int に入らない（ADR-045）', cpp('    int x = gcd(INT_MIN, 2);', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'overflow', 9, /絶対値/],
+  ['find_if に値を入れていない配列を渡す（ADR-045）', cpp('    int a[3];\n    auto p = find_if(a, a + 3, [](int x) { return x > 0; });', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'uninit', 10],
+  ['見つからなかった find_if の end() の *（ADR-045）', cpp('    vector<int> v = {1};\n    cout << *find_if(v.begin(), v.end(), [](int x) { return x > 5; }) << endl;', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'out-of-bounds', 10, /end\(\)/],
 ];
 for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {

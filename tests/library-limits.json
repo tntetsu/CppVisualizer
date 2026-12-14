@@ -1200,7 +1200,7 @@
     "sstream": "unsupported",
     "fstream": "unsupported",
     "iomanip": "unsupported",
-    "numeric": "unsupported",
+    "numeric": "supported",
     "cmath": "supported",
     "cstdio": "supported",
     "cstdlib": "supported",
@@ -1352,14 +1352,10 @@
       "min_element",
       "binary_search",
       "lower_bound",
-      "upper_bound"
-     ],
-     "unsupported": [
-      "stable_sort",
+      "upper_bound",
       "fill",
       "copy",
       "unique",
-      "next_permutation",
       "count_if",
       "find_if",
       "all_of",
@@ -1368,17 +1364,21 @@
       "transform",
       "remove"
      ],
+     "unsupported": [
+      "stable_sort",
+      "next_permutation"
+     ],
      "undeclared": [],
      "internal-error": []
     },
     "numeric": {
-     "supported": [],
-     "unsupported": [
+     "supported": [
       "accumulate",
       "iota",
       "gcd",
       "lcm"
      ],
+     "unsupported": [],
      "undeclared": [],
      "internal-error": []
     },

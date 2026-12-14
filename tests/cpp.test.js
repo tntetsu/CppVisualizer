@@ -287,3 +287,21 @@ test('ADR-025：const の有無だけが違うメンバー関数の多重定義�
   assert.match(e.message, /const の有無だけが違うメンバー関数の多重定義（Box::get） はまだ対応していません/);
   assert.match(e.gcc, /not supported yet/);
 });
+
+// 関数を渡すアルゴリズム（ADR-045）：関数へのポインタを渡せる。合わない関数・関数でない値・範囲の誤りは日本語の説明で止める
+test('ADR-045：関数へのポインタを count_if に渡せる。合わない関数へのポインタ・関数でない値・範囲の誤りは止める', () => {
+  const v = (body, pre = '') => `#include <iostream>\n#include <vector>\n#include <algorithm>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
+  const isEven = 'bool isEven(int x) {\n    return x % 2 == 0;\n}';
+  const out = runC(v('    vector<int> a = {1, 2, 4};\n    bool (*fp)(int) = isEven;\n    cout << count_if(a.begin(), a.end(), fp) << endl;', isEven), { lang: 'cpp' });
+  assert.equal(Buffer.from(out.stdout).toString(), '2\n');   // g++ と同じ
+  const err = (src) => { try { runC(src, { lang: 'cpp' }); } catch (e) { return e; } assert.fail('止まらなかった'); };
+  const e1 = err(v('    vector<int> a = {1};\n    bool (*fp)(int, int) = nullptr;\n    cout << count_if(a.begin(), a.end(), fp) << endl;'));
+  assert.equal(e1.gcc, 'too few arguments to function');   // g++ と同じ（ライブラリの中の呼び出しの誤り）
+  // 引数の型が合わない関数へのポインタ：日本語の説明で止める（英語の文面は g++ と違う。ADR-045 決定 9）
+  const e4 = err(v('    vector<int> a = {1};\n    bool (*fp)(int *) = nullptr;\n    cout << count_if(a.begin(), a.end(), fp) << endl;'));
+  assert.match(e4.message, /count_if に渡す関数は、int を受け取る関数にします/);
+  const e2 = err(v('    vector<int> a = {1};\n    cout << count_if(a.begin(), a.end(), 3) << endl;'));
+  assert.match(e2.message, /count_if に渡す関数は、int を受け取る関数にします/);
+  const e3 = err(v('    vector<int> a = {1};\n    cout << count_if(a.begin(), 5, [](int x) { return x > 0; }) << endl;'));
+  assert.match(e3.message, /count_if の範囲は、同じ vector・文字列の 2 つのイテレーターか/);
+});

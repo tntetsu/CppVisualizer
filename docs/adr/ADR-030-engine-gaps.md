@@ -60,4 +60,4 @@ C++ のふつうの関数の `...` も、[ADR-032](ADR-032-cpp-variadic-function
 
 ## 追記（2026-12-13）：イテレーターと find は ADR-038 で動くようにした
 
-例 1 の `find`、例 2 の `auto it = v.begin();` は、[ADR-038](ADR-038-iterators.md) で動くようにした。例 1 のテストは「まだ」の関数を `find_if` に替え、`std::find_if` と `std::` を付けても「まだ対応していません」と言うこと（ADR-038 の作業で見つけて直した）を足した。例 2 のテストからは `auto it` を外した。
+例 1 の `find`、例 2 の `auto it = v.begin();` は、[ADR-038](ADR-038-iterators.md) で動くようにした。例 1 のテストは「まだ」の関数を `find_if` に替え、`std::find_if` と `std::` を付けても「まだ対応していません」と言うこと（ADR-038 の作業で見つけて直した）を足した。`find_if` も [ADR-045](ADR-045-algorithms-with-functions.md) で動くようにしたので、テストの「まだ」の関数は `stable_sort` に替えた。例 2 のテストからは `auto it` を外した。

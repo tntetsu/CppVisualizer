@@ -3000,6 +3000,7 @@ class Checker {
     if (f.params[0] === 'range') return this.rangeFunc(e, name);
     if (f.params[0] === 'algo') return this.algoFunc(e, name, f.ret);
     if (f.params[0] === 'iterfn') return this.iterFunc(e, name, f.ret);
+    if (f.params[0] === 'algo2') return this.algo2Func(e, name, f.ret);
     if (f.params[0] === 'same' || f.params[0] === 'lvalue-same') {
       if (e.arguments.length !== 2) throw this.error(`${name} には値を 2 つ渡します`, e, `no matching function for call to '${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
       const [a, b] = e.arguments.map(x => (f.params[0] === 'same' ? this.rvalue(x) : this.expr(x)));
@@ -3063,6 +3064,178 @@ class Checker {
     e.callee.ctype = func(ret ?? tx, []);
     e.elemType = elem;
     return ret ?? tx;
+  }
+
+  /**
+   * 関数を渡すアルゴリズム（find_if・count_if・all_of・any_of・none_of・for_each・transform・remove_if）と、組で使う書き換える
+   * アルゴリズム（fill・copy・remove・unique）・<numeric>（accumulate・iota・gcd・lcm）（ADR-045）。範囲は find などと同じく、
+   * 同じ型の vector・string のイテレーターか、同じ型のポインタ。渡す関数は、ラムダ式・関数の名前・関数へのポインタ・関数オブジェクト
+   */
+  algo2Func(e, name, ret) {
+    const args = e.arguments;
+    const sig = (xs = args) => `${name}(${xs.map(a => gppArg(this.rvalue(a))).join(', ')})`;
+    const noMatch = () => this.error(`${name} の引数が合いません`, e, `no matching function for call to '${sig()}'`);
+    e.callee.cppFunc = name;
+    if (name === 'gcd' || name === 'lcm') {   // <numeric>：2 つの整数（bool でない）。結果は 2 つの型をそろえた型
+      if (args.length !== 2) throw noMatch();
+      const [a, b] = args.map(x => this.rvalue(x));
+      if (![a, b].every(t => isInteger(t))) throw this.error(`${name} に渡せるのは整数です（${typeName(a)}, ${typeName(b)}）`, e, `static assertion failed: std::${name} arguments must be integers`);
+      if ([a, b].some(t => t === T.bool)) throw this.error(`${name} に bool は渡せません`, e, `static assertion failed: std::${name} arguments must not be bool`);
+      const r = usualArith(a, b);
+      e.callee.ctype = func(r, []);
+      e.gcdType = r;
+      return r;
+    }
+    const counts = { transform: [4], accumulate: [3, 4], unique: [2], fill: [3], copy: [3], remove: [3], iota: [3] };
+    const want = counts[name] ?? [3];
+    if (name === 'unique' && args.length === 3) throw this.unsupportedError('unique に等しさの関数を渡すこと', e, 'std::unique with a predicate');
+    if (name === 'transform' && args.length === 5) throw this.unsupportedError('2 つの範囲の transform', e, 'std::transform with two input ranges');
+    if (!want.includes(args.length)) {
+      throw this.error(`${name} には範囲（v.begin(), v.end()）${{ fill: 'と値', copy: 'と書き込む先', remove: 'と値', iota: 'と最初の値', transform: 'と書き込む先と関数', accumulate: 'と最初の値（と関数）' }[name] ?? 'と関数'}を渡します`, e,
+        `no matching function for call to '${sig()}'`);
+    }
+    const tx = this.rvalue(args[0]), ty = this.rvalue(args[1]);
+    if (!((isRandomIter(tx) || isPointer(tx)) && sameType(tx, ty) && (!isIter(tx) || tx.isConst === ty.isConst))) {
+      throw this.error(`${name} の範囲は、同じ vector・文字列の 2 つのイテレーターか、同じ配列の 2 つのポインタで書きます`, e, `no matching function for call to '${sig()}'`);
+    }
+    const elem = tx.to;
+    e.elemType = elem;
+    const writes = ['fill', 'remove', 'remove_if', 'unique', 'iota'].includes(name);
+    if (writes) this.algoWritable(e, name, args[0], tx, elem);
+    const comparable = (t) => isArith(t) || isStringType(t) || pairComparable(t);
+    let r = ret ?? tx;
+    switch (name) {
+      case 'find_if': case 'find_if_not': case 'count_if': case 'all_of': case 'any_of': case 'none_of': case 'remove_if':
+        e.callable = this.algoCallable(e, name, args[2], [elem], 'bool');
+        break;
+      case 'for_each':
+        if (!this.discarded(e)) throw this.unsupportedError('for_each の戻り値（渡した関数オブジェクト）を使うこと', e, 'using the return value of std::for_each');
+        e.callable = this.algoCallable(e, name, args[2], [elem], 'any');
+        break;
+      case 'transform': case 'copy': {
+        const to = this.rvalue(args[2]);
+        if (!(isRandomIter(to) || isPointer(to))) {
+          if (args[2].type === 'CallExpression' && args[2].callee?.name === 'back_inserter') throw this.unsupportedError(`${name} の書き込む先の back_inserter`, args[2], 'std::back_inserter');
+          throw this.error(`${name} の書き込む先は、vector・文字列のイテレーターか、配列のポインタで書きます`, args[2], `no matching function for call to '${sig()}'`);
+        }
+        this.algoWritable(e, name, args[2], to, to.to);
+        e.outType = to.to;
+        if (name === 'transform') {
+          e.callable = this.algoCallable(e, name, args[3], [elem], to.to);
+        } else if (!(sameType(elem, to.to) || (isArith(elem) && isArith(to.to)))) {
+          throw this.error(`copy の書き込む先の要素（${typeName(to.to)}）に、${typeName(elem)} は入れられません`, e, `cannot convert '${gppTypeName(elem)}' to '${gppTypeName(to.to)}' in assignment`);
+        }
+        r = to;
+        break;
+      }
+      case 'fill': case 'iota': {
+        const vt = this.rvalue(args[2]);
+        if (name === 'iota' && !(isArith(vt) && vt !== T.bool)) throw this.unsupportedError(`${typeName(vt)} の値の iota（使えるのは数と文字）`, args[2], `std::iota with a value of type '${gppTypeName(vt)}'`);
+        this.convertible(args[2], elem, args[2], 'assign');
+        e.valueType = vt;
+        break;
+      }
+      case 'remove': case 'unique': {
+        if (!comparable(elem)) throw this.unsupportedError(`${typeName(elem)} の要素の範囲の ${name}（== で比べられるのは数・文字列・pair）`, e, `std::${name} over elements of type '${gppTypeName(elem)}'`);
+        if (name === 'remove') {
+          const vt = this.rvalue(args[2]);
+          if (isArith(elem) && isArith(vt)) e.cmpType = usualArith(elem, vt);
+          else if (isArith(elem) && isPointer(decay(vt))) throw this.error(`remove の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], 'ISO C++ forbids comparison between pointer and integer [-fpermissive]');
+          else if (!((isStringType(elem) && (isStringType(vt) || strLike(vt))) || (isPair(elem) && sameType(elem, vt)))) {
+            throw this.error(`remove の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], `no match for 'operator==' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(vt)}')`);
+          }
+        }
+        break;
+      }
+      case 'accumulate': {
+        const it = decay(this.rvalue(args[2]));
+        // accumulate(…, "")：最初の値の型は const char *。string を足した結果を戻せない（g++ と同じ誤り。よくある書き間違い）
+        if (isPointer(it) && isCharType(it.to) && isStringType(elem)) throw this.error('accumulate の最初の値 "" は const char * なので、string を足した結果を入れられません（string("") と書きます）', e, "cannot convert 'std::__cxx11::basic_string<char>' to 'const char*' in assignment");
+        if (!(isArith(it) || isStringType(it))) throw this.unsupportedError(`${typeName(it)} の最初の値の accumulate（使えるのは数と string）`, args[2], `std::accumulate with an initial value of type '${gppTypeName(it)}'`);
+        e.initType = it;
+        r = it;
+        if (args.length === 4) e.callable = this.algoCallable(e, name, args[3], [it, elem], it);
+        else if (isArith(it) && isArith(elem)) e.sumType = usualArith(it, elem);
+        else if (!(isStringType(it) && (isStringType(elem) || isCharType(elem)))) {
+          throw this.error(`accumulate の最初の値（${typeName(it)}）に、要素（${typeName(elem)}）は足せません`, e, `no match for 'operator+' (operand types are '${gppTypeName(it)}' and '${gppTypeName(elem)}')`);
+        }
+        break;
+      }
+    }
+    e.callee.ctype = func(r, []);
+    return r;
+  }
+
+  /** 式文の式（値を使わない呼び出し）か */
+  discarded(e) {
+    return !!e.discarded;
+  }
+
+  /**
+   * 書き換えるアルゴリズムの範囲：const でなく、要素を動かせる（コピー・代入を書いたクラスは、ライブラリの中の呼び出しを本物どおりに見せられない）。
+   * const の誤りは g++ と同じく、ライブラリの中で書き込む式で知らせる（fill・copy はイテレーターをポインタに直してから書く）
+   */
+  algoWritable(e, name, x, t, elem) {
+    if ((isIter(t) && t.isConst) || (!isIter(t) && (this.readOnly(x) || t.to?.isConst))) {
+      const v = ['fill', 'iota'].includes(name) ? '__first' : name === 'unique' ? '__dest' : '__result';
+      const it = gppTypeName(t);
+      const at = name === 'unique' ? (isIter(t) ? `(& __dest.${it}::operator++())->${it}::operator*()` : '* ++ __dest')
+        : isIter(t) && name !== 'fill' && name !== 'copy' ? `${v}.${it}::operator*()` : `* ${v}`;
+      throw this.error(`${this.sourceOf(x)} は const なので、${name} で要素を書き換えることはできません`, e, `assignment of read-only location '${at}'`);
+    }
+    if (isStruct(elem) && (this.needsDtor(elem) || this.methodOwner(elem, 'operator=') || this.ctorsOf(elem)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, elem)))) {
+      throw this.unsupportedError(`コピーのコンストラクタ・代入・デストラクタのあるクラス（${typeName(elem)}）の要素を書き換える ${name}`, e, `std::${name} of a class with a user-declared copy constructor, assignment or destructor`);
+    }
+  }
+
+  /**
+   * アルゴリズムに渡す関数（ADR-045）：ラムダ式・関数の名前（多重定義は引数の合うもの）・関数へのポインタ・関数オブジェクト
+   * （const の operator() か、フィールドのないもの。デストラクタのないもの）。ライブラリは要素を左辺値（elem&）で渡す。
+   * want：戻り値が 'bool'（真偽として使えるもの）・'any'（何でも）・型（その型に変換できるもの）。{ kind, key, owner, params, ret } を返す
+   */
+  algoCallable(e, name, c, argTypes, want) {
+    const argOk = (p, a) => (isRef(p) ? sameType(p.to, a)
+      : sameType(p, a) || (isArith(p) && isArith(a)) || (isStringType(p) && isStringType(a)));
+    const retOk = (t) => (want === 'any' ? true : want === 'bool' ? isArith(t) || isPointer(t) : (sameType(t, want) || (isArith(t) && isArith(want)) || (isStringType(t) && isStringType(want))));
+    const fits = (ft) => ft.params.length === argTypes.length && ft.params.every((p, i) => argOk(p, argTypes[i])) && retOk(ft.ret);
+    const argList = argTypes.map(a => `${gppTypeName(a)}&`).join(', ');
+    const gt = (t) => (isClosure(t) ? lambdaGpp(t.lambda) : gppTypeName(t));
+    const bad = (t) => this.error(`${name} に渡す関数は、${argTypes.map(a => typeName(a).replace(/\b_Bool\b/g, 'bool')).join('・')} を受け取る関数にします`
+      + `${want === 'bool' ? '（戻り値は bool）' : ''}`, c, `no match for call to '(${gt(t)}) (${argList})'`);
+    if (c.type === 'Identifier' && this.lookup(c.name)?.kind === 'func') {
+      const info = this.lookup(c.name);
+      const ovs = info.overloads?.length ? info.overloads : [{ type: info.type, key: c.name }];
+      const ov = ovs.filter(o => fits(o.type));
+      if (ov.length !== 1) throw bad(ptr(ovs[0].type));
+      this.expr(c);
+      c.fnKey = ov[0].key ?? c.name;
+      c.overloadSet = null;
+      return { kind: 'function', key: c.fnKey, params: ov[0].type.params, ret: ov[0].type.ret };
+    }
+    if (c.type === 'Identifier' && BUILTIN_SIGS[c.name] && !this.lookup(c.name)) {
+      throw this.unsupportedError(`標準ライブラリの関数 ${c.name} を ${name} に渡すこと（ラムダ式で包みます：[](char ch) { return ${c.name}(ch); }）`, c, `passing the library function '${c.name}' to std::${name}`);
+    }
+    const t = this.rvalue(c);
+    if (isPointer(t) && isFunc(t.to)) {
+      // 関数へのポインタの引数の数が違う：g++ はライブラリの中の呼び出しで too few / too many arguments と言う
+      if (t.to.params.length !== argTypes.length) throw this.error(`${name} に渡す関数へのポインタの引数は ${argTypes.length} つにします`, c, `too ${t.to.params.length > argTypes.length ? 'few' : 'many'} arguments to function`);
+      if (!fits(t.to)) throw bad(t);
+      return { kind: 'pointer', params: t.to.params, ret: t.to.ret };
+    }
+    if (t?.kind === 'closure') {
+      if (!fits(t.fn)) throw bad(t);
+      return { kind: 'closure', params: t.fn.params, ret: t.fn.ret };
+    }
+    if (isStruct(t) && t.cls && this.methodOwner(t, 'operator()')) {
+      const mo = this.methodOwner(t, 'operator()');
+      const ovs = mo.cls.ovs.get('operator()').filter(ov => fits(ov.type));
+      if (ovs.length !== 1) throw bad(t);
+      const ov = ovs[0];
+      if (!this.accessible(mo, ov.access)) throw this.error(`${mo.tag}::operator() は ${ov.access} なので、${name} から呼べません`, c, `'${gppTypeName(ov.type.ret)} ${mo.tag}::operator()(${ov.type.params.map(gppTypeName).join(', ')})${ov.node?.constMethod ? ' const' : ''}' is ${ov.access} within this context`);
+      if (this.needsDtor(t)) throw this.unsupportedError(`デストラクタのある関数オブジェクト（${typeName(t)}）を ${name} に渡すこと`, c, `std::${name} with a function object that has a destructor`);
+      return { kind: 'functor', key: ov.key ?? 'operator()', owner: mo, params: ov.type.params, ret: ov.type.ret };
+    }
+    throw bad(decay(t));
   }
 
   /** <iterator> の distance(first, last)・next(it, n)・prev(it, n)・advance(it, n)（ADR-038）。map・set のイテレーターも使える */
@@ -3381,6 +3554,12 @@ const CPP_FUNCS = {
   find: { params: ['algo'], ret: null }, count: { params: ['algo'], ret: T.long }, binary_search: { params: ['algo'], ret: T.bool },
   lower_bound: { params: ['algo'], ret: null }, upper_bound: { params: ['algo'], ret: null },
   max_element: { params: ['algo'], ret: null }, min_element: { params: ['algo'], ret: null },
+  // 関数を渡すアルゴリズムと、組で使う書き換えるアルゴリズム・<numeric>（ADR-045）
+  find_if: { params: ['algo2'], ret: null }, find_if_not: { params: ['algo2'], ret: null }, count_if: { params: ['algo2'], ret: T.long },
+  all_of: { params: ['algo2'], ret: T.bool }, any_of: { params: ['algo2'], ret: T.bool }, none_of: { params: ['algo2'], ret: T.bool },
+  for_each: { params: ['algo2'], ret: T.void }, transform: { params: ['algo2'], ret: null }, remove_if: { params: ['algo2'], ret: null },
+  fill: { params: ['algo2'], ret: T.void }, copy: { params: ['algo2'], ret: null }, remove: { params: ['algo2'], ret: null }, unique: { params: ['algo2'], ret: null },
+  accumulate: { params: ['algo2'], ret: null }, iota: { params: ['algo2'], ret: T.void }, gcd: { params: ['algo2'], ret: null }, lcm: { params: ['algo2'], ret: null },
   // <iterator>（ADR-038）
   distance: { params: ['iterfn'], ret: T.long }, next: { params: ['iterfn'], ret: null }, prev: { params: ['iterfn'], ret: null }, advance: { params: ['iterfn'], ret: T.void },
   max: { params: ['same', 'same'], ret: null },

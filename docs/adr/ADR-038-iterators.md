@@ -77,13 +77,13 @@ int main() {
 
 例 3：`vector<int> v = {1}; auto it = v.begin(); v.push_back(2); cout << *it;` は「使えなくなったイテレーターを使おうとしました」で止まる（英語は `attempt to dereference a singular iterator.`）。`*s.find(5)`（見つからない）は「end() の位置のイテレーターが指す要素を使おうとしました」（`attempt to dereference a past-the-end iterator.`）。`v.reserve(4)` のあとなら、`push_back` をしても前のイテレーターをそのまま使える（`1` と書く）。
 
-例 4：`v.rbegin()`、`v.insert(v.end(), w.begin(), w.end())`、`max_element(v.begin(), v.end(), [](int a, int b) { return a > b; })`、`find_if(…)` は「まだ対応していません」と言う。`auto it = v.begin() + 2; swap(v, w); cout << *it;` も「まだ対応していません」（本物は `3` と書く）。`swap` のあとに `begin()` から取り直したイテレーターは使える。
+例 4：`v.rbegin()`、`v.insert(v.end(), w.begin(), w.end())`、`max_element(v.begin(), v.end(), [](int a, int b) { return a > b; })`、`find_if(…)` は「まだ対応していません」と言う（`find_if` は [ADR-045](ADR-045-algorithms-with-functions.md) で動くようにしたので、テストは `copy_if(…)` に替えた）。`auto it = v.begin() + 2; swap(v, w); cout << *it;` も「まだ対応していません」（本物は `3` と書く）。`swap` のあとに `begin()` から取り直したイテレーターは使える。
 
 ## テスト
 
 - 本物と比べる：`tests/cpp-cases/45_iterators.cpp`（g++ の出力と、gdb の変数の状態の変化。イテレーターは、gdb の側もエンジンの側も「コンテナの何番目か」で比べる（`<it+2>`）。gdb の側は呼び出し元のフレームまでさかのぼってコンテナを探し、`map`・`set` は libstdc++ の木を中順にたどる）
 - g++ と同じエラー：`tests/cpp-compile-errors/iter_*.cpp`（12 本。関数の引数の並び（`no matching function for call to 'advance(std::vector<int>::iterator, int)'`）では、名前で書いた型を typedef の名前で書く）
-- まだ対応していないもの：`tests/unsupported/iter_rbegin.cpp`・`iter_insert_range.cpp`・`algo_find_if.cpp`・`algo_max_cmp.cpp`
+- まだ対応していないもの：`tests/unsupported/iter_rbegin.cpp`・`iter_insert_range.cpp`・`algo_find_if.cpp`（ADR-045 で `algo_copy_if.cpp` に替えた）・`algo_max_cmp.cpp`
 - 未定義動作：`tests/ub.test.js` の「ADR-038」の 21 個
 - インタープリター単体：`tests/library.test.js` の「ADR-038」（`repr`・`typeName`・`toJSON`）
 - 例 1〜4：`tests/adr-examples.test.js`（例 1〜3 は直す前のコードで失敗することを確かめた。例 4 は残す「まだ」なので前から通る）

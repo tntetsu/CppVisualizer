@@ -69,6 +69,7 @@ export const CPP_HEADERS = {
   iterator: null,   // distance・next・prev・advance（ADR-038）
   unordered_map: null, unordered_set: null,   // ADR-040
   deque: null,   // ADR-043
+  numeric: null,   // accumulate・iota・gcd・lcm（ADR-045）
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h', cstdint: 'stdint.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -602,6 +603,8 @@ class ExprParser {
         }
         if (tk.v === '{' && this.ctx.lang === 'cpp') { this.i--; return this.parseInitializer(); }   // return {1, 2};・f({1, 2})（どこで使えるかは静的な検査が決める。ADR-033）
         if (tk.v === '{') throw this.ctx.syntaxError('{ … } はここには書けません（配列・構造体の初期化だけで使えます）', tk.from, `expected expression before '{' token`);
+        // ::toupper（グローバルの名前を指す ::）：g++ は通す。まだ（前は誤った構文エラーだった。ADR-045 で見つけた）
+        if (tk.v === '::' && this.ctx.lang === 'cpp' && this.peek()?.t === 'id') throw this.ctx.unsupported('名前の前の ::（::toupper など、グローバルの名前を指す書き方）', tk.from, "the global scope prefix '::'");
         throw this.ctx.syntaxError(`「${tk.v}」の前に式が必要です`, tk.from, `expected expression before ${quoteTok(tk)}`);
     }
     throw this.ctx.syntaxError('式が正しくありません', tk.from, 'expected expression');

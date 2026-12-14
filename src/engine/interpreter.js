@@ -2065,6 +2065,21 @@ function* stringCall(node, env, rt, d, cd, place = null) {
 const ALGOS = new Set(['find', 'count', 'binary_search', 'lower_bound', 'upper_bound', 'max_element', 'min_element']);
 const ITER_FNS = new Set(['distance', 'next', 'prev', 'advance']);
 
+/** アルゴリズムの範囲 [first, last)：{ base（並び）, from, to（番号）}。vector・string のイテレーターか、同じ配列のポインタ（ADR-038） */
+function algoRange(name, first, last, it, et, loc) {
+  if (isRandomIter(it)) {
+    const n = iterDistance(last, first, loc);
+    if (n < 0) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, loc, 'function requires a valid iterator range [first, last).');
+    const from = iterIndex(first);
+    return { base: first.base, from, to: from + n };
+  }
+  if (first === null || last === null || first === UNINIT || last === UNINIT || first.base !== last.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, loc, 'invalid iterator range');
+  const es = Math.max(et.size, 1), base = first.base;
+  const from = first.offset / es - dqLo(base), to = last.offset / es - dqLo(base);   // deque は先頭の動かない番号から（ADR-043）
+  if (to < from) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, loc, 'function requires a valid iterator range [first, last).');
+  return { base, from, to };
+}
+
 /**
  * 範囲を調べる <algorithm> の関数（ADR-038）。範囲は vector・string のイテレーターか配列のポインタ。libstdc++ と同じ答え
  * （max_element・min_element は最初の最大・最小、lower_bound・upper_bound は二分探索の境目）。lower_bound・upper_bound・
@@ -2075,17 +2090,7 @@ function* algoCall(node, env, rt, d, cd) {
   const first = yield rv(node.arguments[0], env, rt, d, cd), last = yield rv(node.arguments[1], env, rt, d, cd);
   const val = node.arguments[2] ? (yield rv(node.arguments[2], env, rt, d, cd)) : undefined;
   const it = decay(node.arguments[0].ctype), et = node.elemType, vt = node.arguments[2] ? decay(node.arguments[2].ctype) : null;
-  let base, from, to;
-  if (isRandomIter(it)) {
-    const n = iterDistance(last, first, node.loc);
-    if (n < 0) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, node.loc, 'function requires a valid iterator range [first, last).');
-    base = first.base; from = iterIndex(first); to = from + n;
-  } else {
-    if (first === null || last === null || first === UNINIT || last === UNINIT || first.base !== last.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
-    const es = Math.max(et.size, 1);
-    base = first.base; from = first.offset / es - dqLo(base); to = last.offset / es - dqLo(base);   // deque は先頭の動かない番号から（ADR-043）
-    if (to < from) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, node.loc, 'function requires a valid iterator range [first, last).');
-  }
+  const { base, from, to } = algoRange(name, first, last, it, et, node.loc);
   const at = (i) => {
     const x = isCppString(base) ? new CChar((base.bytes[i] << 24) >> 24) : locate(elemPtrOf(base, i, et), et, node.loc).get();
     if (x === UNINIT) throw uninitError(null, node.loc);
@@ -2122,6 +2127,153 @@ function* algoCall(node, env, rt, d, cd) {
       return i < to && !valLess(at(i));
     }
   }
+}
+
+const ALGOS2 = new Set(['find_if', 'find_if_not', 'count_if', 'all_of', 'any_of', 'none_of', 'for_each', 'transform', 'remove_if',
+  'fill', 'copy', 'remove', 'unique', 'accumulate', 'iota', 'gcd', 'lcm']);
+
+/**
+ * アルゴリズムに渡した関数を呼ぶ（ADR-045）。srcs は引数ごとの { ptr }（要素などの場所）か { v, t }（ライブラリの中の値）。
+ * 参照の引数はその場所を指す（値だけのものは一時的な箱に入れる）。site 'library'：ライブラリの中から呼んだ（gdb との比較。ADR-044）
+ */
+function* callAlgoFn(info, fv, srcs, rt, d, cd, loc) {
+  const argv = srcs.map((s, i) => {
+    const p = info.params[i];
+    if (isRef(p)) return { __type__: 'CRef', ptr: s.ptr ?? boxPlace(s.v, s.t, rt), to: s.t };
+    const v = s.ptr ? load(s.ptr, s.t, loc) : s.v;
+    return isStruct(p) || isStringType(p) ? copyValue(v) : convert(v, s.t, p, loc);
+  });
+  switch (info.kind) {
+    case 'closure': return yield callClosure(fv, argv, rt, d, cd, loc, null, 'library');
+    case 'functor': return yield callFunction(rt.functions.get(info.key), argv, rt, d, cd, loc, { discarded: false }, makePtr(fv, 0, info.owner), 'library');
+    case 'pointer': return yield callFunction(rt.functions.get(fnTarget(fv, loc).key), argv, rt, d, cd, loc, { discarded: false }, null, 'library');
+    default: return yield callFunction(rt.functions.get(info.key), argv, rt, d, cd, loc, { discarded: false }, null, 'library');
+  }
+}
+
+/**
+ * 関数を渡すアルゴリズムと、組で使う書き換えるアルゴリズム・<numeric>（ADR-045）。libstdc++ と同じ順に関数を呼び、同じ順に
+ * 要素を書き換える（remove・remove_if・unique は要素を std::move で動かすので、動かした元の string は空になる。本物と同じ）
+ */
+function* algo2Call(node, env, rt, d, cd) {
+  const name = node.callee.cppFunc, loc = node.loc, A = node.arguments;
+  if (name === 'gcd' || name === 'lcm') {
+    const R = node.gcdType;
+    const xs = [];
+    for (const a of A) xs.push(BigInt(numeric(convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), R, loc))));
+    const bits = BigInt(R.size * 8), max = R.signed ? (1n << (bits - 1n)) - 1n : (1n << bits) - 1n;
+    const [m, n] = xs.map(x => (x < 0n ? -x : x));
+    if (m > max || n > max) throw new CRuntimeError('overflow', `${name} の引数の絶対値が、${typeName(R)} に入りません（INT_MIN などの絶対値は表せません）`, loc, `the absolute value of an argument of std::${name} is not representable in '${typeName(R)}'`);
+    let a = m, b = n;
+    while (b !== 0n) [a, b] = [b, a % b];
+    let r = a;
+    if (name === 'lcm') {
+      r = m === 0n || n === 0n ? 0n : (m / a) * n;
+      if (r > max) throw new CRuntimeError('overflow', `lcm の結果（${r}）が、${typeName(R)} に入りません`, loc, `the result of std::lcm is not representable in '${typeName(R)}'`);
+    }
+    return R.size === 8 ? r : Number(r);
+  }
+  const first = yield rv(A[0], env, rt, d, cd), last = yield rv(A[1], env, rt, d, cd);
+  const it = decay(A[0].ctype), et = node.elemType;
+  const { base, from, to } = algoRange(name, first, last, it, et, loc);
+  const ptrAt = (b, i, t) => (isCppString(b) ? makePtr(b, i, T.char) : elemPtrOf(b, i, t));
+  const at = (i) => {
+    const x = isCppString(base) ? new CChar((base.bytes[i] << 24) >> 24) : locate(elemPtrOf(base, i, et), et, loc).get();
+    if (x === UNINIT) throw uninitError(null, loc);
+    return x;
+  };
+  const result = (i) => (isRandomIter(it) ? makeIter(base, i, et) : elemPtrOf(base, i, et));
+  const write = (b, i, t, v) => { store(ptrAt(b, i, t), t, isStruct(t) ? v : copyValue(v), loc); noteHeapWrite(); };
+  // *dst = std::move(*src)：動かした元の string（構造体の中の string も）は空になる
+  const moveAssign = (dst, src) => {
+    write(base, dst, et, at(src));
+    if (isStringType(et) || isStruct(et)) {
+      const lv = locate(ptrAt(base, src, et), et, loc), v = lv.get(), m = movedFrom(v);
+      if (m !== v) lv.set(m);
+      noteHeapWrite();
+    }
+  };
+  const cmp = (op, x, xt, y, yt) => (isPair(xt) && isPair(yt) ? pairCompare(op, x, y, xt, loc) : binaryOp(op, x, xt, y, yt, node.cmpType ?? (isArithType(xt) ? xt : null), loc) === 1);
+  const info = node.callable;
+  const fv = info ? (yield rv(A[{ transform: 3, accumulate: 3 }[name] ?? 2], env, rt, d, cd)) : null;
+  const f = info?.kind === 'functor' ? copyValue(fv) : fv;   // 関数オブジェクトは値で渡す（ライブラリの中の写しを呼ぶ）
+  const call = (srcs) => callAlgoFn(info, f, srcs, rt, d, cd, loc);
+  const pred = function* (i) { return truthy((yield call([{ ptr: ptrAt(base, i, et), t: et }])), loc); };
+  switch (name) {
+    case 'find_if': case 'find_if_not': case 'all_of': case 'any_of': case 'none_of': {
+      const want = name !== 'find_if_not' && name !== 'all_of';   // all_of は find_if_not、any_of・none_of は find_if（libstdc++）
+      let i = from;
+      while (i < to && (yield pred(i)) !== want) i++;
+      if (name === 'find_if' || name === 'find_if_not') return result(i);
+      return name === 'any_of' ? i < to : i === to;
+    }
+    case 'count_if': { let c = 0; for (let i = from; i < to; i++) if (yield pred(i)) c++; return BigInt(c); }
+    case 'for_each': { for (let i = from; i < to; i++) yield call([{ ptr: ptrAt(base, i, et), t: et }]); return undefined; }
+    case 'remove_if': case 'remove': {
+      const val = name === 'remove' ? (yield rv(A[2], env, rt, d, cd)) : null, vt = name === 'remove' ? decay(A[2].ctype) : null;
+      const hit = function* (i) { return name === 'remove' ? cmp('==', at(i), et, val, vt) : (yield pred(i)); };
+      let k = from;
+      while (k < to && !(yield hit(k))) k++;   // __find_if
+      if (k === to) return result(to);
+      let r = k;
+      for (let j = k + 1; j < to; j++) if (!(yield hit(j))) moveAssign(r++, j);
+      return result(r);
+    }
+    case 'unique': {
+      if (from === to) return result(to);
+      let k = from;   // adjacent_find
+      while (k + 1 < to && !cmp('==', at(k), et, at(k + 1), et)) k++;
+      if (k + 1 >= to) return result(to);
+      let dst = k;
+      for (let j = k + 2; j < to; j++) if (!cmp('==', at(dst), et, at(j), et)) moveAssign(++dst, j);
+      return result(dst + 1);
+    }
+    case 'fill': {
+      const v = yield rv(A[2], env, rt, d, cd), vt = decay(A[2].ctype);
+      for (let i = from; i < to; i++) write(base, i, et, convert(v, vt, et, loc));
+      return undefined;
+    }
+    case 'iota': {
+      const vt = decay(A[2].ctype);
+      let v = yield rv(A[2], env, rt, d, cd);
+      for (let i = from; i < to; i++) {
+        write(base, i, et, convert(v, vt, et, loc));
+        if (isFloating(vt)) v = convert(v + 1, T.double, vt, loc);
+        else { const pt = promote(vt); v = convert(arith('+', convert(v, vt, pt), pt.size === 8 ? 1n : 1, pt, loc), pt, vt, loc); }
+      }
+      return undefined;
+    }
+    case 'copy': case 'transform': {
+      const out = yield rv(A[2], env, rt, d, cd), ot = decay(A[2].ctype), oe = node.outType;
+      const o = algoRange(name, out, out, ot, oe, loc);
+      if (name === 'copy' && o.base === base && o.from >= from && o.from < to) {
+        throw new CRuntimeError('other', 'copy の書き込む先が、読む範囲の中にあります（重なる範囲の copy は結果が決まりません。後ろへずらすときは copy_backward を使います）', loc,
+          'the destination of std::copy is within the source range [first, last)');
+      }
+      for (let i = from; i < to; i++) {
+        const v = name === 'copy' ? convert(at(i), et, oe, loc) : convert((yield call([{ ptr: ptrAt(base, i, et), t: et }])), info.ret, oe, loc);
+        write(o.base, o.from + i - from, oe, v);
+      }
+      const k = o.from + to - from;
+      return isRandomIter(ot) ? makeIter(o.base, k, oe) : elemPtrOf(o.base, k, oe);
+    }
+    case 'accumulate': {
+      const T0 = node.initType;
+      let acc = yield rv(A[2], env, rt, d, cd);
+      acc = convert(acc, decay(A[2].ctype), T0, loc);
+      if (info) {   // __init = __binary_op(__init, *__first)：__init はライブラリの中の変数（参照の引数はそれを指す）
+        const box = boxPlace(acc, T0, rt);
+        for (let i = from; i < to; i++) store(box, T0, convert((yield call([{ ptr: box, t: T0 }, { ptr: ptrAt(base, i, et), t: et }])), info.ret, T0, loc), loc);
+        return copyValue(load(box, T0, loc));
+      }
+      for (let i = from; i < to; i++) {   // __init = __init + *__first（数は 2 つの型をそろえて足し、最初の値の型に戻す）
+        const s = binaryOp('+', acc, T0, at(i), et, node.sumType ?? null, loc);
+        acc = node.sumType ? convert(s, node.sumType, T0, loc) : s;
+      }
+      return acc;
+    }
+  }
+  throw new CRuntimeError('internal', `アルゴリズム ${name} がありません`, loc, `internal error: std::${name}`);
 }
 
 /** <iterator> の distance・next・prev・advance（ADR-038）。map・set のイテレーターは 1 つずつ動かす */
@@ -2162,6 +2314,7 @@ function* cppFuncCall(node, env, rt, d, cd) {
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   if (name === 'sort' || name === 'reverse') return (yield rangeOp(node, env, rt, d, cd));
   if (ALGOS.has(name)) return (yield algoCall(node, env, rt, d, cd));   // ADR-038
+  if (ALGOS2.has(name)) return (yield algo2Call(node, env, rt, d, cd));   // ADR-045
   if (ITER_FNS.has(name)) return (yield iterFnCall(node, env, rt, d, cd));
   if (name === 'max' || name === 'min') {
     const [a, b] = node.arguments;

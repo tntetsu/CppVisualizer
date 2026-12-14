@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-044 -->
+<!-- 反映済み: ADR-045 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -117,6 +117,8 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 続けて `deque` を動かした（ADR-043）。使い方は `vector` とほとんど同じなので、`vector` の型に `deque` の印を付けて同じ仕組みに乗せ、`push_front`・`pop_front` を足した。本物の `deque` は先頭に足しても要素を動かさないので、前に取った参照が同じ要素を指したままになる。エンジンのポインタは「箱と先頭からの位置」なので、`deque` ごとに先頭の要素の動かない番号を持ち、要素の位置をその番号から数えるようにした（画面の矢印と `&d[1]` の書き方は、いまの番号に直して見せる）。使えなくなるイテレーターは `-D_GLIBCXX_DEBUG` のライブラリと同じ所で止める。作業の途中で、`vector<int> w(v.begin(), v.end())`（イテレーターの範囲から作る）と `v == w` の誤った誤りを見つけた。前者は動くようにし、後者は「まだ」にした。残る XR-049 の C++ の分は `map` の構造体のキー。
 
 続けて `map` のキーに `pair` と、`operator<` を書いた構造体を使えるようにした（ADR-044）。構造体のキーは `set` と同じ赤黒木で、本物の `std::map` と同じ回数・同じ順に `operator<` を呼ぶので、ステップ実行で比べ方に入る回数も本物と同じ。キーを `m[{1, 2}]` と書けるように、`@lezer/cpp` に渡すソースだけ `[ ]` の中の `{ }` を `( )` に見せかけた。gdb との比較では、ライブラリの中から呼んだ比べ方から戻った所を「戻った」に数えない（gdb はライブラリの中へ戻る）。比べ方の型を書いた `map<K, V, Cmp>` は「まだ」。これで XR-049 の C++ の分は済んだ。
+
+続けて、田中さんの方針（開発でよく使うものも扱う）と機能の比較表に沿って、関数を渡すアルゴリズム（`find_if`・`count_if`・`all_of`・`any_of`・`none_of`・`for_each`・`transform`・`remove_if`）と、組で使う `fill`・`copy`・`remove`・`unique`、`<numeric>` の `accumulate`・`iota`・`gcd`・`lcm` を動かした（ADR-045）。渡した関数は libstdc++ と同じ順・同じ回数に呼び、ライブラリの中から呼んだ印を付けて gdb と同じ所で止まる。`remove_if` などで動かした元の `string` が空になるのも本物と同じ。`stable_sort`・`next_permutation`・`back_inserter` は「まだ」。
 
 ## 5. C の MVP の範囲（Phase 2）
 

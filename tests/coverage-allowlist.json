@@ -92,6 +92,10 @@
     {
       "code": "throw new CRuntimeError('unsupported', `map のメソッド ${name} は、まだ対応していません`, loc, `std::map::${name} is not supported yet`);",
       "why": "構造体のキーの map のメソッドは、静的な検査が find・lower_bound・upper_bound・count・erase・at だけに比べ方を付ける（check.js の mapMethod）ので、上の case ですべて扱っている（守りの行。ADR-044）"
+    },
+    {
+      "code": "throw new CRuntimeError('internal', `アルゴリズム ${name} がありません`, loc, `internal error: std::${name}`);",
+      "why": "algo2Call の switch は ALGOS2 の名前（gcd・lcm は先に扱う）をすべて扱っている（守りの行。ADR-045）"
     }
   ],
   "src/engine/memory.js": [

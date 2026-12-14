@@ -1209,15 +1209,15 @@ test('ADR-029 例 4（ADR-035 で変えた）：範囲 for の外の構造化束
 // ── ADR-030：エンジンの抜け（インタープリター単体 0.1.0 の Known Limitations で見つけたもの） ──
 const unsupportedOf = (e) => { assert.equal(e.unsupported, true, e.message); return e.gcc ?? e.english; };
 
-test('ADR-030 例 1：本物にある標準の関数（isblank・sinf・find_if）を呼ぶと「まだ対応していません」（「宣言されていません」と言わない）', () => {
+test('ADR-030 例 1：本物にある標準の関数（isblank・sinf・stable_sort）を呼ぶと「まだ対応していません」（「宣言されていません」と言わない）', () => {
   const c = runError(prog('    int b = isblank(32);\n    float f = sinf(1.0f);', '#include <ctype.h>\n#include <math.h>'));
   assert.equal(unsupportedOf(c), "the standard library function 'isblank' is not supported yet");
   assert.match(c.message, /標準ライブラリの関数 isblank は、まだ対応していません/);
-  // find は ADR-038 で動くようにした
-  const cpp = cppError(sbProg('    vector<int> v = {1, 2};\n    find_if(v.begin(), v.end(), [](int x) { return x > 1; });', '#include <algorithm>'));
-  assert.equal(unsupportedOf(cpp), "the standard library function 'find_if' is not supported yet");
+  // find は ADR-038、find_if は ADR-045 で動くようにした
+  const cpp = cppError(sbProg('    vector<int> v = {2, 1};\n    stable_sort(v.begin(), v.end());', '#include <algorithm>'));
+  assert.equal(unsupportedOf(cpp), "the standard library function 'stable_sort' is not supported yet");
   // std:: を付けても同じ（「std のメンバーでない」と言わない。ADR-038 の作業で見つけた）
-  assert.equal(unsupportedOf(cppError('#include <algorithm>\n#include <vector>\nint main() {\n    std::vector<int> v = {1, 2};\n    std::find_if(v.begin(), v.end(), [](int x) { return x > 1; });\n    return 0;\n}\n')), "the standard library function 'find_if' is not supported yet");
+  assert.equal(unsupportedOf(cppError('#include <algorithm>\n#include <vector>\nint main() {\n    std::vector<int> v = {2, 1};\n    std::stable_sort(v.begin(), v.end());\n    return 0;\n}\n')), "the standard library function 'stable_sort' is not supported yet");
   // 呼ばない名前の書き間違い（宣言していない変数）は、これまでどおり「宣言されていません」
   assert.equal(runError(prog('    int n = count + 1;')).gcc, "'count' undeclared (first use in this function)");
 });
@@ -1865,11 +1865,11 @@ test('ADR-038 例 3：push_back で領域を取り直したあとの古いイテ
   assert.equal(cppOut(iterMain('    vector<int> v;\n    v.reserve(4);\n    v.push_back(1);\n    auto it = v.begin();\n    v.push_back(2);\n    cout << *it << endl;')), '1\n');
 });
 
-test('ADR-038 例 4：逆向きのイテレーター（rbegin）・範囲の insert・比べ方を渡す max_element・find_if、swap の前に取ったイテレーターを swap のあとに使うことは「まだ対応していません」', () => {
+test('ADR-038 例 4：逆向きのイテレーター（rbegin）・範囲の insert・比べ方を渡す max_element・copy_if、swap の前に取ったイテレーターを swap のあとに使うことは「まだ対応していません」', () => {
   assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    auto it = v.rbegin();'))));
   assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    vector<int> w = {3};\n    v.insert(v.end(), w.begin(), w.end());'))));
   assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    auto it = max_element(v.begin(), v.end(), [](int a, int b) { return a > b; });'))));
-  assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2};\n    auto it = find_if(v.begin(), v.end(), [](int x) { return x > 1; });'))));
+  assert.ok(unsupportedOf(cppError(iterMain('    vector<int> v = {1, 2}, w(2);\n    auto it = copy_if(v.begin(), v.end(), w.begin(), [](int x) { return x > 1; });'))));   // find_if は ADR-045 で動くようにした
   // 本物では、swap の前に取ったイテレーターは相手のコンテナの要素へ移って使える。エンジンはまねず、誤りとも言わない
   const sw = cppError(iterMain('    vector<int> v = {1, 2, 3}, w = {9};\n    auto it = v.begin() + 2;\n    swap(v, w);\n    cout << *it << endl;'));
   assert.equal(sw.cause.kind, 'unsupported');
@@ -2300,4 +2300,52 @@ test('ADR-044 例 3：operator< のない構造体のキー・キーにできな
   assert.equal(e2.gcc, "no match for 'operator[]' (operand types are 'std::map<std::pair<int, int>, int>' and '<brace-enclosed initializer list>')");
   const e3 = cppError('#include <map>\n#include <functional>\nusing namespace std;\nint main() {\n    map<int, int, greater<int>> m;\n    return 0;\n}\n');
   assert.match(e3.message, /map の 3 つ目の型引数（比べ方の型） はまだ対応していません/);
+});
+
+// ── ADR-045：関数を渡すアルゴリズム（find_if・count_if・remove_if など）と <numeric> ──
+const algEx1 = `#include <iostream>
+#include <vector>
+#include <string>
+#include <algorithm>
+#include <numeric>
+using namespace std;
+int main() {
+    vector<int> score = {72, 45, 90, 38, 61};
+    int pass = count_if(score.begin(), score.end(), [](int s) { return s >= 60; });
+    score.erase(remove_if(score.begin(), score.end(), [](int s) { return s < 40; }), score.end());
+    cout << pass << " " << score.size() << " " << accumulate(score.begin(), score.end(), 0) << endl;
+    vector<double> price = {1.5, 2.5};
+    cout << accumulate(price.begin(), price.end(), 0) << " " << accumulate(price.begin(), price.end(), 0.0) << endl;
+    vector<string> names = {"ann", "", "bob"};
+    auto e = remove_if(names.begin(), names.end(), [](const string &t) { return t.empty(); });
+    for (auto &t : names) cout << "[" << t << "]";
+    cout << " " << (e - names.begin()) << endl;
+    return 0;
+}
+`;
+
+test('ADR-045 例 1：count_if・remove_if（erase と組で）・accumulate は g++ と同じ結果。小数の範囲を 0 から足すと int に切り捨てる。remove_if で動かした元の string は空になる', () => {
+  assert.equal(cppOut(algEx1), '3 4 268\n3 4\n[ann][bob][] 2\n');
+});
+
+test('ADR-045 例 2：ステップ実行で、渡したラムダ式に要素ごとに入る（count_if・remove_if は 5 回、文字列の remove_if は 3 回。本物と同じ回数）', () => {
+  const dbg = new CDebugger(algEx1, { lang: 'cpp' });
+  const calls = {};
+  const seen = new Set();
+  for (const e of dbg.trace) {
+    const f = e.callStack[1];
+    if (e.callStack.length === 2 && f.lambda && !seen.has(f.callId)) { seen.add(f.callId); calls[f.loc.line] = (calls[f.loc.line] ?? 0) + 1; }
+  }
+  assert.deepEqual(calls, { 9: 5, 10: 5, 15: 3 });
+});
+
+test('ADR-045 例 3：ラムダ式の引数の型が要素と合わない・accumulate の最初の値を "" にして string を足すと g++ と同じ誤り。::toupper は「まだ」', () => {
+  const e1 = cppError('#include <vector>\n#include <string>\n#include <algorithm>\nusing namespace std;\nint main() {\n    vector<int> v = {1, 2};\n    auto it = find_if(v.begin(), v.end(), [](string s) { return s.empty(); });\n    return 0;\n}\n');
+  assert.equal(e1.line, 7);
+  assert.equal(e1.gcc, "no match for call to '(main()::<lambda(std::string)>) (int&)'");
+  const e2 = cppError('#include <vector>\n#include <string>\n#include <numeric>\nusing namespace std;\nint main() {\n    vector<string> v = {"a", "b"};\n    string s = accumulate(v.begin(), v.end(), "");\n    return 0;\n}\n');
+  assert.equal(e2.gcc, "cannot convert 'std::__cxx11::basic_string<char>' to 'const char*' in assignment");
+  assert.match(e2.message, /string\(""\) と書きます/);
+  const e3 = cppError('#include <string>\n#include <algorithm>\n#include <cctype>\nusing namespace std;\nint main() {\n    string s = "ab";\n    transform(s.begin(), s.end(), s.begin(), ::toupper);\n    return 0;\n}\n');
+  assert.match(e3.message, /名前の前の ::.*はまだ対応していません/);
 });

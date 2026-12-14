@@ -96,25 +96,31 @@ def iter_repr(v):
             cur = int(v['_M_current'])
             for c in containers():
                 cn = str(c.type.strip_typedefs().unqualified())
-                if cn.startswith('std::vector<'):
-                    start, finish = c['_M_impl']['_M_start'], c['_M_impl']['_M_finish']
-                    size = start.dereference().type.sizeof or 1
-                    if int(start) <= cur <= int(finish) and int(start) != 0:
-                        return '<it+%d>' % ((cur - int(start)) // size)
-                elif cn.startswith('std::__cxx11::basic_string<'):
-                    p = int(c['_M_dataplus']['_M_p'])
-                    if p <= cur <= p + int(c['_M_string_length']):
-                        return '<it+%d>' % (cur - p)
+                try:   # 範囲 for の隠れた参照（__for_range）は、初期化の前はでたらめな所を指す。読めないコンテナは飛ばす（ADR-045）
+                    if cn.startswith('std::vector<'):
+                        start, finish = c['_M_impl']['_M_start'], c['_M_impl']['_M_finish']
+                        size = start.dereference().type.sizeof or 1
+                        if int(start) <= cur <= int(finish) and int(start) != 0:
+                            return '<it+%d>' % ((cur - int(start)) // size)
+                    elif cn.startswith('std::__cxx11::basic_string<'):
+                        p = int(c['_M_dataplus']['_M_p'])
+                        if p <= cur <= p + int(c['_M_string_length']):
+                            return '<it+%d>' % (cur - p)
+                except (gdb.error, gdb.MemoryError):
+                    continue
             return '<it>'
         if n.startswith('std::_Deque_iterator<'):   # deque（ADR-043）：先頭からの距離（libstdc++ の operator- と同じ式）
             for c in containers():
                 cn = str(c.type.strip_typedefs().unqualified())
                 if not cn.startswith('std::deque<') or is_pattern(c):
                     continue
-                st, fin = c['_M_impl']['_M_start'], c['_M_impl']['_M_finish']
-                k = deque_distance(v, st)
-                if k is not None and 0 <= k <= deque_distance(fin, st):
-                    return '<it+%d>' % k
+                try:   # 読めないコンテナ（初期化の前の __for_range）は飛ばす（ADR-045）
+                    st, fin = c['_M_impl']['_M_start'], c['_M_impl']['_M_finish']
+                    k = deque_distance(v, st)
+                    if k is not None and 0 <= k <= deque_distance(fin, st):
+                        return '<it+%d>' % k
+                except (gdb.error, gdb.MemoryError):
+                    continue
             return '<it>'
         if n.startswith('std::__detail::_Node_'):   # unordered_map・unordered_set（ADR-040）：要素のつながりを先頭からたどる
             cur = int(v['_M_cur'])
