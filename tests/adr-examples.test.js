@@ -2244,3 +2244,60 @@ test('ADR-043 例 3：要素を足したあとの前のイテレーター・pop_
   const e3 = cppError('#include <vector>\nusing namespace std;\nint main() {\n    vector<int> v;\n    v.push_front(1);\n    return 0;\n}\n');
   assert.match(e3.message, /vector には push_front というメソッドはありません/);
 });
+
+// ── ADR-044：map の pair のキー・operator< を書いた構造体のキー ──
+const mkEx1 = `#include <iostream>
+#include <map>
+using namespace std;
+struct Cell {
+    int r;
+    int c;
+    bool operator<(const Cell &o) const {
+        if (r != o.r) return r < o.r;
+        return c < o.c;
+    }
+};
+int main() {
+    map<Cell, int> cost;
+    cost[{1, 1}] = 5;
+    cost[{0, 2}] = 3;
+    cost[{1, 0}] = 4;
+    cost[{1, 1}] += 10;
+    map<pair<int, int>, string> name;
+    name[{2, 3}] = "b";
+    name[make_pair(1, 9)] = "a";
+    for (auto &[k, v] : cost) cout << k.r << k.c << "=" << v << " ";
+    cout << endl;
+    for (auto &[k, v] : name) cout << k.first << k.second << v << " ";
+    cout << cost.count({0, 2}) << endl;
+    return 0;
+}
+`;
+
+test('ADR-044 例 1：pair のキー・operator< を書いた構造体のキーの map は、キーの小さい順に並ぶ（g++ と同じ）', () => {
+  assert.equal(cppOut(mkEx1), '02=3 10=4 11=15 \n19a 23b 1\n');
+});
+
+test('ADR-044 例 2：cost[{1, 0}] = 4; の行からは Cell::operator< に 6 回入る（本物の std::map と同じ回数。空の map に足す 1 行目では入らない）。型の欄は map<Cell, int>', () => {
+  const dbg = new CDebugger(mkEx1, { lang: 'cpp' });
+  const calls = {};
+  const seen = new Set();
+  for (const e of dbg.trace) {
+    const f = e.callStack[1];
+    if (e.callStack.length === 2 && f.name === 'Cell::operator<' && !seen.has(f.callId)) { seen.add(f.callId); calls[f.loc.line] = (calls[f.loc.line] ?? 0) + 1; }
+  }
+  assert.deepEqual(calls, { 15: 3, 16: 6, 17: 3, 24: 3 });
+  const types = dbg.trace.findLast(e => e.callStack.length === 1).callStack[0].varTypes;
+  assert.equal(types.cost, 'map<Cell, int>');
+  assert.equal(types.name, 'map<pair<int, int>, string>');
+});
+
+test('ADR-044 例 3：operator< のない構造体のキー・キーにできない { } は g++ と同じ誤り、比べ方の型を書いた map は「まだ」', () => {
+  const e1 = cppError('#include <map>\nusing namespace std;\nstruct P {\n    int x;\n};\nint main() {\n    map<P, int> m;\n    m[{1}] = 2;\n    return 0;\n}\n');
+  assert.equal(e1.line, 8);
+  assert.equal(e1.gcc, "no match for 'operator<' (operand types are 'const P' and 'const P')");
+  const e2 = cppError('#include <map>\nusing namespace std;\nint main() {\n    map<pair<int, int>, int> m;\n    m[{1, 2, 3}] = 4;\n    return 0;\n}\n');
+  assert.equal(e2.gcc, "no match for 'operator[]' (operand types are 'std::map<std::pair<int, int>, int>' and '<brace-enclosed initializer list>')");
+  const e3 = cppError('#include <map>\n#include <functional>\nusing namespace std;\nint main() {\n    map<int, int, greater<int>> m;\n    return 0;\n}\n');
+  assert.match(e3.message, /map の 3 つ目の型引数（比べ方の型） はまだ対応していません/);
+});

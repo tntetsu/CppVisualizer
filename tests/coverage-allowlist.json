@@ -59,6 +59,39 @@
     {
       "code": "throw new Error(`範囲 for の隠れた変数 ${node.slot} がない`);",
       "why": "RangeTemp は check.js の userRange が範囲 for の中にだけ作り、その範囲 for の userRange が先に隠れた変数を置く（守りの行。ADR-039）"
+    },
+    {
+      "code": "return uniquePos(k);",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）"
+    },
+    {
+      "code": "if (lt(at(pos), k)) {",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）"
+    },
+    {
+      "code": "if (pos === rightmost(tree)) return { x: false, p: pos };",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）"
+    },
+    {
+      "code": "const after = next(pos);",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）"
+    },
+    {
+      "code": "if (lt(k, at(after))) return pos.right === null ? { x: false, p: pos } : { x: true, p: after };",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）"
+    },
+    {
+      "code": "return uniquePos(k);",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）",
+      "nth": 1
+    },
+    {
+      "code": "return { eq: pos };",
+      "why": "構造体のキーの map の手がかりの位置（_M_get_insert_hint_unique_pos の写し。ADR-044）は、m[k] で「k が手がかりの節より小さい」と確かめてから（stl_map.h の operator[] と同じ）か、手がかりなし（end()）で呼ぶので、ここは届かない。operator< の結果が副作用で変わるときだけ届く。libstdc++ の写しとして残す（守りの行）"
+    },
+    {
+      "code": "throw new CRuntimeError('unsupported', `map のメソッド ${name} は、まだ対応していません`, loc, `std::map::${name} is not supported yet`);",
+      "why": "構造体のキーの map のメソッドは、静的な検査が find・lower_bound・upper_bound・count・erase・at だけに比べ方を付ける（check.js の mapMethod）ので、上の case ですべて扱っている（守りの行。ADR-044）"
     }
   ],
   "src/engine/memory.js": [
@@ -139,20 +172,6 @@
     {
       "code": "return String(v);",
       "why": "repr に来る値の種類は上ですべて扱っている（守りの行。数・真偽値・文字・ポインタ・箱などは前の行で返る）"
-    }
-  ],
-  "src/engine/rbtree.js": [
-    {
-      "code": "let y = x.left;",
-      "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
-    },
-    {
-      "code": "while (y.right) y = y.right;",
-      "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
-    },
-    {
-      "code": "return y;",
-      "why": "prev は set の挿入の位置を探したあと（_M_get_insert_unique_pos の --__j）だけで使う。そこでは最後に見た節の左はいつも空（左が空だから止まった）なので、左の子をたどる通りは届かない。_Rb_tree_decrement の写しとして残す（守りの行）"
     }
   ],
   "src/engine/iterators.js": [

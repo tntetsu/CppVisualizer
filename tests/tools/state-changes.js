@@ -80,7 +80,7 @@ export function stateChanges(trace) {
     // 例外が抜けるときのデストラクタ（ライブラリの中から呼ばれ、gdb は止まらない）も比べない
     if (ev.callStack.some(f => f.site === 'implicit' || f.site === 'unwind')) continue;
     const frame = ev.callStack[ev.callStack.length - 1];
-    if (!alias.has(frame.callId) && !prev.has(frame.callId) && frame.site && lastLeft?.site === frame.site && lastLeft.name === frame.name) {
+    if (!alias.has(frame.callId) && !prev.has(frame.callId) && frame.site && frame.site !== 'library' && lastLeft?.site === frame.site && lastLeft.name === frame.name) {
       alias.set(frame.callId, lastLeft.key);
     }
     const key = alias.get(frame.callId) ?? frame.callId;
@@ -94,7 +94,9 @@ export function stateChanges(trace) {
     if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);
     // 呼んだ先から戻った所：gdb は、同じ行の中で次の関数を呼ぶなら止まらずにその中まで進む（(p += q) += q; の 1 つ目の
     // operator+= から戻った所では p の途中の値を見せない。Phase 8）。行の最後なら次の行の始まりで止まる
-    if (i > 0 && trace[i - 1].callDepth > ev.callDepth && !callsAgainOnLine(trace, i)) returnedTo.add(key);
+    // ライブラリの中から呼んだ比べ方（site 'library'。map・set の operator< など）から戻った所：gdb はライブラリの中へ戻り、
+    // 呼んだ行の途中では止まらない（cost[{2, 0}] = 8; の新しい要素の 0 を見せない。ADR-044）
+    if (i > 0 && trace[i - 1].callDepth > ev.callDepth && trace[i - 1].callStack[ev.callDepth]?.site !== 'library' && !callsAgainOnLine(trace, i)) returnedTo.add(key);
     const returned = returnedTo.has(key);
     if (returned) returnedTo.delete(key);
     if (!(first || leaving || newLine || returned)) continue;

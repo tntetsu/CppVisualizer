@@ -138,27 +138,42 @@ def iter_repr(v):
             cn = str(c.type.strip_typedefs().unqualified())
             if not re.match(r'std::(map|set|multiset)<', cn):
                 continue
-            header = c['_M_t']['_M_impl']['_M_header']
-            if int(header.address) == node:
-                return '<it+%d>' % int(c['_M_t']['_M_impl']['_M_node_count'])
-            x, i = header['_M_left'], 0   # 中順の最初（いちばん左）から _Rb_tree_increment で進める
-            for _ in range(int(c['_M_t']['_M_impl']['_M_node_count'])):
-                if int(x) == node:
-                    return '<it+%d>' % i
-                if int(x['_M_right']) != 0:
-                    x = x['_M_right']
-                    while int(x['_M_left']) != 0:
-                        x = x['_M_left']
-                else:
-                    y = x['_M_parent']
-                    while int(x) == int(y['_M_right']):
-                        x, y = y, y['_M_parent']
-                    if int(x['_M_right']) != int(y):
-                        x = y
-                i += 1
+            # 範囲 for の隠れた参照（__for_range）は、初期化の前はでたらめな所を指す。読めないコンテナは飛ばす（ADR-044）
+            try:
+                i = tree_index(c, node)
+            except (gdb.error, gdb.MemoryError):
+                continue
+            if i is not None:
+                return '<it+%d>' % i
         return '<it?>'   # どの木にもない＝消された要素を指す（エンジンも <it?>）
     except (gdb.error, gdb.MemoryError):
         return '<it>'
+
+
+def tree_index(c, node):
+    """map・set の木 c で、node が中順の何番目か（ヘッダーなら要素の数。木にないなら None）"""
+    header = c['_M_t']['_M_impl']['_M_header']
+    count = int(c['_M_t']['_M_impl']['_M_node_count'])
+    if count > 1_000_000:   # でたらめな所を読んだ（初期化の前の参照）。たどらない
+        return None
+    if int(header.address) == node:
+        return count
+    x, i = header['_M_left'], 0   # 中順の最初（いちばん左）から _Rb_tree_increment で進める
+    for _ in range(count):
+        if int(x) == node:
+            return i
+        if int(x['_M_right']) != 0:
+            x = x['_M_right']
+            while int(x['_M_left']) != 0:
+                x = x['_M_left']
+        else:
+            y = x['_M_parent']
+            while int(x) == int(y['_M_right']):
+                x, y = y, y['_M_parent']
+            if int(x['_M_right']) != int(y):
+                x = y
+        i += 1
+    return None
 
 
 def deque_distance(x, y):

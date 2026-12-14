@@ -124,6 +124,7 @@ export const isCppString = (v) => v?.__type__ === 'CppString';
 export const isCppMap = (v) => v?.__type__ === 'CppMap';
 export function copyMap(v, meta = null) {
   const m = { __type__: 'CppMap', __c: meta ?? { ctype: v.__c.ctype }, items: v.items.map(p => copyAggregate(p)) };
+  if (v.items.__rb) attachTree(m.items, cloneTree(v.items.__rb, m.items));   // 構造体のキーの map：木の形も写す（ADR-044）
   if (v.__ht) copyHt(m, v);   // unordered_map：バケツの数も写す（ADR-040）
   return m;
 }
@@ -154,7 +155,12 @@ export function copyAggregate(v, meta = null) {
 /** 構造体・配列の中身を、別の同じ型の値の中身で置き換える（箱は同じまま） */
 export function assignAggregate(dst, src) {
   noteHeapWrite();   // 中身を書き換える（write-tracking.js。台帳 XR-019）
-  if (isCppMap(dst)) { dst.items = src.items.map(p => copyAggregate(p)); copyHt(dst, src); return; }   // std::map の代入（unordered_map はバケツの数も。ADR-040）
+  if (isCppMap(dst)) {
+    dst.items = src.items.map(p => copyAggregate(p));
+    if (src.items.__rb) attachTree(dst.items, cloneTree(src.items.__rb, dst.items));   // 構造体のキーの map：木の形も写す（ADR-044）
+    copyHt(dst, src);
+    return;
+  }   // std::map の代入（unordered_map はバケツの数も。ADR-040）
   if (Array.isArray(dst) && isVector(dst.__c?.ctype)) {   // std::vector の代入：要素の数も変わる。中身を写す
     const items = src.map(x => copyValue(x));
     if (dst.__c?.ctype?.kind === 'vector') vecChange(dst, 0, items.length, '代入');   // v = w：前のイテレーターはすべて使えなくなる（ADR-038）

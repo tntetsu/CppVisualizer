@@ -512,7 +512,11 @@ function* addrOf(node, env, rt, d, cd) {
       }
       break;
     case 'MemberExpression': {
-      if (node.computed && node.mapIndex) return (yield mapSlot((yield ev(node.object)), node.object.ctype, (yield valueOf(node.property, node.object.ctype.key, env, rt, d, cd)), true, node.loc));
+      if (node.computed && node.mapIndex) {
+        const m = yield ev(node.object), mt = node.object.ctype, k = yield valueOf(node.property, mt.key, env, rt, d, cd);
+        if (node.userCompare) return (yield mapSlotUser(m, mt, k, true, userLess(node.userCompare, { of: mt.key }, rt, d, cd, node.loc, null), rt));   // 構造体のキー（ADR-044）
+        return (yield mapSlot(m, mt, k, true, node.loc));
+      }
       if (node.computed) {
         let a = (yield ev(node.object)), i = (yield ev(node.property));
         if (node.stringIndex) return makePtr(a, Number(i), T.char);   // s[i]：文字列の中の文字（memory.js の stringElement）
@@ -1271,10 +1275,11 @@ function userLess(info, t, rt, d, cd, loc, v) {
     return isStruct(pt) || isStringType(pt) ? copyValue(v) : convert(v, et, pt, loc);
   };
   function* call(a, b) {
-    const r = info.kind === 'closure' ? yield callClosure(v.__cmp, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc)   // pq(cmp) のラムダ式（ADR-037）
+    // site 'library'：ライブラリの中から呼んだ比べ方（gdb は戻るとライブラリの中へ戻り、呼んだ行の途中では止まらない。ADR-044）
+    const r = info.kind === 'closure' ? yield callClosure(v.__cmp, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, null, 'library')   // pq(cmp) のラムダ式（ADR-037）
       : info.kind === 'operator' && info.owner
-        ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, makePtr(a.base, a.offset, info.owner))   // a.operator<(b)
-        : yield callFunction(fn, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, { discarded: false }, self);
+        ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, makePtr(a.base, a.offset, info.owner), 'library')   // a.operator<(b)
+        : yield callFunction(fn, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, { discarded: false }, self, 'library');
     return truthy(r, loc);
   }
   return (a, b) => drive(call(a, b));
@@ -1692,14 +1697,150 @@ function movedFrom(v) {
   return v;
 }
 
-/** map のキーを比べる（数・文字・文字列） */
+/** map のキーを比べる（数・文字・文字列・pair。pair は first、等しければ second の順。ADR-044） */
 function keyCompare(a, b) {
+  if (a?.__type__ === 'CStruct') {
+    const ks = Object.keys(a.fields);
+    for (const k of ks) { const c = keyCompare(a.fields[k], b.fields[k]); if (c !== 0) return c; }
+    return 0;
+  }
   if (isCppString(a)) {
     for (let i = 0; i < Math.min(a.bytes.length, b.bytes.length); i++) if (a.bytes[i] !== b.bytes[i]) return a.bytes[i] - b.bytes[i];
     return a.bytes.length - b.bytes.length;
   }
   const x = numeric(a), y = numeric(b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+// ── 構造体のキーの map（ADR-044）：set（ADR-036）と同じ赤黒木を要素の並び（items）に付け、bits/stl_tree.h・stl_map.h の
+//    とおりに比べ方（キーの型の operator<）を呼ぶ ──
+
+/** 構造体のキーの map の木（なければ今の並びから、比べ方を呼ばずに右端へ足して作る） */
+function mapTree(m) {
+  if (m.items.__rb) return m.items.__rb;
+  const tree = attachTree(m.items, newTree());
+  m.items.forEach((x, i) => insertAndRebalance(tree, false, { val: x, idx: i }, rightmost(tree)));
+  return tree;
+}
+
+/** 木の中順を、画面に見せる要素の並びにする（節の idx を付け直す） */
+function mapSync(m, tree) {
+  const ns = inorder(tree);
+  m.items.length = 0;
+  ns.forEach((n, i) => { n.idx = i; m.items.push(n.val); });
+  noteHeapWrite();
+}
+
+/** 構造体のキーの map の木の操作。lt は比べ方（場所を 2 つ受け取る）。k はキーを入れた箱の場所 */
+function mapOps(m, mt, lt) {
+  const tree = mapTree(m), K = mt.key, ps = mt.pair.size, fo = mt.pair.fields[0].offset;
+  const at = (n) => makePtr(m, n.idx * ps + fo, K);
+  // _M_lower_bound・_M_upper_bound（null は end()）
+  const lower = (k) => { let n = tree.root, y = null; while (n) { if (!lt(at(n), k)) { y = n; n = n.left; } else n = n.right; } return y; };
+  const upper = (k) => { let n = tree.root, y = null; while (n) { if (lt(k, at(n))) { y = n; n = n.left; } else n = n.right; } return y; };
+  // _M_get_insert_unique_pos：{ x, p }（x は libstdc++ の __x が 0 でないか。p は親。null は header）か、同じキーなら { eq: 節 }
+  const uniquePos = (k) => {
+    let n = tree.root, y = null, comp = true;
+    while (n) { y = n; comp = lt(k, at(n)); n = comp ? n.left : n.right; }
+    let j = y;
+    if (comp) {
+      if (j === leftmost(tree)) return { x: false, p: y };
+      j = prev(j);
+    }
+    if (lt(at(j), k)) return { x: false, p: y };
+    return { eq: j };
+  };
+  // _M_get_insert_hint_unique_pos（pos は手がかりの節。null は end()）
+  const hintPos = (pos, k) => {
+    if (pos === null) {
+      if (m.items.length > 0 && lt(at(rightmost(tree)), k)) return { x: false, p: rightmost(tree) };
+      return uniquePos(k);
+    }
+    if (lt(k, at(pos))) {
+      if (pos === leftmost(tree)) return { x: true, p: pos };
+      const before = prev(pos);
+      if (lt(at(before), k)) return before.right === null ? { x: false, p: before } : { x: true, p: pos };
+      return uniquePos(k);
+    }
+    if (lt(at(pos), k)) {
+      if (pos === rightmost(tree)) return { x: false, p: pos };
+      const after = next(pos);
+      if (lt(k, at(after))) return pos.right === null ? { x: false, p: pos } : { x: true, p: after };
+      return uniquePos(k);
+    }
+    return { eq: pos };
+  };
+  // _M_insert_node：左に付けるか（x が 0 でない・header の下・新しいキーが親より小さい）
+  const insertAt = (r, k, pair) => {
+    const insertLeft = r.x || r.p === null || lt(k, at(r.p));
+    const node = { val: pair, idx: -1 };
+    insertAndRebalance(tree, insertLeft, node, r.p);
+    mapSync(m, tree);
+    return node;
+  };
+  // equal_range（set の equalRangeUser と同じ手順）：[最初の節, 終わりの節（null は end()）]
+  const equalRange = (k) => {
+    let n = tree.root, y = null;
+    while (n) {
+      if (lt(at(n), k)) n = n.right;
+      else if (lt(k, at(n))) { y = n; n = n.left; }
+      else {
+        let xu = n.right, yu = y;
+        y = n; n = n.left;
+        while (xu) { if (lt(k, at(xu))) { yu = xu; xu = xu.left; } else xu = xu.right; }   // g++ は引数を右から評価する（ADR-003）
+        let lo = y;
+        while (n) { if (!lt(at(n), k)) { lo = n; n = n.left; } else n = n.right; }
+        return [lo, yu];
+      }
+    }
+    return [y, y];
+  };
+  return { tree, at, lower, upper, hintPos, insertAt, equalRange };
+}
+
+/** 構造体のキーの map の m[k]（insert）・at・count：lower_bound のあと、もう 1 度比べる。なければ手がかりの位置に足す（stl_map.h の operator[]） */
+function* mapSlotUser(m, mt, kv, insert, lt, rt) {
+  const o = mapOps(m, mt, lt);
+  const k = boxPlace(kv, mt.key, rt);
+  let n = o.lower(k);
+  if (n === null || lt(k, o.at(n))) {
+    if (!insert) return null;
+    const pair = makeStorage(mt.pair, 'zero');
+    pair.fields.first = copyValue(kv);
+    pair.fields.second = yield valueOf(null, mt.val, null, null, 0, 0);
+    const kz = boxPlace(kv, mt.key, rt);   // _M_emplace_hint_unique：作った節のキーで比べる
+    const r = o.hintPos(n, kz);
+    n = r.eq ?? o.insertAt(r, kz, pair);
+    noteHeapWrite();
+  }
+  return makePtr(m, n.idx * mt.pair.size + mt.pair.fields[1].offset, mt.val);
+}
+
+/** 構造体のキーの map のメソッド（find・lower_bound・upper_bound・count・erase・at。ADR-044） */
+function* mapCallUser(name, m, mt, kv, lt, rt, loc, place) {
+  const o = mapOps(m, mt, lt);
+  const k = boxPlace(kv, mt.key, rt);
+  const iterOf = (n) => makeNodeIter(m, n === null ? m.items.length : n.idx);
+  switch (name) {
+    case 'find': { const j = o.lower(k); return iterOf(j === null || lt(k, o.at(j)) ? null : j); }
+    case 'lower_bound': return iterOf(o.lower(k));
+    case 'upper_bound': return iterOf(o.upper(k));
+    case 'count': { const j = o.lower(k); return j === null || lt(k, o.at(j)) ? 0n : 1n; }
+    case 'at': {
+      const j = o.lower(k);
+      if (j === null || lt(k, o.at(j))) throw cppThrowOutOfRange('map::at', loc);
+      const p = makePtr(m, j.idx * mt.pair.size + mt.pair.fields[1].offset, mt.val);
+      return place ? (place(p), undefined) : locate(p, mt.val, loc).get();
+    }
+    case 'erase': {   // _Rb_tree::erase(key)：equal_range の範囲を外す（全部なら clear()）
+      const [first, last] = o.equalRange(k);
+      const before = m.items.length;
+      if (first === leftmost(o.tree) && last === null) { attachTree(m.items, newTree()); m.items.length = 0; noteHeapWrite(); }
+      else { for (let z = first; z !== last;) { const nz = next(z); eraseAndRebalance(o.tree, z); z = nz; } mapSync(m, o.tree); }
+      return BigInt(before - m.items.length);
+    }
+  }
+  throw new CRuntimeError('unsupported', `map のメソッド ${name} は、まだ対応していません`, loc, `std::map::${name} is not supported yet`);
 }
 
 /**
@@ -1763,6 +1904,22 @@ function* hashListAssign(node, env, rt, d, cd) {
 function* buildMap(mi, mt, env, rt, d, cd) {
   if (mi.kind === 'copy') return copyMap((yield rv(mi.from, env, rt, d, cd)));
   const m = makeStorage(mt, 'zero');
+  if (mi.kind === 'list' && mi.compare) {   // 構造体のキー（ADR-044）：{ } の要素をすべて作ってから、end() を手がかりに 1 つずつ入れる（_M_insert_range_unique）
+    const lt = userLess(mi.compare, { of: mt.key }, rt, d, cd, mi.items[0].loc, null);
+    const kv = [];
+    for (const e of mi.items) kv.push([(yield valueOf(e.elements[0], mt.key, env, rt, d, cd)), (yield valueOf(e.elements[1], mt.val, env, rt, d, cd))]);
+    for (const [k, v] of kv) {
+      const o = mapOps(m, mt, lt);
+      const kz = boxPlace(k, mt.key, rt);
+      const r = o.hintPos(null, kz);
+      if (r.eq) continue;   // 同じキーは最初のものが残る
+      const pair = makeStorage(mt.pair, 'zero');
+      pair.fields.first = copyValue(k);
+      pair.fields.second = copyValue(v);
+      o.insertAt(r, kz, pair);
+    }
+    return m;
+  }
   if (mi.kind === 'list') {
     for (const e of mi.items) {
       const k = yield valueOf(e.elements[0], mt.key, env, rt, d, cd);
@@ -1783,6 +1940,7 @@ function* mapCall(node, env, rt, d, cd, place = null) {
   const m = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), mt, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const key = () => valueOf(node.arguments[0], mt.key, env, rt, d, cd);
+  if (node.userCompare) return (yield mapCallUser(name, m, mt, (yield key()), userLess(node.userCompare, { of: mt.key }, rt, d, cd, node.loc, null), rt, node.loc, place));   // 構造体のキー（ADR-044）
   // キー k で分ける境目（lower_bound：k より小さくない最初、upper_bound：k より大きい最初）
   const bound = (k, upper) => { let lo = 0, hi = m.items.length; while (lo < hi) { const mid = (lo + hi) >> 1; const c = keyCompare(m.items[mid].fields.first, k); if (upper ? c <= 0 : c < 0) lo = mid + 1; else hi = mid; } return lo; };
   switch (name) {
@@ -1805,10 +1963,20 @@ function* mapCall(node, env, rt, d, cd, place = null) {
       return undefined;
     }
     case 'lower_bound': case 'upper_bound': return makeNodeIter(m, bound((yield key()), name === 'upper_bound'));
-    case 'eraseIter': return eraseNode(m, m.items, (yield rv(node.arguments[0], env, rt, d, cd)), node.loc);
+    case 'eraseIter': {
+      const it = yield rv(node.arguments[0], env, rt, d, cd);
+      if (m.items.__rb) {   // 構造体のキー：木から外す（比べ方は呼ばない。ADR-044）
+        const k = nodeEraseCheck(m, it, node.loc);
+        const tree = mapTree(m);
+        eraseAndRebalance(tree, inorder(tree)[k]);
+        mapSync(m, tree);
+        return makeNodeIter(m, k);
+      }
+      return eraseNode(m, m.items, it, node.loc);
+    }
     case 'size': return BigInt(m.items.length);
     case 'empty': return m.items.length === 0;
-    case 'clear': m.items.length = 0; noteHeapWrite(); return undefined;
+    case 'clear': m.items.length = 0; if (m.items.__rb) attachTree(m.items, newTree()); noteHeapWrite(); return undefined;
     case 'count': return (yield mapSlot(m, mt, (yield key()), false, node.loc)) ? 1n : 0n;
     case 'erase': {
       const p = yield mapSlot(m, mt, (yield key()), false, node.loc);
@@ -2974,11 +3142,11 @@ function* makeClosure(node, env, rt, d, cd) {
 }
 
 /** クロージャを呼ぶ：ラムダ式の本体を、キャプチャした変数と引数を置いたフレームで実行する */
-function* callClosure(cl, args, rt, d, cd, loc, callNode = null) {
+function* callClosure(cl, args, rt, d, cd, loc, callNode = null, site = null) {
   const L = cl.lambda;
   if (!L.fnObj) noteHeapWrite();   // ラムダ式の構文木のノードに書き足す（クロージャの写しはこのノードも写す。write-tracking.js）
   L.fnObj ??= { id: { name: cl.name }, params: L.params, body: L.body, returnType: L.returnType, bodyEnd: L.bodyEnd, loc: L.loc, lambda: true };
-  return yield callFunction(L.fnObj, args, rt, d, cd, loc, callNode, null, null, cl.captures);
+  return yield callFunction(L.fnObj, args, rt, d, cd, loc, callNode, null, site, cl.captures);
 }
 
 /**

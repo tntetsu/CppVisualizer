@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-043 -->
+<!-- 反映済み: ADR-044 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -64,7 +64,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 テンプレート（`template <typename T>`）：関数テンプレート（`maxOf(3, 5)` のように引数から型を決める・`maxOf<double>(…)` と書く）と、クラステンプレート（`Stack<int>`。メンバー関数はクラスの中で定義）が使えます。コールスタックには `maxOf<int>` のように決まった型が付き、変数は実際の型（`int a`）で表示します。
 
-まだ使えないもの：多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、逆向きのイテレーター（`rbegin`）・条件の関数を渡すアルゴリズム（`find_if`）・ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`、クラスの中の `enum`、`map` の構造体のキー・`multimap` などほかのコンテナ、`vector` どうしの比べる演算（`v == w`）、`unordered_map` の自分で書いたハッシュの型。
+まだ使えないもの：多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、逆向きのイテレーター（`rbegin`）・条件の関数を渡すアルゴリズム（`find_if`）・ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`、クラスの中の `enum`、比べ方の型を書いた `map<K, V, Cmp>`・`multimap` などほかのコンテナ、`vector` どうしの比べる演算（`v == w`）、`unordered_map` の自分で書いたハッシュの型。
 
 ## ライブラリとして使う（c-interpreter・cpp-interpreter）
 

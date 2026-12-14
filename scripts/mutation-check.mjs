@@ -523,6 +523,28 @@ const MUTATIONS = [
   { name: 'deque：イテレーターの範囲から vector・deque を作れない', file: 'src/engine/check.js',
     from: '        return { kind: \'range\', first: args[0], last: args[1] };\n', to: '', test: 'tests/oracle.test.js' },
 
+  // map の pair・構造体のキー（ADR-044）
+  { name: 'map のキー：pair を first だけで比べる', file: 'src/engine/interpreter.js',
+    from: '    for (const k of ks) { const c = keyCompare(a.fields[k], b.fields[k]); if (c !== 0) return c; }', to: '    for (const k of ks.slice(0, 1)) { const c = keyCompare(a.fields[k], b.fields[k]); if (c !== 0) return c; }', test: 'tests/oracle.test.js' },
+  { name: 'map のキー：m[k] で lower_bound のあとのもう 1 度の比べを省く', file: 'src/engine/interpreter.js',
+    from: '  let n = o.lower(k);\n  if (n === null || lt(k, o.at(n))) {', to: '  let n = o.lower(k);\n  if (n === null) {', test: 'tests/adr-examples.test.js' },
+  { name: 'map のキー：end() を手がかりに足すとき、いちばん右の要素と比べる近道を省く', file: 'src/engine/interpreter.js',
+    from: '      if (m.items.length > 0 && lt(at(rightmost(tree)), k)) return { x: false, p: rightmost(tree) };\n', to: '', test: 'tests/line-state.test.js' },
+  { name: 'map のキー：{ } で作るとき、同じキーを 2 つとも入れる', file: 'src/engine/interpreter.js',
+    from: '      if (r.eq) continue;   // 同じキーは最初のものが残る\n', to: '      if (false) continue;\n', test: 'tests/oracle.test.js' },
+  { name: 'map のキー：erase(it) で木から外さない', file: 'src/engine/interpreter.js',
+    from: '        const tree = mapTree(m);\n        eraseAndRebalance(tree, inorder(tree)[k]);\n', to: '        const tree = mapTree(m);\n', test: 'tests/oracle.test.js' },
+  { name: 'map のキー：写すときに木の形を写さない（比べる回数が変わる）', file: 'src/engine/memory.js',
+    from: '  if (v.items.__rb) attachTree(m.items, cloneTree(v.items.__rb, m.items));   // 構造体のキーの map：木の形も写す（ADR-044）\n', to: '', test: 'tests/line-state.test.js' },
+  { name: 'map のキー：find で、見つからないとき end() でなく lower_bound を返す', file: 'src/engine/interpreter.js',
+    from: "    case 'find': { const j = o.lower(k); return iterOf(j === null || lt(k, o.at(j)) ? null : j); }", to: "    case 'find': { const j = o.lower(k); return iterOf(j); }", test: 'tests/ub.test.js' },
+  { name: 'map のキー：比べ方のフレームにライブラリの印を付けない（gdb と止まる所が違う）', file: 'src/engine/interpreter.js',
+    from: "makePtr(a.base, a.offset, info.owner), 'library')   // a.operator<(b)", to: 'makePtr(a.base, a.offset, info.owner))   // a.operator<(b)', test: 'tests/line-state.test.js' },
+  { name: 'map のキー：lezer に m[{1, 2}] の { } をそのまま見せる（文が構文エラーになる）', file: 'src/engine/parse.js',
+    from: "    for (const b of braces) out[b] = src[b] === '{' ? '(' : ')';\n", to: '', test: 'tests/oracle.test.js' },
+  { name: 'map のキー：比べ方の型を書いた map<K, V, Cmp> を「まだ」と言わない', file: 'src/engine/parse.js',
+    from: "      if (args.length > 2) throw err('map の 3 つ目の型引数（比べ方の型）', 'the comparison type of std::map', true);\n", to: '', test: 'tests/check.test.js' },
+
   // C の可変長引数（ADR-031。台帳 XR-052）
   { name: '可変長引数：渡した数より多く va_arg で読んでも止めない', file: 'src/engine/interpreter.js',
     from: '      if (i >= box.length) {', to: '      if (false) {', test: 'tests/ub.test.js' },
@@ -539,7 +561,7 @@ const MUTATIONS = [
   { name: '可変長引数：va_arg(ap, char) を止めない（gcc は警告し、実行すると止める）', file: 'src/engine/check.js',
     from: '    if (VA_PROMOTED.has(t.kind)) {', to: '    if (false) {', test: 'tests/check.test.js' },
   { name: '可変長引数：lezer に va_arg の型を見せる（宣言の初期化子の va_arg が構文エラーになる）', file: 'src/engine/parse.js',
-    from: "  const masked = maskVaArgTypes(lang === 'c' ? maskCppKeywords(source) : source);", to: "  const masked = lang === 'c' ? maskCppKeywords(source) : source;", test: 'tests/oracle.test.js' },
+    from: "  const masked = maskVaArgTypes(lang === 'c' ? maskCppKeywords(source) : maskSubscriptBraces(source));", to: "  const masked = lang === 'c' ? maskCppKeywords(source) : maskSubscriptBraces(source);", test: 'tests/oracle.test.js' },
   { name: '可変長引数：gdb との比較で ... を比べる（gdb にない変数で、いつも食い違う）', file: 'tests/tools/state-changes.js',
     from: "if (k === '...' || frame.varTypes?.[k] === 'va_list') delete vars[k];", to: "if (frame.varTypes?.[k] === 'va_list') delete vars[k];", test: 'tests/line-state.test.js' },
   // C++ の可変長引数（ADR-032）

@@ -1994,11 +1994,22 @@ class Checker {
           }
           if (isMap(a)) {   // m[k]（キーがなければ足す。ADR-009 の追記 5c）
             if (this.readOnly(e.object)) throw this.discardsError(e.object, '[ ]', e);   // const の map は [ ] で読めない（足すかもしれない。ADR-025）
-            this.initializer(e.property, a.key, e);
+            if (e.property.initList) {   // m[{1, 2}]（ADR-044）：キーにできない { } は、g++ と同じく [ ] が合わないと知らせる
+              try {
+                this.braceExpr(e.property, a.key);
+                this.initializer(e.property, a.key, e);
+              } catch (err) {
+                if (err.unsupported) throw err;
+                throw this.error(`m[{ … }] の { } を、キーの型 ${typeName(a.key)} の値にできません`, e,
+                  `no match for 'operator[]' (operand types are '${gppTypeName(a)}' and '<brace-enclosed initializer list>')`);
+              }
+            } else this.initializer(e.property, a.key, e);
+            e.userCompare = this.mapKeyCompare(a, e);   // 構造体のキー（ADR-044）
             e.mapIndex = true;
             e.lvalue = true;
             return a.val;
           }
+          if (e.property.initList) throw this.unsupportedError('map でない [ ] の中の { }', e.property, 'a braced list as a subscript');   // ADR-044
           let i = this.rvalue(e.property);
           if (isAdapter(a)) {   // q[0]・s[0]：queue・stack・priority_queue・set には [ ] がない（ADR-034）
             throw this.error(`${a.adapter} の要素は [ ] で読めません（${{ queue: 'q.front()・q.back()', stack: 's.top()', priority_queue: 'pq.top()', set: '範囲 for・s.count(x)' }[a.adapter]} を使います）`, e,
@@ -2562,8 +2573,10 @@ class Checker {
   /** map の初期化：空・{{"a", 1}, {"b", 2}}・写す（ADR-009 の追記 5c） */
   mapInit(mt, args, brace, init, at) {
     if (mt.unordered) this.hashable(mt, mt.key, at, !init && !args?.length);   // ADR-040
-    if (!(isArith(mt.key) || isStringType(mt.key))) {
-      const err = this.error(`map のキーにできるのは数と文字列です（${typeName(mt.key)} はまだ対応していません）`, at, `std::map with key type '${gppTypeName(mt.key)}' is not supported yet`);
+    // pair のキー（first・second の順に比べる）・構造体のキー（operator< で比べる。使う所で調べる）（ADR-044）
+    const userKey = !mt.unordered && isStruct(mt.key) && !isPair(mt.key);
+    if (!(isArith(mt.key) || isStringType(mt.key) || pairComparable(mt.key) || userKey)) {
+      const err = this.error(`map のキーにできるのは数・文字列・pair です（${typeName(mt.key)} はまだ対応していません）`, at, `std::map with key type '${gppTypeName(mt.key)}' is not supported yet`);
       err.unsupported = true;
       throw err;
     }
@@ -2574,7 +2587,7 @@ class Checker {
         this.initializer(e.elements[0], mt.key, at);
         this.initializer(e.elements[1], mt.val, at);
       }
-      return { kind: 'list', items };
+      return { kind: 'list', items, compare: userKey && items.length ? this.mapKeyCompare(mt, at) : null };
     }
     if (init) { this.expr(init); this.convertible(init, mt, init, 'init'); return { kind: 'copy', from: init }; }
     if (args?.length) { this.expr(args[0]); this.convertible(args[0], mt, args[0], 'init'); return { kind: 'copy', from: args[0] }; }
@@ -2617,8 +2630,18 @@ class Checker {
     if (e.arguments.length !== params.length) throw this.error(`m.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(mt)}::${name}'`);
     e.arguments.forEach((a, i) => this.initializer(a, params[i], e));
     e.mapMethod = name;
+    if (['find', 'lower_bound', 'upper_bound', 'count', 'erase', 'at'].includes(name)) e.userCompare = this.mapKeyCompare(mt, e);   // 構造体のキー（ADR-044）
     if (lvalue) e.lvalue = true;
     return ret;
+  }
+
+  /**
+   * 構造体のキーの map の比べ方（ADR-044）：キーの型の operator<（メンバーの const のものか、ふつうの関数）。set の要素と同じに調べる
+   * （g++ と同じく、使う所で調べる。宣言だけなら誤りにしない）。数・文字列・pair のキーは null（組み込みの比べ方）
+   */
+  mapKeyCompare(mt, at) {
+    if (mt.unordered || !isStruct(mt.key) || isPair(mt.key)) return null;
+    return this.userCompare({ of: mt.key, adapter: 'map', cmp: 'less', mapKey: true }, at);
   }
 
   /**
@@ -2708,7 +2731,7 @@ class Checker {
    * 誤りの文面はライブラリの中のもの）。実行に渡す { kind: 'operator' | 'functor', key, owner, params } を返す（数・文字列・pair の less・greater は null）
    */
   userCompare(t, at) {
-    if (!userOrdered(t)) return null;
+    if (!userOrdered(t) && !t.mapKey) return null;   // mapKey：map の構造体のキー（ADR-044）
     const x = t.of, A = t.adapter;
     const tn = typeName(x).replace(/^struct /, '');
     if (isStruct(x) && (this.needsDtor(x) || this.methodOwner(x, 'operator=') || this.ctorsOf(x)?.some(o => o.type.params.length === 1 && isRef(o.type.params[0]) && sameType(o.type.params[0].to, x)))) {

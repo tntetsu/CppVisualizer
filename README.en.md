@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-043 -->
+<!-- 反映済み: ADR-044 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -63,7 +63,7 @@ Functions returning references (`int &first(…)`, `Vec &operator+=`, `operator[
 
 Templates (`template <typename T>`): function templates (the types are deduced from the arguments, as in `maxOf(3, 5)`, or written as `maxOf<double>(…)`) and class templates (`Stack<int>`, with member functions defined inside the class). The call stack shows the chosen types, as in `maxOf<int>`, and variables are shown with their actual types (`int a`).
 
-Not supported yet: multiple inheritance, template specialization, non-type template parameters (`template <int N>`), default template arguments, member functions of class templates defined outside the class, overloaded function templates, `mutable` lambdas and lambdas with `auto` parameters, reverse iterators (`rbegin`), algorithms that take a predicate (`find_if`) and range-based `for` with non-member `begin(r)` and `end(r)`, enums inside a class, `struct` keys of `map` and other containers such as `multimap`, comparing `vector`s with `v == w`, user-defined hash types for `unordered_map`.
+Not supported yet: multiple inheritance, template specialization, non-type template parameters (`template <int N>`), default template arguments, member functions of class templates defined outside the class, overloaded function templates, `mutable` lambdas and lambdas with `auto` parameters, reverse iterators (`rbegin`), algorithms that take a predicate (`find_if`) and range-based `for` with non-member `begin(r)` and `end(r)`, enums inside a class, `map<K, V, Cmp>` with a comparison type and other containers such as `multimap`, comparing `vector`s with `v == w`, user-defined hash types for `unordered_map`.
 
 ## Using it as a library (c-interpreter / cpp-interpreter)
 

@@ -148,6 +148,10 @@ const cppCases = [
   ['pop_back のあとの end()（ADR-043）', cpp('    deque<int> d = {1, 2};\n    auto e = d.end();\n    d.pop_back();\n    if (d.begin() != e) cout << 1 << endl;', '#include <deque>'), 'dangling', 9, /pop_back/],
   ['pop_front で消した要素を指す参照（ADR-043）', cpp('    deque<int> d = {1, 2};\n    int &r = d.front();\n    d.pop_front();\n    cout << r << endl;', '#include <deque>'), 'out-of-bounds', 9, /deque の範囲の外/],
   ['空の deque の pop_front（ADR-043）', cpp('    deque<int> d;\n    d.pop_front();', '#include <deque>'), 'out-of-bounds', 7, /空の deque/],
+  // map の pair・構造体のキー（ADR-044）：比べ方の中の未初期化の値・消した要素のイテレーター
+  ['map のキーの比べ方（operator<）で、値を入れていないメンバーを読む（ADR-044）', cpp('    map<P, int> m;\n    m[{1, 2}] = 1;\n    P q;\n    q.x = 1;\n    m[q] = 2;', '#include <map>\nstruct P {\n    int x;\n    int y;\n    bool operator<(const P &o) const {\n        return y < o.y;\n    }\n};'), 'uninit', 9],
+  ['構造体のキーの map の find が見つけなかったときの end() の ->（ADR-044）', cpp('    map<P, int> m;\n    m[{1}] = 2;\n    m[{9}] = 3;\n    cout << m.find({5})->second << endl;', '#include <map>\nstruct P {\n    int x;\n    bool operator<(const P &o) const {\n        return x < o.x;\n    }\n};'), 'out-of-bounds', 15],
+  ['erase(キー) で消した pair のキーの要素のイテレーター（ADR-044）', cpp('    map<pair<int, int>, int> m;\n    m[{1, 2}] = 1;\n    auto it = m.find({1, 2});\n    m.erase({1, 2});\n    cout << it->second << endl;', '#include <map>'), 'dangling', 10, /erase/],
 ];
 for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {

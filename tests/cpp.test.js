@@ -121,7 +121,7 @@ test('まだ対応していない：vector・map のメソッド、greater<int>(
   assert.match(unsupported(v('    vector<int> a = {1};\n    a.insert(a.begin(), {1, 2});')).message, /v\.insert\(位置, \{ … \}\) はまだ対応していません/);
   assert.match(unsupported(v('    map<int, int> m;\n    m.equal_range(1);')).message, /map のメソッド equal_range は、まだ対応していません/);
   assert.match(unsupported(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), greater<int>());')).message, /テンプレート greater<…> はまだ対応していません/);
-  assert.match(unsupported(v('    map<vector<int>, int> m;')).message, /map のキーにできるのは数と文字列です/);
+  assert.match(unsupported(v('    map<vector<int>, int> m;')).message, /map のキーにできるのは数・文字列・pair です/);
 });
 
 test('vector・sort の使い方の誤り：日本語の説明で止める（g++ のテンプレートの長い文面とは比べない）', () => {

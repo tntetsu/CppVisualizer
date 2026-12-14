@@ -98,7 +98,10 @@ function stdTemplate(name, args, err, constFirst = false) {
     return t.cmpName;
   };
   switch (name) {
-    case 'map': count(2); return mapType(args[0], args[1]);
+    case 'map':   // map<K, V, Cmp>（比べ方の型を書く）はまだ（キーの型の operator< か pair・数・文字列の順。ADR-044）
+      if (args.length > 2) throw err('map の 3 つ目の型引数（比べ方の型）', 'the comparison type of std::map', true);
+      count(2);
+      return mapType(args[0], args[1]);
     // unordered_map<K, V>・unordered_set<T>（ADR-040）：ハッシュの型・等しさの型を書くのはまだ
     case 'unordered_map':
       if (args.length > 2) throw err('unordered_map の 3 つ目の型引数（ハッシュの型）', 'the hash type of std::unordered_map', true);
@@ -442,9 +445,8 @@ class ExprParser {
       if (!tk || tk.t !== 'op') return e;
       if (tk.v === '[') {
         this.next();
-        // m[{1, 2}]（map の pair のキーなど）：まだ（構文エラーとは言わない。ADR-036 で見つけた）
-        if (this.ctx.lang === 'cpp' && this.at('{')) throw this.ctx.unsupported('添字の { }（m[{1, 2}]。キーを変数に入れて m[k] と書きます）', this.peek().from, 'a braced list as a subscript');
-        const property = this.parseExpr(1);
+        // m[{1, 2}]（map の pair・構造体のキー。ADR-044）：{ } の並びを読む（map でない [ ] の { } は、静的な検査が「まだ」と言う）
+        const property = this.ctx.lang === 'cpp' && this.at('{') ? this.parseInitializer() : this.parseExpr(1);
         const close = this.expect(']');
         e = this.node('MemberExpression', e.range[0], close.to, { object: e, property, computed: true });
       } else if (tk.v === '(') {
@@ -1062,6 +1064,39 @@ function isArrayBraceDef(n) {
 }
 
 /**
+ * m[{1, 2}]（map の pair・構造体のキー。ADR-044）の { } を、同じ長さの ( ) に見せかける。@lezer/cpp は [ ] の中の { } を
+ * ブロックと読んで文を誤りとする。木からは位置だけを使い、式は元のソースから読み直す（ADR-001）ので、意味は変わらない
+ */
+export function maskSubscriptBraces(src) {
+  if (!src.includes('[')) return src;
+  const out = src.split('');
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") { for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++; continue; }
+    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 1; continue; }
+    if (c !== '[') continue;
+    let j = i + 1;
+    while (/\s/.test(src[j] ?? '')) j++;
+    if (src[j] !== '{') continue;
+    // 対応する } と、その次の ]（文字列の中の { } は数えない）
+    let depth = 0, k = j, braces = [];
+    for (; k < src.length; k++) {
+      const d = src[k];
+      if (d === '"' || d === "'") { for (k++; k < src.length && src[k] !== d; k++) if (src[k] === '\\') k++; continue; }
+      if (d === '{') { depth++; braces.push(k); } else if (d === '}') { braces.push(k); if (--depth === 0) break; } else if (d === ';') break;
+    }
+    if (depth !== 0) continue;
+    let m = k + 1;
+    while (/\s/.test(src[m] ?? '')) m++;
+    if (src[m] !== ']') continue;
+    for (const b of braces) out[b] = src[b] === '{' ? '(' : ')';
+    i = k;
+  }
+  return out.join('');
+}
+
+/**
  * va_arg(ap, char *) の型を、同じ長さの名前（______）に見せかける（ADR-031）。@lezer/cpp は呼び出しの引数に型を読めず、
  * int x = va_arg(ap, int); の宣言を誤りとする。木からは位置だけを使い、式は元のソースから読み直す（ADR-001）ので、意味は変わらない
  */
@@ -1078,7 +1113,7 @@ function maskVaArgTypes(src) {
  * @throws {CSyntaxError}
  */
 export function parse(source, { lang = 'c' } = {}) {
-  const masked = maskVaArgTypes(lang === 'c' ? maskCppKeywords(source) : source);
+  const masked = maskVaArgTypes(lang === 'c' ? maskCppKeywords(source) : maskSubscriptBraces(source));
   const cppTree = cppParser.parse(masked);
   const pm = positionMapper(source);
   const ctx = new Ctx(source, pm, lang);
