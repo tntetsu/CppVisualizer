@@ -103,11 +103,23 @@ export function makeStorage(type, fill, meta = null) {
   }
   if (type === T.string) return new CppString();   // std::string は、宣言しただけでも空の文字列（C++ のコンストラクタ）
   if (type.kind === 'smart') return null;   // unique_ptr・shared_ptr・weak_ptr は、宣言しただけでも空（ADR-046）
+  if (type.kind === 'mutex') return makeMutex(null);   // クラスのフィールドの mutex（ADR-048。名前は使った式から付ける）
   return fill === 'zero' ? zeroOf(type) : UNINIT;
+}
+
+/**
+ * mutex の値（ADR-048）：{ __type__: 'CMutex', owner }（owner は持っているスレッドの名前。画面が見せる）。
+ * スケジューラーの情報 { owner, waiters, name, view } は m（列挙しないので写さない）
+ */
+export function makeMutex(name) {
+  const v = { __type__: 'CMutex', owner: null };
+  Object.defineProperty(v, 'm', { value: { owner: null, waiters: [], name, view: v }, enumerable: false });
+  return v;
 }
 
 /** スカラーの型の 0 の値 */
 export function zeroOf(type) {
+  if (type.kind === 'atomic') return zeroOf(type.of);   // atomic<int>（ADR-048）
   if (type === T.bool) return false;
   if (isCharType(type)) return new CChar(0);
   if (isInteger(type)) return type.size === 8 ? 0n : 0;

@@ -93,6 +93,7 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CClosure') return 'string';   // ラムダ式の値：1 つの値（lambda#1。Phase 6b）
       if (v.__type__ === 'CManip') return 'string';   // endl（式評価の cout << endl。これまで [object Object] と書いていた）
       if (v.__type__ === 'CNodeIter') return 'string';   // map・set のイテレーター：1 つの値（矢印。ADR-038）
+      if (v.__type__ === 'CThread' || v.__type__ === 'CMutex' || v.__type__ === 'CLock') return 'string';   // スレッド・mutex・lock（ADR-048）
       if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
       if (isArr(v)) return 'sequence';
       if (isStructVal(v)) return 'object';
@@ -115,6 +116,10 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CFnPtr') return v.name;   // 関数へのポインタ：指す関数の名前（add）
       if (v.__type__ === 'CClosure') return v.name;   // ラムダ式の値：lambda#1（呼んだときのフレームの名前と同じ）
       if (v.__type__ === 'CManip') return v.name;   // endl
+      // スレッド（ADR-048）：thread 1・(joined)・(detached)・(no thread)、mutex は unlocked・locked (thread 1)、lock は owns m・released m
+      if (v.__type__ === 'CThread') return /^thread /.test(v.state) ? v.state : `(${v.state})`;
+      if (v.__type__ === 'CMutex') return v.owner ? `locked (${v.owner})` : 'unlocked';
+      if (v.__type__ === 'CLock') return `${v.owns ? 'owns' : 'released'} ${pointerText(v.mutex).replace(/^&/, '')}`;
       const iv = iterView(v, m.literal);   // イテレーター（ADR-038）：→v[1]・→m["b"]・→s{5}・v.end()
       if (iv) return v.paren && iv.text.startsWith('→') ? `(${iv.text})` : iv.text;
       if (isPtr(v)) {
@@ -163,6 +168,7 @@ export function makeValueModel(nullText) {
     /** ポインタの指す先：{ target, key }（箱とその中のマス）か { variable, frame }（変数）。ポインタでなければ null */
     pointer(v) {
       if (isRefVal(v)) v = v.ptr;   // 参照：結び付けた先への矢印
+      if (v?.__type__ === 'CLock') v = v.mutex;   // lock_guard・unique_lock：持つ mutex への矢印（ADR-048）
       const iv = iterView(v, m.literal);   // イテレーター（ADR-038）：指す要素への矢印。end() は矢印を描かない
       if (iv) v = iv.ptr;
       if (!isPtr(v)) return null;
@@ -260,6 +266,26 @@ export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
   globalScope: { hideEmpty: true },
   controlFlow: { switchCases: true },
   valueModel: cValueModel,
+  // スレッド（ADR-048）：見出しは main・thread 1 (a)（作った順の番号と変数の名前）。メモリのビューの STACK をスレッドごとの段にし、
+  // 止まっているスレッドの変数も描く。画面の文言のうち、Go の言葉（ゴルーチン・go 文）で書いたものを C++ の言葉に差し替える
+  flowLabel: (f) => f.name,
+  flowStacks: true,
+  messages: {
+    ja: {
+      'flow-follow-title': 'ステップのボタンで、このスレッドのイベントだけに止まる（ほかのスレッドのイベントは飛ばす）',
+      'race-var': 'データ競合：ほかのスレッドが同期なしで読み書きした（未定義動作）',
+      'race-found': 'データ競合',
+      'flow-leak': 'main が終わったので途中で止まった',
+      'memoryview-flow-not-started': '{line} 行目で std::thread を作り、まだ動いていない',
+    },
+    en: {
+      'flow-follow-title': 'Step buttons stop only at events of this thread; events of other threads are skipped',
+      'race-var': 'Data race: another thread read or wrote it without synchronization (undefined behavior)',
+      'race-found': 'Data race',
+      'flow-leak': 'stopped in the middle because main returned',
+      'memoryview-flow-not-started': 'std::thread created at line {line}, not running yet',
+    },
+  },
   // コード表示の色分け。先頭の 2 つは HTML エスケープの前に順に当てる。文字列を先にして、文字列の中の // をコメントにしない
   syntaxTokens: [
     { cls: 'tok-string',  re: /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g },

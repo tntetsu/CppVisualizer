@@ -64,7 +64,10 @@ export function tokenize(src, from = 0, to = src.length) {
         }
       }
       while (i < to && /[uUlLfF]/.test(src[i])) i++;
-      if (i < to && isIdChar(src[i])) {
+      // 100ms・2s（C++ の chrono の時間のリテラル。ADR-048）：字句としては数に含め、使えるかは式の解析器が決める
+      const ud = /^[0-9]+$/.test(src.slice(start, i)) ? src.slice(i, Math.min(to, i + 4)).match(/^(ms|us|ns|min|h|s)(?![A-Za-z0-9_])/) : null;
+      if (ud) i += ud[1].length;
+      else if (i < to && isIdChar(src[i])) {
         while (i < to && isIdChar(src[i])) i++;
         const text = src.slice(start, i);
         const suffix = text.replace(/^(0[xX][0-9a-fA-F]*|[0-9.]*([eE][+-]?[0-9]+)?)/, '');

@@ -147,6 +147,14 @@
           "queue / stack (BFS, DFS)"
         ],
         [
+          "45_threads_mutex",
+          "Threads (join, mutex)"
+        ],
+        [
+          "46_atomic_count",
+          "Threads (atomic counter)"
+        ],
+        [
           "37_exceptions",
           "Exceptions"
         ],

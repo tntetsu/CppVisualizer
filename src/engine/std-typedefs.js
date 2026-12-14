@@ -42,9 +42,11 @@ const CPP_TABLE = {
   cstdio: S, cstring: S, ctime: S, 'stdio.h': S, 'string.h': S, 'time.h': S,
   cstdint: STDINT, 'stdint.h': STDINT,
   memory: [...SP, ...STDINT],   // <memory> は <stdint.h> を含む（std:: の名前は含まない）
+  // スレッド（ADR-048）：g++ 13 で調べたもの
+  thread: [...S, ...STDINT], chrono: [...S, ...STDINT], mutex: [...SP, ...STDINT], atomic: STDINT,
 };
 /** C++：ヘッダー → std:: で使える名前（C の名前のヘッダーは、別のヘッダーを含む stdlib.h・math.h だけ） */
-const CPP_STD_TABLE = { 'stdlib.h': SP, 'math.h': SP, cstdint: [...SP, ...STDINT] };
+const CPP_STD_TABLE = { 'stdlib.h': SP, 'math.h': SP, cstdint: [...SP, ...STDINT], thread: [...SP, ...STDINT], chrono: [...SP, ...STDINT], mutex: [...SP, ...STDINT] };
 const CPP_STD_DEFAULT = SP;
 
 /** std:: で書ける名前（ほかの名前は、型として引かない） */

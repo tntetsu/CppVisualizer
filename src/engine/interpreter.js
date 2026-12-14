@@ -9,20 +9,21 @@ import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSigna
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
   T, VA_SLOT, smartType, isSmart, isOwningSmart, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
-  isPair, userOrdered, isIter, isRandomIter,
+  isPair, userOrdered, isIter, isRandomIter, isAtomic, isSyncType, isThreadType, isMutexType, isLockType, isDuration,
 } from './types.js';
 import { elemPtr as elemPtrOf, dqLo, dqShift, dqInvalidate, makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
 import { htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
-  ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange,
+  ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange, makeMutex,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay, ownsSmart, ownsDtor, classDtor } from './check.js';
 import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
 import { stdSort, makeHeap, pushHeap, popHeap } from './stdsort.js';
-import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
+import { FlowTrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
+import { Threads } from './threads.js';
 
 // 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間とメモリで決める。
 // 記録の時間は書き込みの追跡で深さに比例するようにした（ADR-017）。メモリはまだ深さの 2 乗（イベントごとにフレームの数の長さの配列）。
@@ -85,9 +86,21 @@ function swapMark(v) {
  * - 後置の演算子（[ ]・->・後置の ++/--）の左のポインタ（node.postfixOperand）は、paren の印を付ける。
  *   言語プロファイルが (&arr[0]) と書き、式評価のビューの (&arr[0])[1] が C として正しく読める
  */
-class CRecorder extends TrackingRecorder {
+class CRecorder extends FlowTrackingRecorder {
   /** 0 でなければ記録しない（コンパイラが作るコードの中・static の変数の初期化。enter は null を返し、exit は何もしない） */
   muted = 0;
+  #races = null;
+
+  /** データ競合（ADR-048 ★2）：止める前のイベントに、競合した 2 つの読み書きを持たせる（画面の印。Java の noteRace と同じ形） */
+  noteRace(r) { (this.#races ??= []).push(Object.freeze(r)); }
+
+  eventExtras() {
+    const extras = super.eventExtras();
+    if (!extras.flows) return extras;
+    const races = this.#races;
+    this.#races = null;
+    return races ? { ...extras, races } : extras;
+  }
 
   enter(node, env, depth, callDepth) {
     if (this.muted || node.noRecord) return null;   // noRecord：コンパイラが作る式（範囲 for の __begin != __end など。ADR-039）
@@ -108,7 +121,8 @@ class CRecorder extends TrackingRecorder {
 }
 
 export function createRecorder(maxSteps = 0) {
-  return new CRecorder(maxSteps, { clone: cloneValue });
+  // flowStacks：止まっているスレッドのフレームの変数も写す（ADR-048。スレッドを使わないプログラムでは何もしない）
+  return new CRecorder(maxSteps, { clone: cloneValue, flowStacks: true });
 }
 
 /** C のスコープ。types：変数の型、refs：&x の箱、blocks：このスコープの配列・構造体の箱、frame：関数のフレーム */
@@ -163,8 +177,266 @@ export function createRuntime(recorder, ast, { stdin = '' } = {}) {
       if (text) recorder.write(text);
     },
   };
+  // スレッド（ADR-048）：データ競合は未定義動作として止める（★2 案 a）
+  rt.threads = new Threads(rt, { race: (r) => { throw raceError(r, rt.threads); } });
+  raceWatch = null;
   return rt;
 }
+
+// ── スレッド（ADR-048 段階 1。スケジューラーは threads.js） ─────────────────────
+
+/** データ競合を見張るスケジューラー（2 つ目のスレッドを作ってから。読み書きの所が見る） */
+let raceWatch = null;
+
+/** 場所 p（locate の結果 lv）の読み書きを、データ競合の見張りに知らせる。同期の物（atomic・mutex など）は数えない */
+function noteAccess(p, lv, type, write, loc) {
+  if (isSyncType(type) || !p || p === UNINIT) return;
+  const b = p.base;
+  if (isVarRef(b)) raceWatch.access(b.scope, b.name, write, loc, b.name);
+  else raceWatch.access(b, lv.where, write, loc, lv.where);
+}
+
+/** データ競合の誤り（TSan が知らせる所で止める。本物の TSan の 1 行目に寄せる） */
+function raceError(r, threads) {
+  const nameOf = (id) => threads.list.find(x => x.id === id)?.name ?? '?';
+  const what = (w) => (w ? '書き込み' : '読み出し');
+  const en = (w) => (w ? 'write' : 'read');
+  return new CRuntimeError('data-race',
+    `データ競合：${nameOf(r.flow)} の${what(r.write)}と、${nameOf(r.prev.flow)} の ${r.prev.line} 行目の${what(r.prev.write)}が、${r.name} を同期なしで使いました。`
+    + `どちらが先かが決まらず、結果が決まらない未定義動作です（mutex で守るか、atomic を使います）`, r.loc,
+    `ThreadSanitizer: data race on '${r.name}' (${en(r.write)} by ${nameOf(r.flow)}, previous ${en(r.prev.write)} by ${nameOf(r.prev.flow)} at line ${r.prev.line})`);
+}
+
+/** スレッドの値：{ __type__: 'CThread', state }（state は見せる文字列）。動いているスレッドの情報は th（列挙しない。写さない） */
+function threadValue(th, state) {
+  const v = { __type__: 'CThread', state };
+  Object.defineProperty(v, 'th', { value: th, writable: true, enumerable: false });
+  return v;
+}
+
+/** 式の名前（m・c.m・p->m・ms[…]。mutex の説明に使う） */
+function exprLabel(n) {
+  if (n.type === 'Identifier') return n.name;
+  if (n.type === 'MemberExpression') return n.computed ? `${exprLabel(n.object)}[…]` : `${exprLabel(n.object)}${n.arrow ? '->' : '.'}${n.property.name}`;
+  if (n.type === 'UnaryExpression' && n.operator === '*') return `*${exprLabel(n.argument)}`;
+  return '…';
+}
+
+/** mutex の値の、スケジューラーの情報（名前がなければ、使った式の名前を付ける。クラスのフィールドの mutex） */
+function mutexOf(mv, node) {
+  if (!mv.m.name) mv.m.name = exprLabel(node);
+  return mv.m;
+}
+
+/** mutex の見え方を、スケジューラーの情報に合わせる（持ち主が変わった） */
+function syncMutexView(m) {
+  const owner = m.owner?.name ?? null;
+  if (m.view.owner !== owner) { m.view.owner = owner; noteHeapWrite(); }
+}
+
+/** atomic の場所ごとの同期の印（データ競合の見張りが「先に起きた」をたどる） */
+const atomicSyncs = new WeakMap();
+function atomicSync(p) {
+  return isVarRef(p.base) ? atomicSyncOf(p.base.scope, p.base.name) : atomicSyncOf(p.base, p.offset);
+}
+function atomicSyncOf(holder, key) {
+  let m = atomicSyncs.get(holder);
+  if (!m) atomicSyncs.set(holder, m = new Map());
+  if (!m.has(key)) m.set(key, {});
+  return m.get(key);
+}
+
+/** atomic の場所 p の値を読む・書く（ひとまとまり。同期として扱う） */
+function atomicLoad(p, t, loc, rt) {
+  const v = load(p, t, loc);
+  rt.threads.atomic(atomicSync(p));
+  return v;
+}
+function atomicStore(p, t, v, loc, rt) {
+  store(p, t, v, loc);
+  rt.threads.atomic(atomicSync(p));
+}
+/** atomic の整数の計算：桁あふれは本物と同じく折り返す（未定義動作にならない） */
+function atomicArith(op, a, b, t, loc) {
+  const pt = promote(t.of);
+  const x = convert(a, t.of, pt), y = convert(b, t.of, pt);
+  const big = (v) => BigInt(v);
+  const r = { '+': (u, w) => u + w, '-': (u, w) => u - w, '&': (u, w) => u & w, '|': (u, w) => u | w, '^': (u, w) => u ^ w }[op](big(x), big(y));
+  return wrapInt(pt.size === 8 ? r : Number(BigInt.asIntN(64, r)), t.of);
+}
+
+/** terminate の誤り（join も detach もしない std::thread が壊れた。本物は終わりのコード 134） */
+function terminateError(name, th, loc, assign = false) {
+  return new CRuntimeError('terminate',
+    `${th.name} を join も detach もしないまま、変数 ${name} ${assign ? 'に別のスレッドを代入しました' : 'の寿命が終わりました'}。本物のプログラムはここで止まります（std::terminate）。`
+    + `寿命が終わる前に ${name}.join() で終わりを待つか、${name}.detach() で切り離します`, loc, 'terminate called without an active exception');
+}
+
+/** join・detach できないスレッド（作っていない・join 済み・detach 済み）：本物は std::system_error を投げる（捕まえるのはまだ） */
+function notJoinableError(name, op, v, loc) {
+  const why = v.state === 'joined' ? 'もう join した' : v.state === 'detached' ? ' detach した' : '動かす関数を渡さずに作った';
+  return new CRuntimeError('other', `${name}.${op}() はできません（${name} は${why}スレッドです。join・detach できるのは、動いているスレッドに 1 回だけです）`, loc,
+    "terminate called after throwing an instance of 'std::system_error'\n  what():  Invalid argument");
+}
+
+/**
+ * std::thread を作る：呼ぶ関数と引数を、作ったスレッドで求めて写し（参照の引数は std::ref の先）、新しいスレッドで呼ぶ。
+ * info は静的な検査が置いた { fn, args }。label は見出しに添える変数の名前
+ */
+function* spawnThread(info, node, env, rt, d, cd, label) {
+  const { fn, args, callable: c } = info;
+  let target;
+  if (fn.kind === 'function') target = { fn: rt.functions.get(fn.key) };
+  else {
+    const v = yield rv(c, env, rt, d, cd);
+    if (fn.kind === 'closure') target = { closure: v };
+    else target = { fn: fnTarget(v, c.loc) };
+  }
+  const vals = [];
+  for (const [i, a] of args.entries()) {
+    const p = fn.params[i];
+    if (a.threadRef) {   // std::ref(x)：x を指す参照
+      const tok = rt.recorder.enter(a, env, d, cd);
+      const x = a.arguments[0];
+      const xp = yield addrOf(x, env, rt, d, cd);
+      const to = isRef(p) ? p.to : decay(x.ctype);
+      rt.recorder.exit(tok, locate(xp, to, x.loc).get());
+      const r = { __type__: 'CRef', ptr: makePtr(xp.base, xp.offset, to), to };
+      vals.push(isRef(p) ? r : convert(load(r.ptr, to, a.loc), to, p, a.loc));
+      continue;
+    }
+    const want = isRef(p) ? p.to : p;
+    const raw = yield rv(a, env, rt, d, cd);
+    const cv = isContainer(raw) || isCppString(raw) ? copyValue(raw) : convert(raw, decay(a.ctype), want, a.loc);
+    if (!isRef(p)) { vals.push(cv); continue; }
+    // const T &：スレッドが持つ写しに結び付ける（本物も、引数を写してから渡す）
+    const hold = new CScope(null, 'block');
+    hold.define('arg', cv);
+    hold.types.set('arg', want);
+    vals.push({ __type__: 'CRef', ptr: makePtr(varRef(hold, 'arg', want, rt.alloc), 0, want), to: want });
+  }
+  const th = rt.threads.spawn(function* body() {
+    if (target.closure) return (yield callClosure(target.closure, vals, rt, 0, 0, node.loc));
+    return (yield callFunction(target.fn, vals, rt, 0, 0, node.loc));
+  }, node.loc, label);
+  if (rt.threads.race.on) raceWatch = rt.threads;
+  return threadValue(th, th.name.replace(/ \(.*\)$/, ''));
+}
+
+/** thread・mutex・lock_guard・unique_lock・atomic・chrono の時間の変数の宣言（静的な検査の syncArgs） */
+function* syncDecl(decl, env, rt, d, cd, fill) {
+  const name = decl.id.name;
+  const t = decl.ctype;
+  const a = decl.syncArgs;
+  let v;
+  switch (t.kind) {
+    case 'thread': v = a ? (yield spawnThread(a, decl, env, rt, d, cd, name)) : threadValue(null, 'no thread'); break;
+    case 'mutex': v = makeMutex(name); break;
+    case 'lock': {
+      const mx = a[0];
+      const tok = rt.recorder.enter(mx, env, d, cd);
+      const mp = yield addrOf(mx, env, rt, d, cd);
+      const mv = locate(mp, T.mutex, mx.loc).get();
+      rt.recorder.exit(tok, mv);
+      yield* rt.threads.lock(mutexOf(mv, mx), decl.loc);
+      syncMutexView(mv.m);
+      v = { __type__: 'CLock', mutex: makePtr(mp.base, mp.offset, T.mutex), owns: true };
+      Object.defineProperty(v, 'mx', { value: mv, enumerable: false });
+      break;
+    }
+    case 'atomic':
+      v = a.length ? convert((yield rv(a[0], env, rt, d, cd)), decay(a[0].ctype), t.of, a[0].loc) : fill === 'zero' ? zeroOf(t.of) : UNINIT;
+      break;
+    case 'duration': v = yield durationValue(t, a[0], env, rt, d, cd); break;
+  }
+  declareVar(env, name, t, rt, fill);
+  env.bindings.set(name, v);
+  if (t.kind === 'thread' || t.kind === 'lock') { env.dtors.push({ syncVar: name, scope: env, type: t, loc: decl.loc }); noteHeapWrite(); }
+}
+
+/** chrono の時間の値（数。単位は型）：数か、別の単位の時間から */
+function* durationValue(t, a, env, rt, d, cd) {
+  const v = yield rv(a, env, rt, d, cd);
+  const at = decay(a.ctype);
+  if (isDuration(at)) return BigInt(Math.round(Number(v) * at.ms / t.ms));
+  return BigInt(numeric(v));
+}
+
+/** thread(f, 1)・chrono::milliseconds(100)：一時的な値 */
+function* syncTemp(node, env, rt, d, cd) {
+  if (isDuration(node.ctype)) return (yield durationValue(node.ctype, node.args[0], env, rt, d, cd));
+  return node.syncArgs ? (yield spawnThread(node.syncArgs, node, env, rt, d, cd, null)) : threadValue(null, 'no thread');
+}
+
+/** スコープの終わり：join も detach もしないスレッドは terminate、持っている unique_lock・lock_guard は unlock */
+function* syncRelease(box, rt) {
+  const v = box.scope.bindings.get(box.syncVar);
+  if (box.type.kind === 'thread') {
+    if (v?.th) throw terminateError(box.syncVar, v.th, box.loc);
+    return;
+  }
+  if (box.type.kind === 'vector') {   // vector<thread>：前の要素から壊す（libstdc++ の _Destroy）
+    v.forEach((x, i) => { if (x?.th) throw terminateError(`${box.syncVar}[${i}]`, x.th, box.loc); });
+    return;
+  }
+  if (v?.owns) {
+    rt.threads.unlock(v.mx.m, box.loc);
+    syncMutexView(v.mx.m);
+  }
+}
+
+/** t.join()・m.lock()・lk.unlock()・c.load()・c.fetch_add(1)・d.count()（ADR-048） */
+function* syncCall(node, env, rt, d, cd) {
+  const name = node.syncMethod;
+  const obj = node.callee.object;
+  const t = obj.ctype;
+  const p = obj.lvalue ? (yield addrOf(obj, env, rt, d, cd)) : null;
+  const v = p ? locate(p, t, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
+  const label = exprLabel(obj);
+  const a0 = node.arguments[0];
+  const arg = a0 ? convert((yield rv(a0, env, rt, d, cd)), decay(a0.ctype), t.kind === 'atomic' ? t.of : decay(a0.ctype), a0.loc) : undefined;
+  switch (t.kind) {
+    case 'thread':
+      if (name === 'joinable') return !!v.th;
+      if (!v.th) throw notJoinableError(label, name, v, node.loc);
+      if (name === 'join') yield* rt.threads.join(v.th, node.loc);
+      else rt.threads.detach(v.th);
+      v.th = null;
+      v.state = name === 'join' ? 'joined' : 'detached';
+      noteHeapWrite();
+      return undefined;
+    case 'mutex': case 'lock': {
+      const m = t.kind === 'mutex' ? mutexOf(v, obj) : v.mx.m;
+      if (name === 'owns_lock') return !!v.owns;
+      if (t.kind === 'lock' && name !== 'unlock' && v.owns) {
+        throw new CRuntimeError('other', `${label} はもう mutex を持っています（unique_lock の lock は、unlock したあとにだけ使えます）`, node.loc,
+          "terminate called after throwing an instance of 'std::system_error'\n  what():  Resource deadlock avoided");
+      }
+      if (t.kind === 'lock' && name === 'unlock' && !v.owns) {
+        throw new CRuntimeError('other', `${label} は mutex を持っていないので、unlock できません`, node.loc,
+          "terminate called after throwing an instance of 'std::system_error'\n  what():  Operation not permitted");
+      }
+      let r;
+      if (name === 'lock') yield* rt.threads.lock(m, node.loc);
+      else if (name === 'unlock') rt.threads.unlock(m, node.loc);
+      else r = rt.threads.tryLock(m, node.loc);
+      syncMutexView(m);
+      if (t.kind === 'lock') { v.owns = name === 'unlock' ? false : name === 'lock' ? true : r; noteHeapWrite(); }
+      return r;
+    }
+    case 'atomic': {
+      const old = atomicLoad(p, t, node.loc, rt);
+      if (name === 'load') return old;
+      const nv = name === 'fetch_add' ? atomicArith('+', old, arg, t, node.loc) : name === 'fetch_sub' ? atomicArith('-', old, arg, t, node.loc) : arg;
+      atomicStore(p, t, nv, node.loc, rt);
+      return name === 'store' ? undefined : old;
+    }
+    case 'duration': return BigInt(v);
+  }
+  return undefined;
+}
+
 
 // ── 値 ─────────────────────────────────────────────────────────────────────────
 
@@ -465,6 +737,7 @@ function* rv(node, env, rt, d, cd) {
 /** 型 type の場所 p から読む（まだ値がなければ未定義動作） */
 function load(p, type, loc) {
   const lv = locate(p, type, loc);
+  if (raceWatch) noteAccess(p, lv, type, false, loc);
   const v = lv.get();
   if (v === UNINIT) throw uninitError(lv.where, loc);
   return v;
@@ -472,6 +745,7 @@ function load(p, type, loc) {
 
 function store(p, type, v, loc) {
   const lv = locate(p, type, loc, { writing: true });
+  if (raceWatch) noteAccess(p, lv, type, true, loc);
   if (isStruct(type) || isArray(type) || isVector(type) || isMap(type)) assignAggregate(lv.get(), v);
   else lv.set(v);
 }
@@ -628,6 +902,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'VariableDeclaration': {
       for (const decl of node.declarations) {
         if (decl.bindNames) { yield bindingDeclaration(decl, env, rt, d, callDepth); continue; }   // auto [a, b] = p;（ADR-035）
+        if (decl.syncArgs !== undefined) { yield syncDecl(decl, env, rt, d, callDepth, node.global || node.static ? 'zero' : 'uninit'); continue; }   // thread・mutex など（ADR-048）
         const name = decl.id.name;
         const type = decl.ctype;
         // 初期化子を評価してから変数を作る（初期化の途中の値を見せない。gdb でも、戻り値の構造体は変数に直接書かれる）
@@ -663,6 +938,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         }
         if (decl.arrayElem) (yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth));
         if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
+        if (isVector(type) && isThreadType(type.of)) { env.dtors.push({ syncVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // vector<thread>（ADR-048）
         if (ownsDtor(type)) { env.dtors.push({ smartVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // スコープの終わりに指す先を手放す（ADR-046）・要素を壊す（ADR-047）
       }
       yield destroyTemps(rt, d, callDepth);
@@ -793,6 +1069,8 @@ function* _eval(node, env, rt, depth, callDepth) {
       // 自分の初期化子の中の自分（int x = x;）：まだ値がない
       if (!s) throw uninitError(node.name, node.loc);
       const v = s.bindings.get(node.name);
+      if (raceWatch && v?.__type__ !== 'CRef' && !isSyncType(node.ctype)) raceWatch.access(s, node.name, false, node.loc, node.name);   // データ競合（ADR-048）
+      if (raceWatch && isAtomic(node.ctype)) rt.threads.atomic(atomicSyncOf(s, node.name));   // atomic の読み出し（load）は同期
       if (v === UNINIT) throw uninitError(node.name, node.loc);
       if (v?.__type__ === 'CRef') return load(v.ptr, v.to, node.loc);   // 参照：結び付けた先の値
       return v;
@@ -830,8 +1108,26 @@ function* _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'AssignmentExpression': {
+      if (node.threadAssign) {   // t = thread(f)（ADR-048）：前のスレッドを join も detach もしていなければ terminate
+        const p = yield addrOf(node.left, env, rt, d, callDepth);
+        const v = yield val(node.right);
+        const slot = locate(p, node.left.ctype, node.loc);
+        const old = slot.get();
+        if (old?.th) throw terminateError(exprLabel(node.left), old.th, node.loc, true);
+        if (v.th) { rt.threads.rename(v.th, exprLabel(node.left)); v.state = v.th.name.replace(/ \(.*\)$/, ''); }
+        store(p, node.left.ctype, v, node.loc);
+        return v;
+      }
       if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // a += b（operator+=。Phase 7c）・a = b（Phase 8）
       if (node.hashListAssign) return (yield hashListAssign(node, env, rt, d, callDepth));   // unordered の s = {…}（ADR-040）
+      if (node.atomicOp) {   // c = 5・c += 2（atomic。ADR-048）
+        const p = yield addrOf(node.left, env, rt, d, callDepth);
+        const at = node.left.ctype;
+        const r = convert((yield val(node.right)), decay(node.right.ctype), at.of, node.loc);
+        const nv = node.operator === '=' ? r : atomicArith(node.operator.slice(0, -1), atomicLoad(p, at, node.loc, rt), r, at, node.loc);
+        atomicStore(p, at, nv, node.loc, rt);
+        return nv;
+      }
       const p = yield addrOf(node.left, env, rt, d, callDepth);
       const lt = node.left.ctype;
       if (node.operator === '=') {
@@ -863,6 +1159,14 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'UpdateExpression': {
       if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // ++v・v++（operator++。Phase 8）
+      if (node.atomicOp) {   // ++c（atomic。ADR-048）：読んで書くのをひとまとまりに（桁あふれは折り返す）
+        const p = yield addrOf(node.argument, env, rt, d, callDepth);
+        const at = node.argument.ctype;
+        const old = atomicLoad(p, at, node.loc, rt);
+        const nv = atomicArith(node.operator === '++' ? '+' : '-', old, 1, at, node.loc);
+        atomicStore(p, at, nv, node.loc, rt);
+        return node.prefix ? nv : old;
+      }
       const p = yield addrOf(node.argument, env, rt, d, callDepth);
       const t = node.argument.ctype;
       const old = load(p, t, node.loc);
@@ -1102,6 +1406,7 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
       const re = vecChange(v, v.length, v.length + 1, node.emplace ? 'emplace_back' : 'push_back');
       v.push(x);
       noteHeapWrite();
+      if (x?.th && v.__c.name) { rt.threads.rename(x.th, `${v.__c.name}[${v.length - 1}]`); x.state = x.th.name.replace(/ \(.*\)$/, ''); }   // vector<thread>（ADR-048）：見出しに要素の名前
       if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）
       return undefined;
     }
@@ -2424,6 +2729,12 @@ function* cppFuncCall(node, env, rt, d, cd) {
   const name = node.callee.cppFunc;
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   if (name === 'move') return (yield moveCall(node, env, rt, d, cd));   // ADR-046
+  if (name === 'sleep_for') {   // std::this_thread::sleep_for（ADR-048）：仮の時計で眠る
+    const a = node.arguments[0];
+    const v = yield rv(a, env, rt, d, cd);
+    yield* rt.threads.sleep(Number(v) * decay(a.ctype).ms, node.loc);
+    return undefined;
+  }
   if (name === 'sort' || name === 'reverse') return (yield rangeOp(node, env, rt, d, cd));
   if (ALGOS.has(name)) return (yield algoCall(node, env, rt, d, cd));   // ADR-038
   if (ALGOS2.has(name)) return (yield algo2Call(node, env, rt, d, cd));   // ADR-045
@@ -3190,6 +3501,7 @@ function* runDtors(scope, rt, d, cd, site = null) {
   scope.dtors = [];
   for (const box of list.reverse()) {
     if (box.smartVar !== undefined && box.elided) continue;
+    if (box.syncVar !== undefined) { yield syncRelease(box, rt); continue; }   // thread・lock_guard・unique_lock（ADR-048）
     if (box.smartVar !== undefined) { yield releaseValue(box.scope.bindings.get(box.smartVar), box.type, rt, d, cd, site, box.loc); continue; }   // スマートポインタの変数（ADR-046）
     if (box.arrayDtor) {   // クラスの配列（ADR-021）：後ろの要素から
       for (let i = box.n - 1; i >= 0; i--) yield destroy(makePtr(box.arr, i * box.et.size, box.et), box.et, rt, d, cd, site ?? box.site);
@@ -3231,6 +3543,7 @@ function* destroyTemps(rt, d, cd) {
 
 /** Counter(5)・Counter{1, 2}：一時的なオブジェクトを作る */
 function* construct(node, env, rt, d, cd) {
+  if (node.syncArgs !== undefined) return (yield syncTemp(node, env, rt, d, cd));   // thread(f)・chrono::milliseconds(100)（ADR-048）
   const st = node.ctype;
   if (isExc(st)) {   // runtime_error("…")
     const a = node.args[0];
@@ -3876,6 +4189,7 @@ function* call(node, env, rt, d, cd) {
   if (node.mapMethod) return (yield mapCall(node, env, rt, d, cd));
   if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
   if (node.smartMethod) return (yield smartCall(node, env, rt, d, cd));   // ADR-046
+  if (node.syncMethod) return (yield syncCall(node, env, rt, d, cd));   // ADR-048
   if (node.adapterMethod) return (yield adapterCall(node, env, rt, d, cd));   // ADR-034
   if (node.method) return (yield methodCallRt(node, env, rt, d, cd));
   if (node.stringMethod) return (yield stringCall(node, env, rt, d, cd));

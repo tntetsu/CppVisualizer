@@ -218,7 +218,7 @@ const MUTATIONS = [
     from: 'if HANDOFF not in touched.split("\\n") and int(ct) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
   // 書き込みの追跡（ADR-017、台帳 XR-019）：知らせ忘れると、使い回した写しが古いまま表示される
   ...[
-    ['vector の push_back を知らせない', 'src/engine/interpreter.js', "      v.push(x);\n      noteHeapWrite();\n      if (re && ed)", "      v.push(x);\n      if (re && ed)"],
+    ['vector の push_back を知らせない', 'src/engine/interpreter.js', "      v.push(x);\n      noteHeapWrite();\n      if (x?.th", "      v.push(x);\n      if (x?.th"],
     ['要素・フィールドへの書き込みを知らせない', 'src/engine/memory.js', 'set: (v) => { noteHeapWrite(block); holder[key] = v; }', 'set: (v) => { holder[key] = v; }'],
     ['static の変数のスコープを、ほかのスコープと同じに数える', 'src/engine/interpreter.js', "new TrackedMap(this, kind === 'static')", 'new TrackedMap(this, false)'],
     ['スコープの終わり（箱がなくなる）を知らせない', 'src/engine/interpreter.js', '  if (scope.blocks.length) noteHeapWrite();', '  if (false) noteHeapWrite();'],
@@ -600,6 +600,24 @@ const MUTATIONS = [
     from: "      else if (!parts && ownsDtor(vt)) yield releaseValue(", to: "      else if (false) yield releaseValue(", test: 'tests/oracle.test.js' },
   { name: 'スマートポインタ：gdb との比較で、スコープを抜けたスマートポインタの最後の値を記録しない', file: 'tests/tools/state-changes.js',
     from: "    if (seen && prev.has(key) && Object.keys(seen).some(", to: "    if (false && Object.keys(seen).some(", test: 'tests/line-state.test.js' },
+
+  // スレッド（ADR-048）
+  { name: 'スレッド：join で相手の時計を受け取らない（join のあとの読み出しをデータ競合と言う）', file: 'src/engine/threads.js',
+    from: "    this.race.acquire(this.cur, th);\n  }\n\n  /** t.detach()", to: "  }\n\n  /** t.detach()", test: 'tests/race.test.js' },
+  { name: 'スレッド：mutex を取ったときに時計を受け取らない（守った読み書きをデータ競合と言う）', file: 'src/engine/threads.js',
+    from: "      yield* this.#block(`lock ${m.name} (held by ${m.owner.name})`, loc, () => { m.waiters = m.waiters.filter(x => x !== me); });\n    }\n    this.race.acquire(me, m);", to: "      yield* this.#block(`lock ${m.name} (held by ${m.owner.name})`, loc, () => { m.waiters = m.waiters.filter(x => x !== me); });\n    }", test: 'tests/race.test.js' },
+  { name: 'スレッド：atomic の操作を同期として扱わない', file: 'src/engine/threads.js',
+    from: "  atomic(o) {\n    this.race.acquire(this.cur, o);\n    this.race.release(this.cur, o);", to: "  atomic(o) {", test: 'tests/threads.test.js' },
+  { name: 'スレッド：持っている mutex をもう一度 lock しても止めない', file: 'src/engine/threads.js',
+    from: "    if (m.owner === me) {\n      throw new CRuntimeError('other', `${me.name} が、自分で lock している mutex ${m.name} を、もう一度", to: "    if (false) {\n      throw new CRuntimeError('other', `${me.name} が、自分で lock している mutex ${m.name} を、もう一度", test: 'tests/threads.test.js' },
+  { name: 'スレッド：unlock で、待っているスレッドに渡さない（デッドロックと言う）', file: 'src/engine/threads.js',
+    from: "    const next = m.waiters.shift();\n    m.owner = next ?? null;\n    if (next) this.#wake(next);", to: "    m.owner = null;", test: 'tests/threads.test.js' },
+  { name: 'スレッド：join も detach もしない thread が壊れても止めない', file: 'src/engine/interpreter.js',
+    from: "    if (v?.th) throw terminateError(box.syncVar, v.th, box.loc);", to: '', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：動いている thread への代入を止めない', file: 'src/engine/interpreter.js',
+    from: "        if (old?.th) throw terminateError(exprLabel(node.left), old.th, node.loc, true);", to: '', test: 'tests/threads.test.js' },
+  { name: 'スレッド：detach したスレッドが途中で止まったことを知らせない', file: 'src/engine/c-debugger.js',
+    from: "    noteDetached(recorder, rt, noticeLang);", to: '', test: 'tests/adr-examples.test.js' },
 
   // デストラクタを書いたクラスの vector・deque（ADR-047）
   { name: 'vector の要素：領域を取り直しても古い要素を壊さない', file: 'src/engine/interpreter.js',

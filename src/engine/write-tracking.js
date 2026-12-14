@@ -17,6 +17,7 @@
  */
 import {
   TrackingRecorder as CoreTrackingRecorder,
+  FlowRecorder as CoreFlowRecorder,
   TrackedMap as CoreTrackedMap,
   noteHeapWrite as coreNoteHeapWrite,
 } from 'js-interpreter/core';
@@ -63,9 +64,9 @@ class CachingSeen extends Map {
 }
 
 /**
- * コアの TrackingRecorder に、写しの使い回し（CachingSeen）と、一度でも写した物の印付けを足す
+ * コアの記録器（TrackingRecorder か、それを継ぐ FlowRecorder）に、写しの使い回し（CachingSeen）と、一度でも写した物の印付けを足す
  */
-export class TrackingRecorder extends CoreTrackingRecorder {
+const withCaching = (Base) => class extends Base {
   /** 元の物 → 正の写しを記録したときの書き込みの通し番号（CachingSeen） */
   #stamps = new WeakMap();
 
@@ -75,4 +76,12 @@ export class TrackingRecorder extends CoreTrackingRecorder {
   afterSnapshot(seen) {
     for (const live of seen.keys()) { this.#stamps.set(live, writeEpoch); recorded.add(live); }
   }
-}
+};
+
+export const TrackingRecorder = withCaching(CoreTrackingRecorder);
+
+/**
+ * スレッド（ADR-048）：実行の流れを複数持つ記録器（共通コアの FlowRecorder）に、同じものを足す。
+ * 流れを足さない（スレッドを使わない）プログラムのトレースは、TrackingRecorder と同じ
+ */
+export const FlowTrackingRecorder = withCaching(CoreFlowRecorder);

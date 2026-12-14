@@ -12,6 +12,7 @@ import { evaluate, createRecorder, createRuntime, cloneValue, CppThrow } from '.
 import { CRuntimeError, CCompileError, CSyntaxError, ExitSignal } from './errors.js';
 import { typeName } from './types.js';
 import { collectNotices, noticeText } from './notices.js';
+import { DeadlockError } from './threads.js';
 
 /**
  * C のノード型の役割（共通コアの NodeCategories）
@@ -76,6 +77,34 @@ function attachLeaked(recorder, rt) {
   for (const c of last.leaked) c.__c = { ...c.__c, leaked: true };
 }
 
+/**
+ * 誰も動けなくなった（デッドロック。ADR-048 ★3）：本物は止まったまま返らないので、どのスレッドが何を待っているかを説明して終える
+ */
+function deadlockError(e, recorder) {
+  const list = e.waiting.map(th => `${th.name} は ${waitJa(th.wait)}`).join('、');
+  const listEn = e.waiting.map(th => `${th.name} is waiting for ${th.wait}`).join('; ');
+  return new CRuntimeError('deadlock', `デッドロック：どのスレッドも先に進めません（${list}）。本物のプログラムは、ここで止まったまま終わりません`,
+    recorder.trace.at(-1)?.loc ?? null, `deadlock: all threads are blocked (${listEn})`);
+}
+
+/** 待ちの説明（threads.js の wait）を日本語に */
+function waitJa(w) {
+  let m;
+  if ((m = w?.match(/^join (.*)$/))) return `${m[1]} の終わりを待っています`;
+  if ((m = w?.match(/^lock (\S+) \(held by (.*)\)$/))) return `mutex ${m[1]} を待っています（持っているのは ${m[2]}）`;
+  return `${w} を待っています`;
+}
+
+/** main が終わったとき、途中で止まった detach したスレッドを、コンソールの注意として知らせる（★5 案 a） */
+function noteDetached(recorder, rt, lang) {
+  const left = rt.threads.unfinished().filter(th => th.detached);
+  if (!lang || !left.length || !recorder.trace.length) return;
+  const names = left.map(th => th.name).join(lang === 'en' ? ', ' : '・');
+  recorder.consoleLogs.push({ atIndex: recorder.trace.length - 1, level: 'warn', text: lang === 'en'
+    ? `warning: detached thread${left.length > 1 ? 's' : ''} ${names} stopped in the middle because main returned`
+    : `⚠ detach したスレッド ${names} は、main が終わったので途中で止まりました（最後まで動かすには join で待ちます）` });
+}
+
 /** プログラムが終わったとき、解放し忘れをコンソールの最後の行として足す */
 function noteLeaks(recorder, leaks, lang) {
   if (!lang || !leaks.length || !recorder.trace.length) return;
@@ -99,7 +128,10 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
   if (noticeLang) for (const n of notices) recorder.consoleLogs.push({ atIndex: 0, level: 'warn', text: noticeText(n, noticeLang) });
   const rt = createRuntime(recorder, ast, { stdin });
   try {
-    drive(evaluate(ast, rt.global, rt, 0, 0));
+    // スレッド（ADR-048）：main のスレッドからスケジューラーで動かす（スレッドを作らなければ drive と同じ）。
+    // main が終わったら、ほかのスレッドが途中でも終わる（本物と同じ。★5 案 a）
+    rt.threads.run(evaluate(ast, rt.global, rt, 0, 0));
+    noteDetached(recorder, rt, noticeLang);
   } catch (e) {
     if (e instanceof ExitSignal) {
       rt.exitCode = e.code & 0xff;
@@ -116,6 +148,7 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
       err = new CRuntimeError('uncaught', `例外（${tn}）が投げられましたが、どの catch でも捕まえられませんでした${what ? `（what(): ${what}）` : ''}`,
         e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`).cpp(tn, what);
     }
+    if (e instanceof DeadlockError) err = deadlockError(e, recorder);   // ADR-048
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       // JS 自体のスタックがあふれた。評価器は JS のスタックを使わないので（ADR-016）、ここに来るのは、入れ子の駆動役
       // （std::sort の比べ方の関数）の中で、さらに sort を深く入れ子に呼んだときだけ。

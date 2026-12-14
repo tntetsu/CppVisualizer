@@ -75,6 +75,32 @@ T.string = Object.freeze(new CType('string', { size: 32, align: 8, name: 'string
 export const isStringType = (t) => t === T.string;
 // C++ の auto（初期化子の型から決める。ADR-009 の追記 5a）。静的な検査が決めた型に置き換える
 T.auto = Object.freeze(new CType('auto', { size: 0, align: 1, name: 'auto' }));
+// スレッド（ADR-048 段階 1）：std::thread・std::mutex・lock_guard<mutex>・unique_lock<mutex>・atomic<T>・chrono の時間。
+// 大きさは libstdc++（x86-64）と同じ。値は、thread・mutex・lock は中の見えない物（interpreter.js の threadValue など）、
+// atomic は T の値そのもの、時間は数（単位は型が持つ。ms はミリ秒に直したときの倍率）
+T.thread = Object.freeze(new CType('thread', { size: 8, align: 8, name: 'thread' }));
+T.mutex = Object.freeze(new CType('mutex', { size: 40, align: 8, name: 'mutex' }));
+T.lockGuard = Object.freeze(new CType('lock', { guard: true, size: 8, align: 8, name: 'lock_guard<mutex>' }));
+T.uniqueLock = Object.freeze(new CType('lock', { guard: false, size: 16, align: 8, name: 'unique_lock<mutex>' }));
+export const DURATIONS = {
+  nanoseconds: Object.freeze(new CType('duration', { ms: 1e-6, ratio: '1, 1000000000', size: 8, align: 8, name: 'chrono::nanoseconds' })),
+  microseconds: Object.freeze(new CType('duration', { ms: 1e-3, ratio: '1, 1000000', size: 8, align: 8, name: 'chrono::microseconds' })),
+  milliseconds: Object.freeze(new CType('duration', { ms: 1, ratio: '1, 1000', size: 8, align: 8, name: 'chrono::milliseconds' })),
+  seconds: Object.freeze(new CType('duration', { ms: 1000, ratio: null, size: 8, align: 8, name: 'chrono::seconds' })),
+};
+const atomicCache = new Map();
+export function atomicType(of) {
+  let v = atomicCache.get(of);
+  if (!v) atomicCache.set(of, (v = Object.freeze(new CType('atomic', { of, size: of.size, align: of.align }))));
+  return v;
+}
+export const isThreadType = (t) => t?.kind === 'thread';
+export const isMutexType = (t) => t?.kind === 'mutex';
+export const isLockType = (t) => t?.kind === 'lock';
+export const isAtomic = (t) => t?.kind === 'atomic';
+export const isDuration = (t) => t?.kind === 'duration';
+/** 写せない・データ競合を数えない、同期の物（thread・mutex・lock・atomic） */
+export const isSyncType = (t) => ['thread', 'mutex', 'lock', 'atomic'].includes(t?.kind);
 const vecCache = new Map();
 /** C++ の std::vector<T>（ADR-009 の追記 5c）。値の型。大きさは libstdc++ と同じ 24 バイト（中身はヒープにあるが、入門では値として見せる） */
 export function vector(of) {
@@ -436,6 +462,7 @@ export function sameType(a, b) {
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
   if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi && !!a.deque === !!b.deque;
   if (a.kind === 'smart') return a.smart === b.smart && sameType(a.of, b.of);   // ADR-046
+  if (a.kind === 'atomic') return sameType(a.of, b.of);   // ADR-048
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val) && !!a.unordered === !!b.unordered;
   if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
@@ -461,6 +488,7 @@ export function typeName(t, name = '') {
     case 'vector': return `${t.adapter ? adapterName(t) : `${t.deque ? 'deque' : 'vector'}<${typeName(t.of)}>`}${inner(name)}`;
     case 'closure': return `lambda${inner(name)}`;
     case 'smart': return `${t.smart}_ptr<${typeName(t.of)}>${inner(name)}`;   // ADR-046
+    case 'atomic': return `atomic<${typeName(t.of)}>${inner(name)}`;   // ADR-048
     case 'map': return `${t.unordered ? 'unordered_map' : 'map'}<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     case 'iter': return `${typeName(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}${inner(name)}`;
     default: return `${t.name}${inner(name)}`;

@@ -195,6 +195,8 @@ class NoticeCollector {
       if (et?.kind === 'smart') continue;   // スマートポインタ（スコープの終わりに指す先を解放する。g++ も警告しない。ADR-046）
       if (et?.cls) continue;   // クラスのオブジェクトとその配列（コンストラクタ・デストラクタが働く。g++ も警告しない。ADR-009 の追記 5b・ADR-021）
       if (nonTrivial(et)) continue;   // string・vector・map（後始末の要る中身。g++ も警告しない。ADR-047 で見つけた）
+      // thread・mutex・lock_guard・unique_lock は警告しない。atomic・chrono の時間は、初期化の値を書いたら警告しない（g++ と同じ。ADR-048）
+      if (['thread', 'mutex', 'lock'].includes(et?.kind) || (['atomic', 'duration'].includes(et?.kind) && info.syncInit)) continue;
       const name = info.name;
       const at = { line: info.loc.line };
       if (u.sets > 0) {

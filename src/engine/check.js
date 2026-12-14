@@ -14,13 +14,14 @@ import {
   T, ptr, func, smartType, isSmart, isOwningSmart, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
   isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, isPlainVector, userOrdered,
+  isAtomic, isDuration, isSyncType, isThreadType,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
 import { STD_C_FUNCTIONS, STD_CPP_FUNCTIONS } from './std-names.js';
 
 /** 配列 → 先頭の要素へのポインタ、関数 → 関数へのポインタ（値として使うときの型） */
-export const decay = (t) => (isArray(t) ? ptr(t.of) : isFunc(t) ? ptr(t) : t);
+export const decay = (t) => (isArray(t) ? ptr(t.of) : isFunc(t) ? ptr(t) : isAtomic(t) ? t.of : t);   // atomic<int> の値は int（読み出しは load。ADR-048）
 
 const ALLOCATORS = new Set(['malloc', 'calloc', 'realloc']);
 
@@ -50,6 +51,12 @@ const VA_PROMOTED = new Set(['char', 'schar', 'short', 'float']);
 
 /** map の要素の型（pair<K, V>。mapType が作る、タグのない構造体） */
 const isMapPair = (t) => isStruct(t) && !!t.mapPair;   // map の要素の pair（first は const。自分で書く pair<K, V> は違う。ADR-033）
+
+/** スレッド・時間の型の、g++ の文面の書き方（chrono::milliseconds は {aka …} を付ける。g++ は aka の中の >> を > > と書く。ADR-048） */
+function syncQuoted(t) {
+  if (isDuration(t) && t.name) return `'std::${t.name}' {aka '${gppTypeName(t).replace(/>>/g, '> >')}'}`;
+  return `'${gppTypeName(t)}'`;
+}
 
 class Checker {
   /** 式のソースの書き方（エラーの文面。gcc は式をそのまま書く） */
@@ -924,6 +931,7 @@ class Checker {
         if (d.init) d.init.smartDirect = true;
         d.ctorArgs = null;
       }
+      if (isSyncType(d.ctype) || isDuration(d.ctype)) { this.threadDecl(d, decl); continue; }   // thread・mutex・lock_guard・atomic・chrono の時間（ADR-048）
       if (d.ctorArgs && !(isStruct(d.ctype) && d.ctype.cls)) {
         // int x(3)・int y{4}（数の直接の初期化）
         if (d.ctorArgs.length > 1) throw this.error(`${d.id.name} の初期化の値は 1 つです`, d, 'expression list treated as compound expression in initializer');
@@ -1420,6 +1428,11 @@ class Checker {
    * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
    */
   convertible(e, to, at, what, arg, toConst) {
+    // thread・mutex・lock は写せない（ADR-048）：ts.push_back(t)・f(t)（値の引数）
+    if (isSyncType(to) && !isAtomic(to) && e.lvalue && sameType(e.ctype ?? this.expr(e), to)) {
+      const n = to.kind === 'lock' ? (to.guard ? 'lock_guard' : 'unique_lock') : to.kind;
+      throw this.error(`${typeName(to)} は写せません（${this.sourceOf(e)} をもう 1 つ作ることはできません）`, e, `use of deleted function '${gppTypeName(to)}::${n}(const ${gppTypeName(to)}&)'`);
+    }
     // void の関数の結果を値として使う（gcc・g++ の文面。ADR-039 で見つけた。これまでは incompatible types … from type 'void'）
     if (isVoid(decay(e.ctype ?? this.expr(e))) && !isVoid(to)) {
       throw this.error('void の関数の結果（値を返さない関数の呼び出し）は、値として使えません', e, what === 'arg' ? 'invalid use of void expression' : 'void value not ignored as it ought to be');
@@ -1442,6 +1455,14 @@ class Checker {
     const from = decay(e.ctype);
     if (e.type === 'CallExpression' && e.callee?.cppFunc === 'move') e.moveConsume = true;   // std::move(x) を値で受け取る：x から移す（ADR-046）
     if (isSmart(to) || isSmart(from)) return this.smartConvertible(e, from, to, at, what);   // ADR-046
+    if ((isSyncType(to) || isDuration(to)) && sameType(from, to)) return;   // thread(f) の一時的な値・時間（ADR-048）
+    if (isDuration(to) && isDuration(from) && from.ms >= to.ms) return;   // 2s を milliseconds に（細かい単位へ）
+    if (isSyncType(to) || isDuration(to) || isSyncType(from) || isDuration(from)) {
+      const scalarTo = !isSyncType(to) && !isDuration(to) && !isStruct(to);   // int x = d;（g++ は cannot convert）
+      throw this.error(`${typeName(from)} の値は ${typeName(to)} に${what === 'arg' ? '渡せません' : '入れられません'}${isDuration(from) && scalarTo ? `（数は ${this.sourceOf(e)}.count() で取り出します）` : ''}`, at,
+        scalarTo ? `cannot convert ${syncQuoted(from)} to '${gppTypeName(to)}'${{ init: ' in initialization', assign: ' in assignment', return: ' in return', arg: '' }[what] ?? ''}`
+          : `conversion from ${syncQuoted(from)} to non-scalar type ${syncQuoted(to)} requested`);
+    }
     if (isClosure(to) && to === from) return;   // ラムダ式の値（auto f = [](…){…};・auto g = f;）
     if (isClosure(from)) {
       const err = this.error('ラムダ式の値は、auto の変数に入れるか、sort に渡して使います（関数へのポインタ・ほかの型には、まだ入れられません）', at,
@@ -1637,6 +1658,7 @@ class Checker {
     // 同じ型の値 1 つ（v.emplace_back(Node{1, 2})・pq.emplace(n)）は、その値を写す（コンストラクタのない構造体でも通る。ADR-036 で見つけた）
     const same = e.arguments.length === 1 && isStruct(elem) && !e.arguments[0].initList && sameType(decay(this.rvalue(e.arguments[0])), elem);
     if (same) arg = e.arguments[0];
+    else if (isThreadType(elem)) arg = { type: 'ConstructExpression', ctype: elem, args: e.arguments, brace: false, emplaced: true, loc: e.loc, range: e.range };   // ts.emplace_back(f, i)（ADR-048）
     else if (isStruct(elem) || isVector(elem) || isMap(elem) || isStringType(elem)) {
       if (isStruct(elem) && !isPair(elem) && !this.ctorsOf(elem) && e.arguments.length) {
         // g++ の最初のエラーは標準ライブラリの中（new_allocator.h）で、文面は C++17 の ( ) では集成体を作れないこと
@@ -2137,6 +2159,7 @@ class Checker {
         return ptr(this.fn.owner);
       case 'PairConvert': return e.ctype;   // 型の違う pair の変換（convertible が包む。ADR-033）
       case 'ConstructExpression': {
+        if (isSyncType(e.ctype) || isDuration(e.ctype)) return this.threadConstruct(e);   // thread(f, 1)・chrono::milliseconds(100)（ADR-048）
         if (isStruct(e.ctype) && e.ctype.abstract) throw this.error(`${e.ctype.tag} は純粋仮想関数（= 0）のある抽象クラスなので、オブジェクトを作れません`, e, `cannot allocate an object of abstract type '${e.ctype.tag}'`);
         if (isExc(e.ctype)) {   // runtime_error("メッセージ")・exception()
           const want = e.ctype.base ? 1 : 0;
@@ -2261,6 +2284,11 @@ class Checker {
             e.prefix ? `no match for 'operator--' (operand type is '${gppIterImpl(t)}')` : "no 'operator--(int)' declared for postfix '--' [-fpermissive]");
         }
         if (isIter(t)) { e.iterUpdate = true; return t; }   // ++it・it--（ADR-038）
+        if (isAtomic(t)) {   // ++c・c--（atomic。ADR-048）：ひとまとまりの操作。bool の atomic にはない
+          if (t.of === T.bool) throw this.error(`atomic<bool> には ${e.operator} を使えません`, e, `no match for 'operator${e.operator}' (operand type is '${gppTypeName(t)}')`);
+          e.atomicOp = true;
+          return t.of;
+        }
         if (!isArith(t) && !isPointer(t)) throw this.error(`${e.operator} は数かポインタの変数に付けます`, e, `wrong type argument to ${e.operator === '++' ? 'increment' : 'decrement'}`);
         return t;
       }
@@ -2269,6 +2297,17 @@ class Checker {
         const lt = this.lvalue(e.left, e.operator, e.right);
         if (e.operator === '=') this.braceExpr(e.right, lt, 'assign');   // p = {1, 2};（ADR-033）
         let rt = this.rvalue(e.right);
+        if (isAtomic(lt)) return this.atomicAssign(e, lt, rt);   // c = 5・c += 2（ADR-048）
+        if (isSyncType(lt) && e.operator === '=') {   // t = thread(f)（ADR-048）。mutex・lock_guard は代入できない
+          const n = gppTypeName(lt);
+          if (!isThreadType(lt)) {
+            if (lt.kind === 'lock' && !lt.guard) throw this.unsupportedError('unique_lock への代入', e, 'assigning to a std::unique_lock');
+            throw this.error(`${typeName(lt)} には代入できません`, e, `use of deleted function '${n}& ${n}::operator=(const ${n}&)'`);
+          }
+          this.convertible(e.right, lt, e, 'assign');
+          e.threadAssign = true;
+          return lt;
+        }
         // s = {1, 2}・m = {{"a", 1}}：unordered は本物の operator=(initializer_list) の手順で入れ直す（バケツの数が写しと違う。ADR-040）
         if (e.operator === '=' && e.right.braceExpr && lt?.unordered && (e.right.mapInit ?? e.right.vecInit)?.kind === 'list') e.hashListAssign = true;
         if (this.ast.lang === 'cpp' && (e.operator !== '=' || (isStruct(lt) && lt.cls && this.methodOwner(lt, 'operator=')))) {   // a += b（operator+=。Phase 7c）・a = b（operator=。Phase 8）
@@ -2625,6 +2664,183 @@ class Checker {
     return T.bool;
   }
 
+  // ── スレッド（ADR-048 段階 1） ───────────────────────────────────────────────
+
+  /**
+   * thread・mutex・lock_guard・unique_lock・atomic・chrono の時間の変数の宣言。写せないもの（thread・mutex・lock・atomic）は、
+   * 作る式（thread t = thread(f);）か直接の初期化（thread t(f);）だけ。d.syncArgs に作る引数を置く
+   */
+  threadDecl(d, decl) {
+    const t = d.ctype;
+    const name = d.id.name;
+    let args = d.ctorArgs ?? [];
+    if (d.init) {
+      const i = d.init;
+      if (i.type === 'ConstructExpression' && sameType(i.ctype, t)) args = i.args;   // thread t = thread(f);（一時的な値から作る。C++17 は写さない）
+      else if (isAtomic(t) || (isDuration(t) && isDuration(this.expr(i)))) args = [i];   // atomic<int> c = 0;・auto d = 100ms;（milliseconds d = 5; は g++ もエラー）
+      else if (i.type === 'CallExpression' && i.callee.type === 'Identifier' && i.callee.name === 'move') {
+        throw this.unsupportedError(`${typeName(t)} の std::move`, i, `std::move of '${gppTypeName(t)}'`);
+      } else {
+        const it = this.expr(i);
+        if (sameType(it, t) && i.lvalue) throw this.error(`${typeName(t)} は写せません（${this.sourceOf(i)} をもう 1 つ作ることはできません）`, i, `use of deleted function '${gppTypeName(t)}::${t.kind === 'lock' ? (t.guard ? 'lock_guard' : 'unique_lock') : t.kind}(const ${gppTypeName(t)}&)'`);
+        throw this.error(`${typeName(it)} の値を ${typeName(t)} の変数 ${name} に入れることはできません${isDuration(t) ? `（${typeName(t)}(${this.sourceOf(i)}) と書きます）` : ''}`, i, `conversion from '${gppTypeName(it)}' to non-scalar type ${syncQuoted(t)} requested`);
+      }
+    }
+    if (isAtomic(t) && args.length === 1 && isAtomic(this.expr(args[0])) && args[0].lvalue) {
+      throw this.error(`${typeName(t)} は写せません`, args[0], `use of deleted function 'std::atomic<${gppTypeName(t.of)}>::atomic(const std::atomic<${gppTypeName(t.of)}>&)'`);
+    }
+    d.binding = { kind: 'var', type: t, name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst, syncInit: args.length > 0 };
+    this.declare(name, d.binding, d);
+    d.syncArgs = this.syncArgs(t, args, d);
+    d.syncNodes = args;   // 作る引数の式（注意の検査がたどる。notices.js）
+    d.ctorArgs = null;
+    d.init = null;
+  }
+
+  /** thread(f, 1)・chrono::milliseconds(100)：一時的な値を作る式（mutex・lock の一時的な値はまだ） */
+  threadConstruct(e) {
+    const t = e.ctype;
+    if (!isThreadType(t) && !isDuration(t)) throw this.unsupportedError(`${typeName(t)} の一時的な値`, e, `a temporary '${gppTypeName(t)}'`);
+    e.syncArgs = this.syncArgs(t, e.args, e);
+    return t;
+  }
+
+  /** 型 t の値を args から作る（宣言と作る式）。返す物：thread は { callable, args }（引数がなければ null）、ほかは args */
+  syncArgs(t, args, at) {
+    const ctorErr = () => {
+      const n = t.kind === 'lock' ? (t.guard ? 'lock_guard' : 'unique_lock') : t.kind === 'atomic' ? 'atomic' : t.kind === 'duration' ? 'duration' : t.kind;
+      return this.error(`${typeName(t)} の作り方が正しくありません`, at, `no matching function for call to '${gppTypeName(t)}::${n}(${args.map(a => gppTypeName(decay(a.ctype ?? this.expr(a)))).join(', ')})'`);
+    };
+    switch (t.kind) {
+      case 'thread': return args.length ? this.threadArgs(args, at) : null;
+      case 'mutex': if (args.length) throw ctorErr(); return [];
+      case 'lock': {
+        if (args.length !== 1) throw args.length ? this.unsupportedError(`${typeName(t)} の 2 つ目の引数（defer_lock など）`, at, `std::${t.guard ? 'lock_guard' : 'unique_lock'} with a lock tag`) : t.guard ? ctorErr() : this.unsupportedError('mutex を渡さない unique_lock', at, 'a std::unique_lock without a mutex');
+        const mt = this.expr(args[0]);
+        if (mt?.kind !== 'mutex' || !args[0].lvalue) throw ctorErr();
+        return args;
+      }
+      case 'atomic': {
+        if (args.length > 1) throw ctorErr();
+        if (args.length) { this.rvalue(args[0]); this.convertible(args[0], t.of, args[0], 'init'); }
+        return args;
+      }
+      case 'duration': {
+        if (args.length !== 1) throw ctorErr();
+        const a = this.rvalue(args[0]);
+        if (isDuration(a)) {   // milliseconds ms = 2s;（細かい単位へは変換できる。粗い単位へは duration_cast が要る）
+          if (a.ms < t.ms) throw this.error(`${typeName(a)} の値を ${typeName(t)} にすると端数が切り捨てられるので、そのままでは入れられません（duration_cast を使います）`, args[0], `conversion from '${gppTypeName(a)}' to non-scalar type '${gppTypeName(t)}' requested`);
+          return args;
+        }
+        if (!isInteger(a)) throw ctorErr();
+        return args;
+      }
+    }
+    throw ctorErr();
+  }
+
+  /**
+   * std::thread t(f, 1, std::ref(x))：最初の引数は呼ぶ関数（関数の名前・ラムダ式・関数へのポインタ）。残りは関数の引数に写して渡す
+   * （参照の引数には std::ref(x) で渡す）。合わなければ g++ と同じく static assertion の誤り
+   */
+  threadArgs(args, at) {
+    const [c, ...rest] = args;
+    if (c.type === 'UnaryExpression' && c.operator === '&' && c.argument.type === 'Identifier' && c.argument.qualifier) {
+      throw this.unsupportedError(`メンバー関数を std::thread に渡すこと（ラムダ式で包みます：thread t([&obj] { obj.${c.argument.name}(); });）`, c, 'passing a member function to std::thread');
+    }
+    const bad = () => this.error(`std::thread に渡した関数と引数が合いません（引数の数・型を確かめます。参照の引数には std::ref(x) で渡します）`, at,
+      'static assertion failed: std::thread arguments must be invocable after conversion to rvalues');
+    const types = rest.map(a => {
+      if (a.type === 'CallExpression' && a.callee.type === 'Identifier' && (a.callee.name === 'ref' || a.callee.name === 'cref') && (a.callee.std || this.ast.usingStd) && !this.lookup(a.callee.name)) {
+        if (a.arguments.length !== 1) throw this.error(`${a.callee.name} には変数を 1 つ渡します`, a, `no matching function for call to '${a.callee.name}(${a.arguments.map(x => gppTypeName(decay(this.expr(x)))).join(', ')})'`);
+        const x = a.arguments[0];
+        const xt = this.expr(x);
+        if (!x.lvalue) throw this.error(`${a.callee.name} には変数を渡します`, a, `use of deleted function 'void std::${a.callee.name}(const _Tp&&) [with _Tp = ${gppTypeName(decay(xt))}]'`);
+        a.threadRef = a.callee.name;
+        return { ref: a.callee.name, t: xt };
+      }
+      return { ref: null, t: this.rvalue(a) };
+    });
+    let fn;
+    if (c.type === 'Identifier' && this.lookup(c.name)?.kind === 'func') {
+      const info = this.lookup(c.name);
+      const ovs = info.overloads?.length ? info.overloads : [{ type: info.type, key: c.name }];
+      if (ovs.length !== 1) throw this.unsupportedError(`多重定義した関数 ${c.name} を std::thread に渡すこと`, c, `passing an overloaded function to std::thread`);
+      this.expr(c);
+      c.fnKey = ovs[0].key ?? c.name;
+      c.overloadSet = null;
+      fn = { kind: 'function', key: c.fnKey, params: ovs[0].type.params, ret: ovs[0].type.ret };
+    } else {
+      const ct = this.rvalue(c);
+      if (isPointer(ct) && isFunc(ct.to)) fn = { kind: 'pointer', params: ct.to.params };
+      else if (ct?.kind === 'closure') fn = { kind: 'closure', params: ct.fn.params };
+      else if (isStruct(ct) && ct.cls && this.methodOwner(ct, 'operator()')) throw this.unsupportedError(`関数オブジェクト（${typeName(ct)}）を std::thread に渡すこと（ラムダ式で包みます）`, c, 'passing a function object to std::thread');
+      else throw bad();
+    }
+    if (fn.params.length !== rest.length) throw bad();
+    fn.params.forEach((p, i) => {
+      const { ref, t } = types[i];
+      if (isRef(p) && !p.isConst) { if (ref !== 'ref' || !sameType(p.to, decay(t))) throw bad(); return; }
+      const want = isRef(p) ? p.to : p;
+      const have = ref ? decay(t) : t;
+      if (!(sameType(want, have) || (isArith(want) && isArith(have)) || (isStringType(want) && (isStringType(have) || (isPointer(have) && isCharType(have.to)))))) throw bad();
+      if (!ref) rest[i].threadParam = p;
+    });
+    return { fn, args: rest, callable: c };
+  }
+
+  /** this_thread::sleep_for(100ms)（ADR-048）。ref・cref は std::thread の引数の中だけ */
+  threadFunc(e, name) {
+    if (name === 'ref' || name === 'cref') throw this.unsupportedError(`std::thread の引数のほかでの std::${name}`, e, `std::${name} outside the arguments of std::thread`);
+    // std::this_thread は <thread> だけにある（<mutex>・<chrono> にはない。g++ 13 で確かめた）
+    if (!this.ast.includes.includes('thread')) throw this.error(`std::${name} を使うには #include <thread> が必要です`, e.callee, "'std::this_thread' has not been declared");
+    if (name !== 'this_thread::sleep_for') throw this.unsupportedError(`std::${name}`, e, `std::${name}`);
+    if (e.arguments.length !== 1) throw this.error('sleep_for には時間を 1 つ渡します', e, `no matching function for call to 'sleep_for(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    const t = this.rvalue(e.arguments[0]);
+    if (!isDuration(t)) throw this.error(`sleep_for には時間（100ms・std::chrono::milliseconds(100) など）を渡します（${typeName(t)} の値は渡せません）`, e.arguments[0], `no matching function for call to 'sleep_for(${gppTypeName(t)})'`);
+    e.callee.cppFunc = 'sleep_for';
+    e.callee.ctype = func(T.void, []);
+    return T.void;
+  }
+
+  /** c = 5・c += 2（atomic。ADR-048）：ひとまとまりの操作。* / % などはない（fetch_add などだけ） */
+  atomicAssign(e, lt, rt) {
+    const op = e.operator;
+    if (op !== '=' && !['+=', '-=', '&=', '|=', '^='].includes(op)) throw this.error(`atomic の変数には ${op} を使えません（+= -= &= |= ^= が使えます）`, e, `no match for 'operator${op}' (operand types are '${gppTypeName(lt)}' and '${gppTypeName(rt)}')`);
+    if (op !== '=' && lt.of === T.bool) throw this.error(`atomic<bool> には ${op} を使えません`, e, `no match for 'operator${op}' (operand types are '${gppTypeName(lt)}' and '${gppTypeName(rt)}')`);
+    if (op === '=') this.convertible(e.right, lt.of, e, 'assign');
+    else e.opType = this.binaryType(op.slice(0, -1), lt.of, rt, e);
+    e.atomicOp = true;
+    return lt.of;
+  }
+
+  /** t.join()・m.lock()・lk.unlock()・c.load()・c.fetch_add(1)・d.count()（ADR-048） */
+  syncMethod(e, t) {
+    const name = e.callee.property.name;
+    const args = e.arguments;
+    const obj = e.callee.object;
+    const cls = t.kind === 'lock' ? (t.guard ? 'lock_guard<std::mutex>' : 'unique_lock<std::mutex>') : t.kind === 'atomic' ? `atomic<${gppTypeName(t.of)}>` : t.kind === 'duration' ? gppTypeName(t).slice(5) : t.kind;
+    const sigs = {
+      thread: { join: [0, T.void], detach: [0, T.void], joinable: [0, T.bool] },
+      mutex: { lock: [0, T.void], unlock: [0, T.void], try_lock: [0, T.bool] },
+      lock: t.guard ? {} : { lock: [0, T.void], unlock: [0, T.void], try_lock: [0, T.bool], owns_lock: [0, T.bool] },
+      atomic: { load: [0, t.of], store: [1, T.void], exchange: [1, t.of], ...(t.of === T.bool ? {} : { fetch_add: [1, t.of], fetch_sub: [1, t.of] }) },
+      duration: { count: [0, T.long] },
+    }[t.kind];
+    const real = { thread: ['get_id', 'native_handle', 'swap', 'hardware_concurrency'], mutex: ['native_handle'], lock: t.guard ? [] : ['release', 'mutex', 'swap', 'try_lock_for', 'try_lock_until'],
+      atomic: ['compare_exchange_weak', 'compare_exchange_strong', 'is_lock_free', 'fetch_and', 'fetch_or', 'fetch_xor', 'wait', 'notify_one', 'notify_all'], duration: ['zero', 'min', 'max'] }[t.kind];
+    if (!sigs[name]) {
+      if (real.includes(name)) throw this.unsupportedError(`${typeName(t)} のメソッド ${name}`, e, `std::${cls.replace(/<.*/, '')}::${name}`);
+      throw this.error(`${typeName(t)} には ${name} というメソッドはありません`, e.callee.property, `'class std::${cls}' has no member named '${name}'`);
+    }
+    const [n, ret] = sigs[name];
+    if (args.length !== n) throw this.error(`${this.sourceOf(obj)}.${name} の引数の数が合いません`, e, `no matching function for call to 'std::${cls}::${name}(${args.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    if (n) { this.rvalue(args[0]); this.convertible(args[0], t.of, args[0], 'arg'); }
+    if (t.kind !== 'duration' && !['joinable', 'owns_lock', 'load'].includes(name) && this.readOnly(obj)) throw this.discardsError(obj, name, e);
+    e.syncMethod = name;
+    return ret;
+  }
+
   /** p.get()・p.reset()・p.release()・s.use_count()・w.lock()・w.expired()（ADR-046） */
   smartMethod(e, t) {
     const name = e.callee.property.name;
@@ -2688,6 +2904,11 @@ class Checker {
       throw this.error(`${typeName(st)} には unique_ptr のフィールドがあるので、写すことはできません（移すときは move を使います）`, at, `use of deleted function '${n}::${st.tag}(const ${n}&)'`);
     }
     if (st.fields.some(f => shared(f.type))) throw this.unsupportedError(`shared_ptr のフィールドのあるクラス（${typeName(st)}）を写すこと`, at, 'copying a class with a std::shared_ptr member');
+    const sync = (t) => isSyncType(t) || ((isArray(t) || isVector(t)) && sync(t.of)) || (isStruct(t) && t.fields?.some(f => sync(f.type)));   // ADR-048
+    if (st.fields.some(f => sync(f.type))) {
+      const n = gppTypeName(st);
+      throw this.error(`${typeName(st)} には mutex・atomic・thread のフィールドがあるので、写すことはできません`, at, `use of deleted function '${n}::${st.tag}(const ${n}&)'`);
+    }
   }
 
   /**
@@ -3224,6 +3445,7 @@ class Checker {
     if (name === 'make_pair' && (e.callee.std || this.ast.usingStd)) return this.makePair(e);
     if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
     if (name === 'move') return this.moveCall(e);   // ADR-046
+    if (f.params[0] === 'thread') return this.threadFunc(e, name);   // ADR-048
     if (f.params[0] === 'range') return this.rangeFunc(e, name);
     if (f.params[0] === 'algo') return this.algoFunc(e, name, f.ret);
     if (f.params[0] === 'iterfn') return this.iterFunc(e, name, f.ret);
@@ -3612,6 +3834,7 @@ class Checker {
       if (!e.callee.arrow && isVector(ot)) return this.vectorMethod(e, ot);
       if (!e.callee.arrow && isMap(ot)) return this.mapMethod(e, ot);
       if (!e.callee.arrow && isSmart(ot)) return this.smartMethod(e, ot);   // p.get()・p.reset()（ADR-046）
+      if (!e.callee.arrow && (isSyncType(ot) || isDuration(ot))) return this.syncMethod(e, ot);   // t.join()・m.lock()・c.load()（ADR-048）
       if (!e.callee.arrow && isExc(ot)) {   // e.what()
         if (e.callee.property.name !== 'what' || e.arguments.length) throw this.error(`例外の ${e.callee.property.name} はまだ対応していません（e.what() でメッセージを取り出します）`, e, `'${ot.name}' has no member named '${e.callee.property.name}'`);
         e.excWhat = true;
@@ -3812,6 +4035,10 @@ export function ownsDtor(t) {
 
 const CPP_FUNCS = {
   move: { params: ['move'], ret: null },   // std::move（ADR-046）
+  // スレッド（ADR-048）：ref・cref は std::thread に渡す引数の中だけ
+  'this_thread::sleep_for': { params: ['thread'], ret: T.void }, 'this_thread::yield': { params: ['thread'], ret: T.void },
+  'this_thread::get_id': { params: ['thread'], ret: T.void }, 'this_thread::sleep_until': { params: ['thread'], ret: T.void },
+  ref: { params: ['thread'], ret: T.void }, cref: { params: ['thread'], ret: T.void },
   // <algorithm>（ADR-009 の追記 5c）：範囲は v.begin(), v.end() か、配列の a, a + n
   sort: { params: ['range'], ret: T.void },
   reverse: { params: ['range'], ret: T.void },
@@ -3919,6 +4146,11 @@ export function gppTypeName(t) {
   if (isAdapter(t)) return gppAdapter(t, gppTypeName);   // ADR-034
   if (isVector(t)) return `std::${t.deque ? 'deque' : 'vector'}<${gppTypeName(t.of)}>`;
   if (isSmart(t)) return `std::${t.smart}_ptr<${gppTypeName(t.of)}>`;   // ADR-046
+  // スレッド（ADR-048）
+  if (t?.kind === 'thread' || t?.kind === 'mutex') return `std::${t.kind}`;
+  if (t?.kind === 'lock') return `std::${t.guard ? 'lock_guard' : 'unique_lock'}<std::mutex>`;
+  if (t?.kind === 'atomic') return `std::atomic<${gppTypeName(t.of)}>`;
+  if (t?.kind === 'duration') return `std::chrono::duration<long int${t.ratio ? `, std::ratio<${t.ratio}>` : ''}>`;
   if (isMap(t)) return `std::${t.unordered ? 'unordered_map' : 'map'}<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
   if (isPair(t)) return `std::pair<${t.mapPair ? 'const ' : ''}${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033（map の要素はキーが const。ADR-040 で見つけた）
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）

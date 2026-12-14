@@ -362,7 +362,7 @@ for (const [where, LC, LP] of [['配布物', () => dist.c, () => dist.cpp], ['�
       const t = L().traceToJSON(r.trace);
       assert.equal(t.length, r.trace.length, p.name);
       for (const ev of t) {
-        for (const k of Object.keys(ev)) assert.ok([...keys, 'value', 'flow'].includes(k), `${p.name}: ${k}`);
+        for (const k of Object.keys(ev)) assert.ok([...keys, 'value', 'flow', 'flows'].includes(k), `${p.name}: ${k}`);   // flow・flows はスレッドを作ったプログラムだけ（ADR-048）
         if ('value' in ev) assert.equal(ev.phase, 'exit', p.name);
         const names = new Set(ev.env.flatMap(s => Object.keys(s)));
         for (const k of Object.keys(ev.types)) assert.ok(names.has(k), `${p.name}: env にない ${k} の型`);

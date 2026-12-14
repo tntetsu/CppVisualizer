@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-047 -->
+<!-- 反映済み: ADR-048 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -121,6 +121,8 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 続けて、田中さんの方針（開発でよく使うものも扱う）と機能の比較表に沿って、関数を渡すアルゴリズム（`find_if`・`count_if`・`all_of`・`any_of`・`none_of`・`for_each`・`transform`・`remove_if`）と、組で使う `fill`・`copy`・`remove`・`unique`、`<numeric>` の `accumulate`・`iota`・`gcd`・`lcm` を動かした（ADR-045）。渡した関数は libstdc++ と同じ順・同じ回数に呼び、ライブラリの中から呼んだ印を付けて gdb と同じ所で止まる。`remove_if` などで動かした元の `string` が空になるのも本物と同じ。`stable_sort`・`next_permutation`・`back_inserter` は「まだ」。
 
 続けて、表の次のスマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`make_unique`・`make_shared`）と `std::move` を動かした（ADR-046。田中さん「おねがいします」）。値はふつうのポインタで、持ち主の種類と `shared_ptr` の持ち主の数は指す HEAP の箱の印に置き、箱の見出しに `(use_count 2)` と出す（画面の部品は変えない）。自動の解放は本物と同じ時点・同じ順で、デストラクタにも入れる。空のスマートポインタの参照・二重に持たせることは未定義動作として止め、`unique_ptr` の写しは g++ と同じ文面で止める。`shared_ptr` の循環は解放し忘れとして知らせる。`unique_ptr<T[]>`・デリーター・`map` などの要素・クラスのオブジェクトの `move` はまだ。続けて、田中さんの確認（「要素のデストラクタが呼ばれない抜けをなおしてください」）を受けて、デストラクタを書いたクラスを `vector`・`deque`・`queue`・`stack` に入れたとき、要素のデストラクタを libstdc++ と同じ時点・同じ順に呼ぶようにした（ADR-047。領域の取り直し・`erase` の詰め方・`insert` の一時的な写しも本物どおり）。`vector<C> v(n)`・`resize(n)` の引数のないコンストラクタ、値で受け取る範囲 `for` の変数を壊すことも直した。`map` の値にするのはまだ。残りはスレッド（台帳 XR-053）
+
+続けて、田中さんが C++ と Python の両方でスレッドを扱うと決めたので（台帳 XR-053。C++ が先）、ADR-048 の段階 1 を作った：`std::thread`（関数・ラムダ式・引数の写しと `std::ref`）・`join`・`joinable`・`detach`・`vector<thread>`・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`。仮の時計）・`mutex`（`lock_guard`・`unique_lock`）・`atomic<int>` など。仕組みは JavaVisualizer の `threads.js`（止まる所だけで切り替えるスケジューラー）と `race.js`（ベクトル時計のデータ競合の検出）を写し、記録を共通コアの `FlowRecorder` に乗せた（スレッドを使わないプログラムのトレースは変わらない）。データ競合は本物の ThreadSanitizer と同じ所で未定義動作として止め、`join` も `detach` もしない `thread` が壊れたら terminate、デッドロックは説明して止める。`main` が終わったら `detach` したスレッドも終わる。gdb とスレッドごとの変数の状態の列を比べるのと、段階 2（`condition_variable`・`async`・`future`・`scoped_lock`）・段階 3（C の `<pthread.h>`）はまだ
 
 ## 5. C の MVP の範囲（Phase 2）
 

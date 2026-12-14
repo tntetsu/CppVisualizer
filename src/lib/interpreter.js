@@ -147,6 +147,8 @@ export function makeInterpreter(language) {
       }
       if (hasValue) out.value = encode(ev.value);
       if (ev.flow != null) out.flow = ev.flow;
+      // スレッド（ADR-048）：すべてのスレッドの番号・見出し・状態・待っているもの・今いる行
+      if (ev.flows) out.flows = ev.flows.map(f => ({ id: f.id, name: f.name, state: f.state, wait: f.wait ?? null, loc: f.loc ?? null }));
       return out;
     });
   }

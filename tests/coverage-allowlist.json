@@ -11,6 +11,10 @@
     {
       "code": "throw bad();",
       "why": "binaryType の終わり。パーサーが作る 2 項演算子は、上の case ですべて扱っている（守りの行）"
+    },
+    {
+      "code": "throw ctorErr();",
+      "why": "syncArgs の終わり。スレッドの型（thread・mutex・lock・atomic・duration）は、上の case ですべて扱っている（守りの行。ADR-048）"
     }
   ],
   "src/engine/format.js": [
@@ -100,6 +104,14 @@
     {
       "code": "throw new CRuntimeError('unsupported', `${t.smart}_ptr のメソッド ${name} は、まだ対応していません`, node.loc, `std::${t.smart}_ptr::${name} is not supported yet`);",
       "why": "静的な検査（check.js の smartMethod）が、get・reset・release・use_count・lock・expired のほかを先に止める（守りの行。ADR-046）"
+    },
+    {
+      "code": "return '…';",
+      "why": "exprLabel：mutex・thread を使う式は、変数・メンバー・* だけ（関数の戻り値の参照の mutex は、まだ作れない）。守りの行（ADR-048）"
+    },
+    {
+      "code": "return undefined;",
+      "why": "syncCall の終わり。スレッドの型のメソッドは、check の syncMethod が知っているものだけを通すので、上の case ですべて返る（守りの行。ADR-048）"
     }
   ],
   "src/engine/memory.js": [
@@ -196,6 +208,18 @@
     {
       "code": "return 0;",
       "why": "同上（_M_need_rehash の、バケツを増やさない側の戻り）"
+    }
+  ],
+  "src/engine/c-debugger.js": [
+    {
+      "code": "return `${w} を待っています`;",
+      "why": "デッドロックで待っているのは join と mutex だけ（sleep_for は時計を進めれば動けるので、デッドロックにならない）。待ちの説明が増えたときの守りの行（ADR-048）"
+    }
+  ],
+  "src/engine/threads.js": [
+    {
+      "code": "throw e;",
+      "why": "#block の yield BLOCK に投げ込まれるのは、入れ子の駆動役の「ジェネレーターでない物を yield した」だけ（ほかのスレッドの誤りは run から出る）。ほかの誤りをそのまま通す守りの行（ADR-048）"
     }
   ]
 }

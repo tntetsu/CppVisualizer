@@ -1210,8 +1210,8 @@
     "cctype": "supported",
     "ctime": "supported",
     "random": "unsupported",
-    "chrono": "unsupported",
-    "thread": "unsupported",
+    "chrono": "supported",
+    "thread": "supported",
     "limits": "unsupported",
     "cassert": "unsupported",
     "bitset": "unsupported"

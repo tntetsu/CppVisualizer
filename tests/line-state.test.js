@@ -23,7 +23,9 @@ const files = ['samples/c', 'tests/cases']
 
 // C++（ADR-009）：C++ のケース・サンプルも g++ + gdb と比べる
 const cppFiles = ['tests/cpp-cases', 'samples/cpp'].filter(d => existsSync(join(ROOT, d)))
-  .flatMap(d => readdirSync(join(ROOT, d)).map(f => join(d, f))).filter(f => f.endsWith('.cpp')).sort();
+  .flatMap(d => readdirSync(join(ROOT, d)).map(f => join(d, f))).filter(f => f.endsWith('.cpp'))
+  // スレッド（ADR-048）を使う題材は、まだ比べない（gdb の側をスレッドごとの変化の列に広げるのは次の作業。出力は oracle.test.js、データ競合は race.test.js が本物と比べる）
+  .filter(f => !/#include <thread>/.test(readFileSync(join(ROOT, f), 'utf8'))).sort();
 const isCpp = (f) => f.endsWith('.cpp');
 
 const stdinFile = (f) => join(ROOT, f.replace(/\.cpp$|\.c$/, '.stdin'));

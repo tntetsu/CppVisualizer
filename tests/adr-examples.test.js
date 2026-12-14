@@ -2463,3 +2463,44 @@ test('ADR-047 例 4：デストラクタを書いたクラスを map の値に�
   assert.match(unsupportedOf(e), /std::map of 'Item' that needs a destructor call/);
   assert.match(e.message, /デストラクタを呼ぶ値（Item）を map に入れること/);
 });
+
+// ── ADR-048：スレッド（段階 1） ─────────────────────────
+const thr = (body) => `#include <iostream>\n#include <thread>\n#include <mutex>\n#include <atomic>\n#include <vector>\n#include <chrono>\n#include <algorithm>\nusing namespace std;\n${body}`;
+
+test('ADR-048 例 1：thread は止まる所でだけ動き、流れの見出しは main・thread 1 (a)・thread 2 (b)', () => {
+  const src = thr('void w(int k) { cout << k << endl; }\nint main() {\n    thread a(w, 1);\n    thread b(w, 2);\n    a.join();\n    b.join();\n    return 0;\n}\n');
+  const r = runC(src, { lang: 'cpp' });
+  assert.equal(Buffer.from(r.stdout).toString(), '1\n2\n');
+  assert.deepEqual(r.trace[r.trace.length - 1].flows.map(f => f.name), ['main', 'thread 1 (a)', 'thread 2 (b)']);
+});
+
+test('ADR-048 例 2：守らずに count++ するとデータ競合で止まる。mutex か atomic で守ると 2000', () => {
+  const body = (decl, inc) => thr(`${decl}\nvoid add() { for (int i = 0; i < 1000; i++) ${inc} }\nint main() {\n    thread a(add), b(add);\n    a.join();\n    b.join();\n    cout << count << endl;\n    return 0;\n}\n`);
+  const e = cppError(body('int count = 0;', 'count++;'));
+  assert.equal(e.cause.kind, 'data-race');
+  assert.equal(e.cause.loc.line, 10);
+  assert.match(e.message, /データ競合/);
+  assert.equal(cppOut(body('int count = 0;\nmutex m;', '{ lock_guard<mutex> g(m); count++; }')), '2000\n');
+  assert.equal(cppOut(body('atomic<int> count(0);', 'count++;')), '2000\n');
+});
+
+test('ADR-048 例 3：join も detach もしない thread は、main の終わりで terminate', () => {
+  const e = cppError(thr('void w() {}\nint main() {\n    thread t(w);\n    return 0;\n}\n'));
+  assert.equal(e.cause.kind, 'terminate');
+  assert.match(e.message, /join も detach もしないまま、変数 t の寿命が終わりました/);
+});
+
+test('ADR-048 例 4：detach したスレッドは、main が終わると途中で止まり、コンソールに注意が出る', () => {
+  const src = thr('void w() {\n    this_thread::sleep_for(chrono::milliseconds(100));\n    cout << "late" << endl;\n}\nint main() {\n    thread t(w);\n    t.detach();\n    cout << "main" << endl;\n    return 0;\n}\n');
+  const r = runC(src, { lang: 'cpp', noticeLang: 'ja' });
+  assert.equal(Buffer.from(r.stdout).toString(), 'main\n');
+  assert.ok(r.consoleLogs.some(l => l.text.includes('detach したスレッド thread 1 (t) は、main が終わったので途中で止まりました')));
+});
+
+test('ADR-048 例 5：sort の比べ方の中で mutex を待つのは「まだスレッドを止められません」、for_each の中は動く', () => {
+  const body = (call) => thr(`mutex m;\nint s = 0;\nint main() {\n    vector<int> v = {3, 1, 2};\n    thread t([] { lock_guard<mutex> g(m); this_thread::sleep_for(chrono::milliseconds(20)); });\n    this_thread::sleep_for(chrono::milliseconds(5));\n    ${call}\n    t.join();\n    cout << s << endl;\n    return 0;\n}\n`);
+  const e = cppError(body('sort(v.begin(), v.end(), [](int a, int b) { lock_guard<mutex> g(m); return a < b; });'));
+  assert.equal(e.unsupported, true, e.message);
+  assert.match(e.message, /比べ方の関数の中では、まだスレッドを止められません/);
+  assert.equal(cppOut(body('for_each(v.begin(), v.end(), [](int x) { lock_guard<mutex> g(m); s += x; });')), '6\n');
+});

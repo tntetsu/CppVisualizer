@@ -18,7 +18,7 @@ import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
 import { STD_TYPEDEF_TYPES, STD_TYPEDEF_NAMES, headerTypedefs, STDINT_MACROS } from './std-typedefs.js';
-import { T, CType, smartType, ptr, ref, isRef, array, func, vector, dequeType, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
+import { T, CType, DURATIONS, atomicType, smartType, ptr, ref, isRef, array, func, vector, dequeType, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -71,6 +71,7 @@ export const CPP_HEADERS = {
   deque: null,   // ADR-043
   numeric: null,   // accumulate・iota・gcd・lcm（ADR-045）
   memory: null,   // unique_ptr・shared_ptr・weak_ptr（ADR-046）
+  thread: null, mutex: null, atomic: null, chrono: null,   // スレッド（ADR-048 段階 1）
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h', cstdint: 'stdint.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -79,9 +80,44 @@ export const CPP_HEADERS = {
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 /** C++ の標準ライブラリのテンプレート（vector<int>。ADR-009 の追記 5c） */
-const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset', 'deque', 'unique_ptr', 'shared_ptr', 'weak_ptr']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）・deque（ADR-043）
+const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset', 'deque', 'unique_ptr', 'shared_ptr', 'weak_ptr',
+  'lock_guard', 'unique_lock', 'atomic']);   // ADR-048   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）・deque（ADR-043）
 /** 型引数の中だけで使える比べ方の型（priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>。ADR-034） */
 const CMP_TEMPLATES = new Set(['less', 'greater']);
+
+/**
+ * スレッドの型（ADR-048）：名前 → [型, 使えるようにするヘッダー]。lock_guard・unique_lock は < > を書かない形も使える
+ * （C++17 のクラステンプレートの引数の推論。引数は mutex だけなので型は決まる）。chrono の時間は、<chrono> のほか <thread>・<mutex> も含む（libstdc++）
+ */
+const THREAD_TYPES = { thread: [T.thread, ['thread']], mutex: [T.mutex, ['mutex']], lock_guard: [T.lockGuard, ['mutex']], unique_lock: [T.uniqueLock, ['mutex']] };
+const TEMPLATE_HEADERS = { lock_guard: 'mutex', unique_lock: 'mutex', atomic: 'atomic' };
+const CHRONO_HEADERS = ['chrono', 'thread', 'mutex'];
+/** <thread>・<mutex> にあるが、段階 1 ではまだ扱わない型（ADR-048）。「型が見つかりません」でなく、まだ対応していないと言う */
+const THREAD_LATER = Object.fromEntries([
+  ...['scoped_lock', 'recursive_mutex', 'timed_mutex', 'recursive_timed_mutex', 'once_flag'].map(n => [n, ['mutex']]),
+  ['jthread', ['thread']],
+]);
+/** 100ms などの時間のリテラル（ADR-048）の単位 */
+const CHRONO_SUFFIX = { ms: 'milliseconds', us: 'microseconds', ns: 'nanoseconds', s: 'seconds' };
+
+/** スレッドの型の名前（std:: を付けない形。chrono::milliseconds も）から型。ヘッダーがなければ誤り。当てはまらなければ null */
+function threadStdType(ctx, name, pos) {
+  let type, headers;
+  if (THREAD_TYPES[name]) [type, headers] = THREAD_TYPES[name];
+  else if (name.startsWith('chrono::') && DURATIONS[name.slice(8)]) { type = DURATIONS[name.slice(8)]; headers = CHRONO_HEADERS; }
+  else return null;
+  if (!headers.some(h => ctx.includes.has(h))) {
+    throw ctx.syntaxError(`std::${name} を使うには #include <${headers[0]}> が必要です`, pos,
+      `'${name.replace(/^chrono::/, '')}' is not a member of 'std${name.startsWith('chrono::') ? '::chrono' : ''}'`);
+  }
+  return type;
+}
+
+/** lock_guard<…>・atomic<…> のヘッダー（ADR-048） */
+function templateHeader(ctx, name, pos) {
+  const h = TEMPLATE_HEADERS[name];
+  if (h && !ctx.includes.has(h)) throw ctx.syntaxError(`std::${name} を使うには #include <${h}> が必要です`, pos, `'${name}' is not a member of 'std'`);
+}
 
 /**
  * 標準ライブラリのテンプレートの型を、読んだ型引数から作る（宣言の型と式の中の型で同じ。ADR-033・ADR-034）。
@@ -132,6 +168,14 @@ function stdTemplate(name, args, err, constFirst = false) {
         throw err(`priority_queue の 2 つ目の型引数 ${typeName(args[1])}（vector<${typeName(args[0])}> が使えます）`, `the container type of std::priority_queue`, true);
       }
       return adapterType('priority_queue', args[0], args[2] ? cmpOf(args[2], 2) : 'less');
+    case 'lock_guard': case 'unique_lock':   // ADR-048：std::mutex だけ（recursive_mutex・timed_mutex はまだ）
+      count(1);
+      if (args[0]?.kind !== 'mutex') throw err(`${name}<${typeName(args[0])}>（${name}<mutex> が使えます）`, `std::${name}<${typeName(args[0])}>`, true);
+      return name === 'lock_guard' ? T.lockGuard : T.uniqueLock;
+    case 'atomic':   // ADR-048：整数と bool（atomic<double>・ポインタ・構造体はまだ）
+      count(1);
+      if (!isInteger(args[0])) throw err(`atomic<${typeName(args[0])}>（atomic<int>・atomic<long>・atomic<bool> などが使えます）`, `std::atomic<${typeName(args[0])}>`, true);
+      return atomicType(args[0]);
     case 'unique_ptr': case 'shared_ptr': case 'weak_ptr':   // ADR-046：デリーター（2 つ目の型引数）はまだ
       if (name === 'unique_ptr' && args.length > 1) throw err('unique_ptr の 2 つ目の型引数（解放の仕方の型。デリーター）', 'a custom deleter of std::unique_ptr', true);
       count(1);
@@ -371,6 +415,7 @@ class ExprParser {
     const tk = this.peek(k);
     if (tk?.t === 'id' && this.ctx.lang === 'cpp' && this.ctx.usingStd && (TEMPLATES.has(tk.v) || tk.v === 'string')) return true;
     if (this.stdTypedefAt(k)) return true;   // (std::size_t)x（ADR-041）
+    if (tk?.t === 'id' && this.ctx.typedefs.get(tk.v) === T.thread && this.peek(k + 1)?.v === '::') return false;   // (thread::hardware_concurrency())（ADR-048）
     return !!tk && tk.t === 'id' && (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v) || (this.ctx.classTemplates.has(tk.v) && this.peek(k + 1)?.v === '<'));
   }
 
@@ -520,6 +565,9 @@ class ExprParser {
         }
         if (this.ctx.lang === 'cpp' && tk.v === 'string' && this.ctx.usingStd && !this.ctx.typedefs.has('string') && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
         if (this.ctx.lang === 'cpp' && tk.v === 'string' && this.ctx.usingStd && !this.ctx.typedefs.has('string') && this.at('::') && this.peek(1)?.v === 'npos') return this.npos(tk);
+        // thread(f, 1)・milliseconds(100)（using namespace std;・std::chrono; で引ける型の名前。ADR-048）
+        if (this.ctx.lang === 'cpp' && ['thread', 'mutex', 'lock', 'duration'].includes(this.ctx.typedefs.get(tk.v)?.kind) && (this.at('(') || this.at('{'))) return this.threadConstruct(tk, this.ctx.typedefs.get(tk.v));
+        if (this.ctx.lang === 'cpp' && (tk.v === 'this_thread' || tk.v === 'chrono') && this.ctx.usingStd && this.at('::') && this.peek(1)?.t === 'id') return this.stdNested(tk, tk.v);
         if (this.isTypeWord(tk.v) || this.ctx.isTypeName(tk.v)) {
           // int (*row)[3] = m;（配列へのポインタ）・int (*f)(int);：@lezer/cpp は式の文と読む
           if (this.at('(') && this.peek(1)?.v === '*') {
@@ -541,6 +589,7 @@ class ExprParser {
             const name = this.next();
             return this.node('Identifier', tk.from, name.to, { name: name.v, qualifier: this.ctx.typedefs.get(tk.v) });
           }
+          if (this.ctx.typedefs.get(tk.v) === T.thread && this.at('::')) throw this.ctx.unsupported(`std::thread::${this.peek(1)?.v ?? ''}`, tk.from, `std::thread::${this.peek(1)?.v ?? ''}`);   // thread::hardware_concurrency()（ADR-048）
           throw this.ctx.syntaxError(`型の名前 ${tk.v} は、ここには書けません`, tk.from, `expected expression before '${tk.v}'`);
         }
         if (this.ctx.lang === 'cpp') {
@@ -553,6 +602,9 @@ class ExprParser {
             const name = this.next();
             if (name?.t !== 'id') throw this.ctx.syntaxError('std:: のあとに名前が必要です', tk.to, "expected unqualified-id before ';' token");
             if ((name.v === 'make_unique' || name.v === 'make_shared') && this.at('<')) return this.makeSmart(tk, name.v);   // ADR-046
+            // std::this_thread::sleep_for・std::chrono::milliseconds(100)・std::thread(f)（ADR-048）
+            if ((name.v === 'this_thread' || name.v === 'chrono') && this.at('::') && this.peek(1)?.t === 'id') return this.stdNested(tk, name.v);
+            if (THREAD_TYPES[name.v] && (this.at('(') || this.at('{'))) return this.threadConstruct(tk, threadStdType(this.ctx, name.v, name.from));
             if (TEMPLATES.has(name.v) && this.at('<')) return this.templateConstruct(tk, name.v);
             if (EXCEPTIONS[name.v] && this.at('(')) return this.excConstruct(tk, name.v);
             if (name.v === 'string' && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
@@ -621,6 +673,29 @@ class ExprParser {
     throw this.ctx.syntaxError('式が正しくありません', tk.from, 'expected expression');
   }
 
+  /** std::this_thread::sleep_for（名前を this_thread::sleep_for にする）・std::chrono::milliseconds(100)（作る式）。start は std か this_thread・chrono（ADR-048） */
+  stdNested(start, ns) {
+    this.next();
+    const name = this.next();
+    if (ns === 'chrono') {
+      const type = threadStdType(this.ctx, `chrono::${name.v}`, name.from);
+      if (!type) throw this.ctx.unsupported(`std::chrono::${name.v}`, start.from, `std::chrono::${name.v}`);
+      if (!this.at('(') && !this.at('{')) throw this.ctx.syntaxError(`chrono::${name.v} のあとには ( か { が必要です`, this.posHere(), `expected primary-expression before ${this.peek() ? quoteTok(this.peek()) : 'end of input'}`);
+      return this.threadConstruct(start, type);
+    }
+    return this.node('Identifier', start.from, name.to, { name: `this_thread::${name.v}`, std: true });
+  }
+
+  /** thread(f, 1)・std::chrono::seconds(1)・mutex()：一時的な値を作る式（ADR-048） */
+  threadConstruct(start, type) {
+    const open = this.next();
+    const close = open.v === '(' ? ')' : '}';
+    const args = [];
+    if (!this.at(close)) do args.push(this.parseExpr(2)); while (this.at(',') && this.next());
+    const end = this.expect(close);
+    return this.node('ConstructExpression', start.from, end.to, { ctype: type, args, brace: open.v === '{' });
+  }
+
   /** string()・string("ab")・string{s}：一時的な string を作る式 */
   stringConstruct(start) {
     const open = this.next();
@@ -687,6 +762,7 @@ class ExprParser {
       if (name.endsWith('_ptr') && this.at('[')) throw this.ctx.unsupported(`配列を持つ ${name}<${typeName(args.at(-1))}[]>（vector を使います）`, at, `std::${name} of an array`);
     } while (this.at(',') && this.next());
     this.closeAngle();
+    templateHeader(this.ctx, name, at);
     return stdTemplate(name, args, (ja, en, unsupported) => (unsupported ? this.ctx.unsupported(ja, at, en) : this.ctx.syntaxError(ja, at, en)), constFirst);
   }
 
@@ -717,6 +793,15 @@ class ExprParser {
 
   numberLiteral(tk) {
     const raw = tk.v;
+    const ud = raw.match(/^([0-9]+)(ms|us|ns|min|h|s)$/);   // 100ms・2s（chrono の時間のリテラル。ADR-048）
+    if (ud) {
+      if (this.ctx.lang !== 'cpp' || !(this.ctx.usingStd || this.ctx.chronoLiterals)) {
+        throw this.ctx.syntaxError(`数の書き方が正しくありません（${raw}）`, tk.from, this.ctx.lang === 'cpp' ? `unable to find numeric literal operator 'operator""${ud[2]}'` : `invalid suffix "${ud[2]}" on integer constant`);
+      }
+      const unit = CHRONO_SUFFIX[ud[2]];
+      if (!unit) throw this.ctx.unsupported(`時間のリテラル ${raw}（分・時間。ms・s・us・ns が使えます）`, tk.from, `the literal suffix '${ud[2]}'`);
+      return this.node('Literal', tk.from, tk.to, { value: Number(ud[1]), raw, ctype: threadStdType(this.ctx, `chrono::${unit}`, tk.from) });
+    }
     const isHex = /^0[xX]/.test(raw);
     if (!isHex && /[.eE]/.test(raw) || isHex && /[.pP]/.test(raw)) {
       const m = raw.match(/^(.*?)([fFlL]?)$/);
@@ -866,7 +951,9 @@ class ExprParser {
 }
 
 /** 「型が見つかりません」の説明。size_t・int32_t などは、定めるヘッダーを添える（ADR-041） */
-function unknownTypeJa(ctx, name) {
+function unknownTypeJa(ctx, name, pos) {
+  const lib = THREAD_LATER[name];
+  if (lib && ctx.lang === 'cpp' && (ctx.usingStd || name.startsWith('std::')) && lib.some(h => ctx.includes.has(h))) throw ctx.unsupported(`std::${name.replace(/^std::/, '')}`, pos, `std::${name.replace(/^std::/, '')}`);   // ADR-048
   if (!STD_TYPEDEF_NAMES.has(name)) return `型 ${name} が見つかりません`;
   const h = name === 'size_t' || name === 'ptrdiff_t' ? (ctx.lang === 'cpp' ? '<cstddef>' : '<stddef.h>') : (ctx.lang === 'cpp' ? '<cstdint>' : '<stdint.h>');
   return `型 ${name} が見つかりません（${name} を使うには、${h} を #include します）`;
@@ -1457,10 +1544,25 @@ class Converter {
     return st;
   }
 
-  /** using namespace std;（C++。ほかの using はまだ） */
+  /**
+   * using namespace std;（C++）。スレッド（ADR-048）：using namespace std::chrono;（milliseconds などの型の名前）と、
+   * using namespace std::chrono_literals;・std::literals;（100ms の書き方。using namespace std; でも使える）。ほかの using はまだ
+   */
   using(n) {
     const ctx = this.ctx;
-    if (/^using\s+namespace\s+std\s*;$/.test(text(ctx, n).trim())) { ctx.usingStd = true; return; }
+    const src = text(ctx, n).trim().replace(/\s+/g, ' ').replace(/ ?:: ?/g, '::');
+    if (/^using namespace std ?;$/.test(src)) {
+      ctx.usingStd = true;
+      // スレッドの型の名前（thread・mutex・lock_guard・unique_lock）：ヘッダーを含めていれば、型の名前として引ける
+      for (const [name, [type, headers]] of Object.entries(THREAD_TYPES)) if (headers.some(h => ctx.includes.has(h)) && !ctx.typedefs.has(name)) ctx.typedefs.set(name, type);
+      return;
+    }
+    const m = src.match(/^using namespace (std::)?(chrono|chrono_literals|literals|literals::chrono_literals|chrono::literals) ?;$/);
+    if (m && (m[1] || ctx.usingStd) && CHRONO_HEADERS.some(h => ctx.includes.has(h))) {
+      ctx.chronoLiterals = true;
+      if (m[2] === 'chrono') for (const [k, t] of Object.entries(DURATIONS)) if (!ctx.typedefs.has(k)) ctx.typedefs.set(k, t);
+      return;
+    }
     throw ctx.unsupported(`using（${text(ctx, n).trim()}）`, n.from, `this using-declaration`);
   }
 
@@ -1519,7 +1621,7 @@ class Converter {
           // size_t・int32_t など（lezer は組み込みの型の語と読む）は、ヘッダーが定める typedef の名前（ADR-041）
           const v = text(ctx, s);
           if (!PRIMITIVE_WORDS.has(v)) {
-            if (!ctx.typedefs.has(v)) throw ctx.syntaxError(unknownTypeJa(ctx, v), s.from, `unknown type name '${v}'`);
+            if (!ctx.typedefs.has(v)) throw ctx.syntaxError(unknownTypeJa(ctx, v, s.from), s.from, `unknown type name '${v}'`);
             words.push({ t: 'base', type: ctx.typedefs.get(v) });
             break;
           }
@@ -1553,6 +1655,10 @@ class Converter {
           }
           if (ctx.lang === 'cpp' && ctx.structs.get(name)?.enclosing) { words.push({ t: 'base', type: ctx.structs.get(name) }); break; }   // Range::Iter（クラスの中のクラス。ADR-039）
           if (ctx.lang === 'cpp' && ctx.memberTypes.has(name)) { words.push({ t: 'base', type: ctx.memberTypes.get(name) }); break; }   // R::iterator（クラスの中の型の別名。ADR-039）
+          // std::thread・std::mutex・std::chrono::milliseconds（ADR-048）
+          const tn = ctx.lang === 'cpp' ? (name.startsWith('std::') ? name.slice(5) : ctx.usingStd && name.startsWith('chrono::') ? name : null) : null;
+          const tt = tn && threadStdType(ctx, tn, s.from);
+          if (tt) { words.push({ t: 'base', type: tt }); break; }
           throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
         }
         case 'TypeIdentifier': {
@@ -1567,7 +1673,7 @@ class Converter {
           }
           // pair p(1, 2);・vector v = {1, 2};（C++17 のクラステンプレートの引数の推論）はまだ（ADR-033）
           if (ctx.lang === 'cpp' && TEMPLATES.has(name) && ctx.usingStd && !ctx.typedefs.has(name)) throw ctx.unsupported(`< > を書かない ${name}（${name}<int, int> のように型を書きます）`, s.from, `class template argument deduction for '${name}'`);
-          if (!ctx.typedefs.has(name)) throw ctx.syntaxError(unknownTypeJa(ctx, name), s.from, `unknown type name '${name}'`);
+          if (!ctx.typedefs.has(name)) throw ctx.syntaxError(unknownTypeJa(ctx, name, s.from), s.from, `unknown type name '${name}'`);
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
           break;
         }
@@ -1891,6 +1997,7 @@ class Converter {
     const args = kids(tal).filter(k => k.name === 'TypeDescriptor').map(td => this.typeDescriptor(td));
     // pair<const string, int> は map の要素の型（first は const。ADR-033）
     const constFirst = name === 'pair' && /^const\b/.test(text(ctx, kids(tal).find(k => k.name === 'TypeDescriptor')));
+    templateHeader(ctx, name, s.from);
     return stdTemplate(name, args, (ja, en, unsupported) => (unsupported ? ctx.unsupported(ja, s.from, en) : ctx.syntaxError(ja, s.from, en)), constFirst);
   }
 
