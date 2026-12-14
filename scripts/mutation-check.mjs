@@ -701,6 +701,15 @@ const MUTATIONS = [
     from: "    if (e.type === 'CallExpression' && e.adapterMethod === 'top' && e.callee.object.ctype.adapter === 'priority_queue') {", to: '    if (false) {', test: 'tests/compile-errors.test.js' },
   { name: 'queue など：範囲 for の { … } を「まだ」と言わない（誤りと言う）', file: 'src/engine/check.js',
     from: "    if (s.right.initList) throw this.unsupportedError('範囲 for の { … }", to: "    if (false) throw this.unsupportedError('範囲 for の { … }", test: 'tests/check.test.js' },
+  // ずれの直し（ADR-045 例 4・ADR-044 例 4 の追記）
+  { name: '比べ方：関数へのポインタの型の引数の間に、gcc（C）の空白 2 つを残す', file: 'src/engine/check.js',
+    from: ".replace(/,  /g, ', ').replace(/\\(void\\)/g, '()');", to: ";", test: 'tests/adr-examples.test.js' },
+  { name: '比べ方：sort に引数の数が合わない関数を渡したとき、g++ の too few／too many の文面にしない', file: 'src/engine/check.js',
+    from: "      : ft.params.length !== 2 ? `too ${ft.params.length > 2 ? 'few' : 'many'} arguments to function`", to: "      : ft.params.length !== 2 ? null", test: 'tests/adr-examples.test.js' },
+  { name: '比べ方：set に入れようとした変数の名前を、キーの箱の説明に使わない', file: 'src/engine/interpreter.js',
+    from: "  const box = makeStorage(bt, 'zero', rt.alloc.meta(bt, 'stack', name));", to: "  const box = makeStorage(bt, 'zero', rt.alloc.meta(bt, 'stack', null));", test: 'tests/adr-examples.test.js' },
+  { name: '比べ方：map の要素の説明に map の名前を付けない', file: 'src/engine/memory.js',
+    from: "writing, `${base.__c.name ?? ''}[${i}]`);", to: "writing, `[${i}]`);", test: 'tests/adr-examples.test.js' },
   // インタープリター単体（ADR-028。JavaVisualizer の 12 通りに合わせた）
   ...[
     ['エラーメッセージの既定の言語を日本語にする（決定 3）', 'src/lib/interpreter.js', "lang = 'en' } = {}) {", "lang = 'ja' } = {}) {"],

@@ -275,7 +275,7 @@ export function locate(p, want, loc, { writing = false } = {}) {
     if (p.offset === 0 && compatible(base.__c.ctype, want)) return { get: () => base, set: (v) => assignAggregate(base, v), type: base.__c.ctype, where: base.__c.name ?? '' };
     const i = Math.floor(p.offset / pt.size);
     if (i < 0 || i >= base.items.length) throw new CRuntimeError('out-of-bounds', 'map の要素の外を使おうとしました', loc, 'invalid std::map element');
-    return child(base, base.items, i, pt, p.offset - i * pt.size, want, loc, writing, `[${i}]`);
+    return child(base, base.items, i, pt, p.offset - i * pt.size, want, loc, writing, `${base.__c.name ?? ''}[${i}]`);
   }
   if (isVarRef(base)) {
     if (p.offset === 0 && !compatible(base.ctype, want)) throw punning(base.ctype, want, loc, writing);
@@ -322,7 +322,8 @@ function descend(block, obj, type, off, want, loc, writing, path) {
     const es = type.of.size;
     const i = Math.floor(off / es);
     if (i < 0 || i >= type.length) outOfRange(block, off, want, loc, writing, { index: i, length: type.length, type, path });
-    return child(block, obj, i, type.of, off - i * es, want, loc, writing, `${path}[${i}]`);
+    // 比べ方に渡したキーの箱（interpreter.js の boxPlace）は、引数の変数の名前だけにする（b.y。ADR-044 の追記）
+    return child(block, obj, i, type.of, off - i * es, want, loc, writing, obj === block && block.__c?.keyBox ? path : `${path}[${i}]`);
   }
   if (isStruct(type)) {
     const f = type.fields.find(x => x.offset <= off && off < x.offset + x.type.size);

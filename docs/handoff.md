@@ -16,10 +16,11 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 ### 次のセッションの最初にやること
 
 1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる（agentic-coding-notes は cbc54cf・605be43・f25ec8f などが push 前。いつもどおり push しない）。push・公開は田中さんに確認を取ってから
-2. ADR-045 と 0.1.16 は公開まで済んだ（85d0218・4df2b78）
-3. **0.1.17 の版のコミットを用意している（2026-12-14 のセッション。コミットはまだ）**：version.js・README 日英・library.md 日英（「次の版」を 0.1.17（2026-12-14）に、`<memory>` を「0.1.17 から」に）・example.html・c-/cpp-interpreter.js を 0.1.17 に書き換え、3 つの確認（coverage・test:dom・わざと壊す確認（mutation））を同時に流している。通ったら版のコミットを作り、aa2e7b7・cf68b8a・版のコミットの push と Release・公開を田中さんに尋ねる（いつもの手順）。agentic-coding-notes の比較表はスマートポインター済み（ce4d0ff。push しない）。最後にスレッド（台帳 XR-053）
-4. 前から気づいている小さなずれ（直すかは田中さんに尋ねる）：sort の比べ方に引数の数の違う関数へのポインタを渡したときの英語の文面が g++（too few arguments to function）と違い、型の書き方に空白が 2 つ入る（gppTypeName の関数へのポインタ。ADR-045 決定 9）。比べ方の中の未初期化の説明の名前が `[0].y` になる（ADR-044 決定 6）
-5. 台帳の「まだ」の項目：XR-001（学期後のマージ）・XR-009（ハーネスの共有の置き場、学期後）・XR-053（スレッド）
+2. ADR-045 と 0.1.16 は公開まで済んだ（85d0218・4df2b78）。ADR-046・047 と 0.1.17 も公開まで済んだ（下の 3）
+3. **ADR-046・ADR-047 と 0.1.17 は公開まで済んだ**（田中さん「進めてください」）：aa2e7b7・cf68b8a・fe79b07 を push（`4df2b78..fe79b07`）、CI run 49219973906 success、Release cpp-interpreter-v0.1.17（4 つ、対象 fe79b07。compare-lib-release は 290 件のうち新しい題材 55・56・57 の 6 件だけが違う）、公開の run 49220676113 success（Pages の lib/c-・cpp-interpreter-0.1.17.js は 200 で dist/ と同じバイト、0.1.16 も残る、C 版・C++ 版のサイトは 200、Pages のファイルで make_shared・make_unique・vector の要素のデストラクタが g++ と同じ出力）。この結果の書き込みはコミットしていない（次の作業と一緒に。HAR-028）。agentic-coding-notes の比較表はスマートポインター済み（ce4d0ff。push しない）。**次**：下の 4（ずれ）と 5（スレッド）
+4. **ずれ 2 つ（田中さん「おすすめの通りに進めてください」）＝ 直してコミットした（push していない）**：(1) gppTypeName を g++ の書き方に（`int (*)(int, int)`・`bool (*)()`）、sort の比べ方の関数・関数へのポインタの誤りを g++ と同じ文面に（too few／too many arguments to function・void value not ignored as it ought to be・invalid conversion … [-fpermissive]。check.js の comparator の fnEn）。テスト：cpp-compile-errors/sort_fn_*.cpp 4 本、ADR-045 例 4（追記）。(2) map の要素の説明に map の名前（memory.js の locate、`m[0].first.y`）、set・map に渡したキーの箱に引数の名前（interpreter.js の boxPlace・argName、`b.y`・`w.k.y`）。テスト：ADR-044 例 4（追記）。どちらの例も直す前で落ちることを確かめた。わざと壊す確認（mutation）に 4 通り（scripts/mutation-check.mjs）。ADR-044・045 に追記、library.md 日英の「次の版」に書いた。**確認**：test:dom は 61 本・4331 件同じ（印あり）、mutation は 197 通りすべて見つけた（印あり）。1 回目の coverage は下書きの ADR-048 を docs/adr に置いたため文書のテストで落ち（下書きを docs/drafts/ に移した）、理由のない行 2 行（argName のメンバーの形）が出たので ADR-044 例 4 に `s.count(w.k)` を足した。流し直しで coverage は理由のない行 0（同時に流したときは HAR-033 の画面のテストが負荷で時間切れ。単独で通った）、mutation は 84 通りすべて見つけた。**コミットした（このコミット。push していない）**。docs/drafts/ADR-048-threads.md はコミットしていない
+5. **スレッド（ADR-048）＝ 田中さんが ★1〜★6 を勧める案（案 a）で決めた（2026-12-14「おすすめの通りに進めてください」）。実装はまだ**。下書きは docs/drafts/ADR-048-threads.md（ステータスは採用に書き換え済み。docs/adr/ に置くと、まだないファイルを指すので文書のテストが落ちる）。ずれのコミットのあと、段階 1（std::thread・join・detach・sleep_for・mutex・lock_guard・unique_lock・atomic）を作り始めるときに docs/adr/ へ移し、反映済みの印を ADR-048 に上げる。しくみは JavaVisualizer の threads.js（Threads・BLOCK・#block の入れ子の駆動役のエラー）・race.js（RaceDetector）を写し、CRecorder の土台を TrackingRecorder から共通コアの FlowRecorder に替える（flowStacks: true）
+6. 台帳の「まだ」の項目：XR-001（学期後のマージ）・XR-009（ハーネスの共有の置き場、学期後）・XR-053（スレッド）
 
 ### 利用者とのやり取りで決まっていること
 

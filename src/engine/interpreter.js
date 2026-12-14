@@ -516,7 +516,7 @@ function* addrOf(node, env, rt, d, cd) {
     case 'MemberExpression': {
       if (node.computed && node.mapIndex) {
         const m = yield ev(node.object), mt = node.object.ctype, k = yield valueOf(node.property, mt.key, env, rt, d, cd);
-        if (node.userCompare) return (yield mapSlotUser(m, mt, k, true, userLess(node.userCompare, { of: mt.key }, rt, d, cd, node.loc, null), rt));   // 構造体のキー（ADR-044）
+        if (node.userCompare) return (yield mapSlotUser(m, mt, k, true, userLess(node.userCompare, { of: mt.key }, rt, d, cd, node.loc, null), rt, argName(node.property)));   // 構造体のキー（ADR-044）
         return (yield mapSlot(m, mt, k, true, node.loc));
       }
       if (node.computed) {
@@ -1379,12 +1379,26 @@ function userLess(info, t, rt, d, cd, loc, v) {
   return (a, b) => drive(call(a, b));
 }
 
-/** 値 x を入れた箱（ライブラリの中の一時的な値。比べ方の参照の引数が指す）の場所 */
-function boxPlace(x, et, rt) {
+/**
+ * 値 x を入れた箱（ライブラリの中の一時的な値。比べ方の参照の引数が指す）の場所。
+ * name：渡した引数の変数の名前（s.insert(b) の b）。比べ方の中で値を入れていないメンバーを読んだときの説明が b.y になる（ADR-044 の追記）
+ */
+function boxPlace(x, et, rt, name = null) {
   const bt = array(et, 1);
-  const box = makeStorage(bt, 'zero', rt.alloc.meta(bt, 'stack', null));
+  const box = makeStorage(bt, 'zero', rt.alloc.meta(bt, 'stack', name));
+  if (name) box.__c.keyBox = true;   // 説明の名前に [0] を付けない（memory.js の descend）
   if (isStruct(et)) assignAggregate(box[0], x); else box[0] = copyValue(x);
   return makePtr(box, 0, et);
+}
+
+/** 引数の式の変数の名前（b・p.k）。名前で書いていない式は null（ADR-044 の追記） */
+function argName(a) {
+  if (a?.type === 'Identifier') return a.name;
+  if (a?.type === 'MemberExpression' && !a.computed && !a.arrow && a.property?.type === 'Identifier') {
+    const o = argName(a.object);
+    return o && `${o}.${a.property.name}`;
+  }
+  return null;
 }
 
 /**
@@ -1425,10 +1439,10 @@ function setSync(v, tree) {
  * 自分で書いた比べ方の set に x を入れる（ADR-036。bits/stl_tree.h の _M_get_insert_unique_pos と _M_insert_。
  * atEnd：end() を手がかりに入れる（{ } と範囲から作るとき。_M_get_insert_hint_unique_pos）。同じ値がもうあれば入れない
  */
-function setInsertUser(v, t, x, lt, rt, atEnd) {   // 入れたら入れた節（setSync のあとの idx が並びの位置）、入れなければ false
+function setInsertUser(v, t, x, lt, rt, atEnd, kname = null) {   // 入れたら入れた節（setSync のあとの idx が並びの位置）、入れなければ false
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
-  const k = boxPlace(x, et, rt);
+  const k = boxPlace(x, et, rt, kname);
   let p;
   if (t.multi) {   // multiset（ADR-042）：_M_get_insert_equal_pos（同じ値なら右へ）。end() の手がかりは _M_get_insert_hint_equal_pos
     pos: {
@@ -1468,9 +1482,9 @@ function setInsertUser(v, t, x, lt, rt, atEnd) {   // 入れたら入れた節�
 }
 
 /** 自分で書いた比べ方の set の erase(x)（equal_range で範囲を探して外す。消した数を返す。ADR-036） */
-function setEraseUser(v, t, x, lt, rt) {
+function setEraseUser(v, t, x, lt, rt, kname = null) {
   const tree = setTree(v);
-  const [first, last] = equalRangeUser(v, t, x, lt, rt);
+  const [first, last] = equalRangeUser(v, t, x, lt, rt, kname);
   const before = v.length;
   if (first === leftmost(tree) && last === null) attachTree(v, newTree());   // _M_erase_aux：全部なら clear()
   else for (let z = first; z !== last;) { const nz = next(z); eraseAndRebalance(tree, z); z = nz; }
@@ -1479,10 +1493,10 @@ function setEraseUser(v, t, x, lt, rt) {
 }
 
 /** 自分で書いた比べ方の set・multiset の equal_range（bits/stl_tree.h のとおりに比べ方を呼ぶ）：[最初の節, 終わりの節（null は end()）] */
-function equalRangeUser(v, t, x, lt, rt) {
+function equalRangeUser(v, t, x, lt, rt, kname = null) {
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
-  const k = boxPlace(x, et, rt);
+  const k = boxPlace(x, et, rt, kname);
   let n = tree.root, y = null, first = null, last = null, found = false;
   while (n) {
     if (lt(at(n), k)) n = n.right;
@@ -1505,16 +1519,16 @@ function equalRangeUser(v, t, x, lt, rt) {
 }
 
 /** 自分で書いた比べ方の set の count(x)（find：_M_lower_bound のあと、もう 1 度比べる。ADR-036） */
-function setCountUser(v, t, x, lt, rt) {
+function setCountUser(v, t, x, lt, rt, kname = null) {
   if (t.multi) {   // multiset（ADR-042）：equal_range の範囲の数（_Rb_tree::count）
-    const [first, last] = equalRangeUser(v, t, x, lt, rt);
+    const [first, last] = equalRangeUser(v, t, x, lt, rt, kname);
     let c = 0n;
     for (let z = first; z !== last; z = next(z)) c++;
     return c;
   }
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
-  const k = boxPlace(x, et, rt);
+  const k = boxPlace(x, et, rt, kname);
   let n = tree.root, j = null;
   while (n) { if (!lt(at(n), k)) { j = n; n = n.left; } else n = n.right; }
   return j === null || lt(k, at(j)) ? 0n : 1n;
@@ -1570,20 +1584,20 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
     case 'insert': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
       if (t.multi) {   // multiset（ADR-042）：入れた要素のイテレーターを返す
-        if (lt) return makeNodeIter(v, setInsertUser(v, t, x, lt, rt, false).idx);
+        if (lt) return makeNodeIter(v, setInsertUser(v, t, x, lt, rt, false, argName(node.arguments[0])).idx);
         const i = multiInsertIndex(v, x, t, node.loc);
         v.splice(i, 0, x);
         spliceIds(v, i, 0, 1);
         noteHeapWrite();
         return makeNodeIter(v, i);
       }
-      if (lt) setInsertUser(v, t, x, lt, rt, false);
+      if (lt) setInsertUser(v, t, x, lt, rt, false, argName(node.arguments[0]));
       else if (setInsert(v, x, t, node.loc)) noteHeapWrite();
       return undefined;
     }
     case 'erase': case 'count': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
-      if (lt) return name === 'erase' ? setEraseUser(v, t, x, lt, rt) : setCountUser(v, t, x, lt, rt);
+      if (lt) return name === 'erase' ? setEraseUser(v, t, x, lt, rt, argName(node.arguments[0])) : setCountUser(v, t, x, lt, rt, argName(node.arguments[0]));
       if (t.multi) {   // multiset（ADR-042）：同じ値をすべて消す・数える
         const [lo, hi] = setRange(v, x, t, node.loc);
         if (name === 'erase' && hi > lo) { v.splice(lo, hi - lo); spliceIds(v, lo, hi - lo); noteHeapWrite(); }
@@ -1608,7 +1622,7 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
     case 'end': case 'cend': return makeNodeIter(v, v.length);
     case 'find': case 'lower_bound': case 'upper_bound': {
       const x = yield valueOf(node.arguments[0], t.of, env, rt, d, cd);
-      return makeNodeIter(v, lt ? setBoundUser(v, t, x, lt, rt, name) : setBound(v, x, t, name, node.loc));
+      return makeNodeIter(v, lt ? setBoundUser(v, t, x, lt, rt, name, argName(node.arguments[0])) : setBound(v, x, t, name, node.loc));
     }
     case 'eraseIter': {
       const it = yield rv(node.arguments[0], env, rt, d, cd);
@@ -1640,10 +1654,10 @@ function setBound(v, x, t, name, loc) {
  * 自分で書いた比べ方の set の find・lower_bound・upper_bound（ADR-038）：libstdc++ と同じ木の手順で比べ方を呼ぶ
  * （_M_lower_bound・_M_upper_bound。find は _M_lower_bound のあと、もう 1 度比べる）
  */
-function setBoundUser(v, t, x, lt, rt, name) {
+function setBoundUser(v, t, x, lt, rt, name, kname = null) {
   const tree = setTree(v), et = t.of, es = Math.max(et.size, 1);
   const at = (n) => makePtr(v, n.idx * es, et);
-  const k = boxPlace(x, et, rt);
+  const k = boxPlace(x, et, rt, kname);
   let n = tree.root, j = null;
   if (name === 'upper_bound') while (n) { if (lt(k, at(n))) { j = n; n = n.left; } else n = n.right; }
   else while (n) { if (!lt(at(n), k)) { j = n; n = n.left; } else n = n.right; }
@@ -1896,16 +1910,16 @@ function mapOps(m, mt, lt) {
 }
 
 /** 構造体のキーの map の m[k]（insert）・at・count：lower_bound のあと、もう 1 度比べる。なければ手がかりの位置に足す（stl_map.h の operator[]） */
-function* mapSlotUser(m, mt, kv, insert, lt, rt) {
+function* mapSlotUser(m, mt, kv, insert, lt, rt, kname = null) {
   const o = mapOps(m, mt, lt);
-  const k = boxPlace(kv, mt.key, rt);
+  const k = boxPlace(kv, mt.key, rt, kname);
   let n = o.lower(k);
   if (n === null || lt(k, o.at(n))) {
     if (!insert) return null;
     const pair = makeStorage(mt.pair, 'zero');
     pair.fields.first = copyValue(kv);
     pair.fields.second = yield valueOf(null, mt.val, null, null, 0, 0);
-    const kz = boxPlace(kv, mt.key, rt);   // _M_emplace_hint_unique：作った節のキーで比べる
+    const kz = boxPlace(kv, mt.key, rt, kname);   // _M_emplace_hint_unique：作った節のキー（引数の写し）で比べる
     const r = o.hintPos(n, kz);
     n = r.eq ?? o.insertAt(r, kz, pair);
     noteHeapWrite();
@@ -1914,9 +1928,9 @@ function* mapSlotUser(m, mt, kv, insert, lt, rt) {
 }
 
 /** 構造体のキーの map のメソッド（find・lower_bound・upper_bound・count・erase・at。ADR-044） */
-function* mapCallUser(name, m, mt, kv, lt, rt, loc, place) {
+function* mapCallUser(name, m, mt, kv, lt, rt, loc, place, kname = null) {
   const o = mapOps(m, mt, lt);
-  const k = boxPlace(kv, mt.key, rt);
+  const k = boxPlace(kv, mt.key, rt, kname);
   const iterOf = (n) => makeNodeIter(m, n === null ? m.items.length : n.idx);
   switch (name) {
     case 'find': { const j = o.lower(k); return iterOf(j === null || lt(k, o.at(j)) ? null : j); }
@@ -2037,7 +2051,7 @@ function* mapCall(node, env, rt, d, cd, place = null) {
   const m = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), mt, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const key = () => valueOf(node.arguments[0], mt.key, env, rt, d, cd);
-  if (node.userCompare) return (yield mapCallUser(name, m, mt, (yield key()), userLess(node.userCompare, { of: mt.key }, rt, d, cd, node.loc, null), rt, node.loc, place));   // 構造体のキー（ADR-044）
+  if (node.userCompare) return (yield mapCallUser(name, m, mt, (yield key()), userLess(node.userCompare, { of: mt.key }, rt, d, cd, node.loc, null), rt, node.loc, place, argName(node.arguments[0])));   // 構造体のキー（ADR-044）
   // キー k で分ける境目（lower_bound：k より小さくない最初、upper_bound：k より大きい最初）
   const bound = (k, upper) => { let lo = 0, hi = m.items.length; while (lo < hi) { const mid = (lo + hi) >> 1; const c = keyCompare(m.items[mid].fields.first, k); if (upper ? c <= 0 : c < 0) lo = mid + 1; else hi = mid; } return lo; };
   switch (name) {

@@ -2492,13 +2492,20 @@ class Checker {
     const tn = (t) => typeName(t).replace(/\b_Bool\b/g, 'bool');   // C++ の書き方（bool）
     const bad = (ft) => this.error(`sort の比べ方の関数は、要素（${tn(elem)}）を 2 つ受け取って bool を返す関数にします`
       + `（${ft ? `${tn(ft)} は合いません` : '関数ではありません'}。例：bool 名前(${tn(elem)} a, ${tn(elem)} b)）`, c,
-      `no match for call to '(${ft ? gppTypeName(ptr(ft)) : gppTypeName(decay(c.ctype))}) (${gppTypeName(elem)}&, ${gppTypeName(elem)}&)'`);
+      fnEn(ft) ?? `no match for call to '(${ft ? gppTypeName(ptr(ft)) : gppTypeName(decay(c.ctype))}) (${gppTypeName(elem)}&, ${gppTypeName(elem)}&)'`);
+    // 関数・関数へのポインタ（関数オブジェクト・ラムダ式でない）は、g++ はライブラリの中の呼び出しの誤りとして知らせる（ADR-045 の追記）
+    const fnEn = (ft) => !ft || !plainFn ? null
+      : ft.params.length !== 2 ? `too ${ft.params.length > 2 ? 'few' : 'many'} arguments to function`
+        : ft.ret === T.void ? 'void value not ignored as it ought to be'
+          : isArith(elem) && ft.params.some(q => isPointer(q)) ? `invalid conversion from '${gppTypeName(elem)}' to '${gppTypeName(ft.params.find(q => isPointer(q)))}' [-fpermissive]` : null;
+    let plainFn = false;
     this.sortableClass(e, elem);
     let ft;
     if (c.type === 'Identifier' && this.lookup(c.name)?.kind === 'func') {
       const info = this.lookup(c.name);
       const ovs = info.overloads?.length ? info.overloads : [{ type: info.type, key: c.name }];
       const ov = ovs.filter(o => fits(o.type));
+      plainFn = ovs.length === 1;
       if (ov.length !== 1) throw bad(ovs[0].type);
       this.expr(c);
       c.fnKey = ov[0].key ?? c.name;
@@ -2507,7 +2514,7 @@ class Checker {
       e.compare = { kind: 'function', key: c.fnKey };
     } else {
       const t = this.rvalue(c);
-      if (isPointer(t) && isFunc(t.to)) { ft = t.to; e.compare = { kind: 'pointer' }; }
+      if (isPointer(t) && isFunc(t.to)) { ft = t.to; e.compare = { kind: 'pointer' }; plainFn = true; }
       else if (t?.kind === 'closure') { ft = t.fn; e.compare = { kind: 'closure' }; }
       else if (isStruct(t) && t.cls && this.methodOwner(t, 'operator()')) return this.functorComparator(e, c, t, fits, bad);
       else throw bad(null);
@@ -3915,7 +3922,8 @@ export function gppTypeName(t) {
   if (isMap(t)) return `std::${t.unordered ? 'unordered_map' : 'map'}<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
   if (isPair(t)) return `std::pair<${t.mapPair ? 'const ' : ''}${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033（map の要素はキーが const。ADR-040 で見つけた）
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
-  return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool');
+  // 関数の型の引数は、gcc（C）は「int,  int」と空白を 2 つ、g++ は「int, int」と 1 つ書き、引数のない関数は g++ では「()」（ADR-045 の追記）
+  return gccTypeName(t).replace(/ \*/g, '*').replace(/ &$/, '&').replace(/\b_Bool\b/g, 'bool').replace(/,  /g, ', ').replace(/\(void\)/g, '()');
 }
 
 /**

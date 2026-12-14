@@ -2350,6 +2350,26 @@ test('ADR-045 例 3：ラムダ式の引数の型が要素と合わない・accu
   assert.match(e3.message, /名前の前の ::.*はまだ対応していません/);
 });
 
+test('ADR-045 例 4（追記）：sort の比べ方に、引数の数が合わない関数・void を返す関数を渡すと、英語の表示は g++ と同じ文面（関数へのポインタの型は「int, int」と空白 1 つ）', () => {
+  const sortWith = (decl) => `#include <algorithm>\n#include <vector>\n${decl}\nint main() {\n    std::vector<int> v = {2, 1};\n    std::sort(v.begin(), v.end(), cmp);\n    return v[0];\n}\n`;
+  assert.equal(cppError(sortWith('bool cmp(int a) { return a > 0; }')).gcc, 'too many arguments to function');
+  assert.equal(cppError(sortWith('bool cmp(int a, int b, int c) { return a > b + c; }')).gcc, 'too few arguments to function');
+  assert.equal(cppError(sortWith('void cmp(int a, int b) { }')).gcc, 'void value not ignored as it ought to be');
+  const e = cppError('int f(int a, int b) { return a; }\nint main() {\n    int (*p)(int, int) = f;\n    double *x = p;\n    return 0;\n}\n');
+  assert.equal(e.gcc, "cannot convert 'int (*)(int, int)' to 'double*' in initialization");
+});
+
+test('ADR-044 例 4（追記）：operator< の中で値を入れていないメンバーを読むと、説明の名前は、set に入れようとした変数（b.y）か、map の中の要素（m[0].first.y）', () => {
+  const key = 'struct K { int x; int y; bool operator<(const K &o) const { return y < o.y; } };';
+  const s = cppError(`#include <set>\n${key}\nint main() {\n    std::set<K> s;\n    K a;\n    a.x = 1;\n    s.insert(a);\n    K b;\n    b.x = 2;\n    s.insert(b);\n    return 0;\n}\n`);
+  assert.equal(s.cause.english, "use of uninitialized value 'b.y'");
+  assert.match(s.message, /値を入れていない変数 b\.y を読みました/);
+  const m = cppError(`#include <map>\n${key}\nint main() {\n    std::map<K, int> m;\n    K a;\n    a.x = 1;\n    m[a] = 1;\n    K b;\n    b.x = 2;\n    m[b] = 2;\n    return 0;\n}\n`);
+  assert.equal(m.cause.english, "use of uninitialized value 'm[0].first.y'");
+  const w = cppError(`#include <set>\n${key}\nstruct W { K k; };\nint main() {\n    std::set<K> s;\n    K a;\n    a.x = 1;\n    a.y = 1;\n    s.insert(a);\n    W w;\n    w.k.x = 2;\n    s.count(w.k);\n    return 0;\n}\n`);
+  assert.equal(w.cause.english, "use of uninitialized value 'w.k.y'");
+});
+
 // ── ADR-046：スマートポインタ（unique_ptr・shared_ptr・weak_ptr）と std::move ──
 const smartEx1 = `#include <iostream>
 #include <memory>

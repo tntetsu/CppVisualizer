@@ -24,7 +24,7 @@
 6. **誤りは g++ と同じ文面で止める**：渡した関数の引数が合わない（`no match for call to '(main()::<lambda(std::string)>) (int&)'`）、const の範囲・書き込む先を書き換える（ライブラリの中の書き込む式。`fill`・`copy` は `* __first`・`* __result`、`unique` は `* ++ __dest` など）、`remove` の値が比べられない、`gcd`・`lcm` に小数・`bool` を渡す（`static assertion failed`）
 7. **未定義動作は止める**：書き込む先が短い（範囲の外）、重なる範囲の `copy`（書き込む先が読む範囲の中）、`accumulate`・`iota` の `int` のあふれ、`lcm` の結果のあふれ、`gcd`・`lcm` の引数の絶対値が表せない（`INT_MIN`）、値を入れていない要素を渡す、見つからなかったときの `end()` を使う
 8. **広げないもの**（「まだ対応していません」）：`stable_sort`・`next_permutation`・`copy_if` などほかのアルゴリズム、`back_inserter`、2 つの範囲の `transform`、`unique` に等しさの関数を渡す、`for_each` の戻り値を使う、標準ライブラリの関数（`isdigit` など）をそのまま渡す（ラムダ式で包む）、名前の前の `::`（`::toupper`。前は「`::` の前に式が必要です」という誤った構文エラーだった）
-9. **気づいている違い**：引数の型が合わない関数へのポインタを渡したときの英語の文面は、g++（`could not convert '__it.…::operator*()' from 'int' to …'`。イテレーターの形で変わる）と違う（日本語の説明は同じに止める）。引数の数が違うときは g++ と同じ `too few arguments to function`。`sort` の比べ方に関数へのポインタを渡したときの文面も g++ と違う（前から。型の書き方に空白が 2 つ入る）
+9. **気づいている違い**：引数の型が合わない関数へのポインタを渡したときの英語の文面は、g++（`could not convert '__it.…::operator*()' from 'int' to …'`。イテレーターの形で変わる）と違う（日本語の説明は同じに止める）。引数の数が違うときは g++ と同じ `too few arguments to function`。`sort` の比べ方に関数へのポインタを渡したときの文面も g++ と違う（前から。型の書き方に空白が 2 つ入る）→ 引数の数・void・ポインタの場合と型の書き方は、下の追記（2026-12-14）で直した
 10. **gdb との比較の道具**：範囲 `for` の初期化の前の隠れた参照が指すでたらめな `vector`・`deque` を読めないとき、そのコンテナを飛ばす（ADR-044 で `map`・`set` に入れた直し方を広げた）。関数の中で定義した構造体の `operator()` には gdb の道具がブレークポイントを置けないので、題材の関数オブジェクトは関数の外で定義する
 
 ## 利用者に見える例（tests/adr-examples.test.js の ADR-045 例 1〜3）
@@ -70,3 +70,12 @@ int main() {
 ## 結果
 
 - 機能の比較表の「列の高階の処理」の C++ は、`stable_sort` など残りのアルゴリズムを除いて ✓。次はスマートポインタ、その後にスレッド（XR-053）
+
+## 追記：sort の比べ方の誤りの英語の文面（2026-12-14。田中さん「ずれも直します」）
+
+決定 9 の「`sort` の比べ方に関数へのポインタを渡したときの文面も g++ と違う」を直した。
+
+- 関数・関数へのポインタ（関数オブジェクト・ラムダ式でないもの）の誤りは、g++ はライブラリの中の呼び出しの誤りとして知らせるので、同じ文面にした：引数が 2 つより多い `too few arguments to function`、少ない `too many arguments to function`、`void` を返す `void value not ignored as it ought to be`、要素が数で引数がポインタ `invalid conversion from 'int' to 'int*' [-fpermissive]`。行は `required from here` の行（利用者の `sort` の行）で、エンジンと同じ
+- 関数へのポインタの型の書き方：gcc（C）は `int (*)(int,  int)`（空白 2 つ）、g++ は `int (*)(int, int)`（空白 1 つ）、引数のない関数は g++ では `bool (*)()`。`gppTypeName` を g++ の書き方にした（`sort` の文面だけでなく、`cannot convert 'int (*)(int, int)' to 'double*'` などにも効く）
+- 残る違い：引数の型が要素から変換できない場合（`string` を受け取る関数など）の g++ の文面（`could not convert '__it1.…::operator*()' from 'int' to …`）は、まだ合わせていない（日本語の説明は同じに止める）
+- 例とテスト：`tests/adr-examples.test.js` の「ADR-045 例 4（追記）」（直す前のコードで落ちることを確かめた）、`tests/cpp-compile-errors/sort_fn_*.cpp` 4 本（g++ と行・文面を比べる）、わざと壊す確認（mutation）2 通り
