@@ -32,6 +32,7 @@ export function vecGen(v) {
 export function vecChange(v, from, newLen, why) {
   const c = v?.__c;
   if (!c) return;
+  if (c.ctype?.deque) { dqChange(c, v, from, newLen, why); return; }
   if (c.cap === undefined) c.cap = v.length;   // 作ったときの容量は要素の数（{ } ・写し・ふつうの作り方。libstdc++ と同じ）
   const hist = c.hist ?? (c.hist = []);
   if (newLen > c.cap) {
@@ -40,6 +41,33 @@ export function vecChange(v, from, newLen, why) {
   } else {
     hist.push({ from, why });
   }
+}
+
+/**
+ * deque の出来事（ADR-043。-D_GLIBCXX_DEBUG と同じ所でイテレーターを止める）：後ろの要素を消す（pop_back・resize で減らす）と、
+ * 消した要素と end() を指すイテレーターだけが使えなくなる。それ以外（要素を足す・clear）は、すべてのイテレーターが使えなくなる
+ * （参照は、足すだけなら使えるまま。位置は dqLo からの番号なので同じ要素を指す）
+ */
+function dqChange(c, v, from, newLen, why) {
+  const lo = c.lo ?? 0;
+  if (newLen < v.length && from === newLen && newLen > 0) dqInvalidate(v, lo + newLen, Infinity, why);   // 後ろを消す
+  else dqInvalidate(v, -Infinity, Infinity, why);
+}
+
+/**
+ * deque の、動かない番号が [a, b) のイテレーターを使えなくする（a・b が ±Infinity ならすべて。ADR-043）。
+ * 先頭・後ろを消すときは消した所だけ、要素を足す・途中を変えるときはすべて（-D_GLIBCXX_DEBUG と同じ）
+ */
+export function dqInvalidate(v, a, b, why) {
+  const c = v?.__c;
+  if (!c) return;
+  (c.hist ?? (c.hist = [])).push({ dq: true, a, b, why });
+}
+
+/** deque の先頭の動かない番号を k だけずらす（push_front は -1、pop_front は +1。ADR-043） */
+export function dqShift(v, k) {
+  const c = v?.__c;
+  if (c) c.lo = (c.lo ?? 0) + k;
 }
 
 /** v.reserve(n)：容量より大きければ取り直す */
@@ -58,17 +86,31 @@ export function vecCapacity(v) {
   return v?.__c?.cap ?? v.length;
 }
 
+/**
+ * deque の先頭の要素の「動かない番号」（ADR-043）。要素を指すポインタ・イテレーターの位置は、この番号から数える
+ * （push_front で 1 つ減り、pop_front で 1 つ増える。本物の deque は先頭に足しても要素を動かさないので、前に取った参照が
+ * 同じ要素を指したままになる）。vector・string・配列は 0
+ */
+export function dqLo(cont) {
+  return cont?.__c?.lo ?? 0;
+}
+
+/** vector・deque の i 番目（いまの並びの番号）の要素を指すポインタ */
+export function elemPtr(cont, i, elemType) {
+  return makePtr(cont, (i + dqLo(cont)) * Math.max(elemType.size, 1), elemType);
+}
+
 /** vector・string のイテレーターを作る（i 番目の要素を指す。i が要素の数なら end()） */
 export function makeIter(cont, i, elemType) {
-  const es = isCppString(cont) ? 1 : Math.max(elemType.size, 1);
-  return { ...makePtr(cont, i * es, elemType), gen: vecGen(cont) };
+  if (isCppString(cont)) return { ...makePtr(cont, i, elemType), gen: vecGen(cont) };
+  return { ...elemPtr(cont, i, elemType), gen: vecGen(cont) };
 }
 
 /** vector・string のイテレーターの、要素の番号と要素の数 */
 function position(p) {
   const b = p.base;
   if (isCppString(b)) return { i: p.offset, n: b.bytes.length };
-  return { i: p.offset / Math.max(p.to.size, 1), n: b.length };
+  return { i: p.offset / Math.max(p.to.size, 1) - dqLo(b), n: b.length };
 }
 
 /** 位置の言い方（-D_GLIBCXX_DEBUG の文面：start-of-sequence・dereferenceable・past-the-end） */
@@ -87,9 +129,18 @@ export function checkIter(p, loc, verb = 'dereference') {
   const hist = p.base?.__c?.hist;
   if (!hist) return;
   const { i } = position(p);
+  const abs = i + dqLo(p.base);   // deque の動かない番号（ADR-043）
   for (let g = p.gen; g < hist.length; g++) {
     const h = hist[g];
     if (h.swap) throw swapUnsupported(loc);
+    if (h.dq) {   // deque（ADR-043）
+      if (h.a <= abs && abs < h.b) {
+        const why = h.a === -Infinity ? `${h.why} で deque の要素を足した・動かした` : `${h.why} で指していた要素を消した`;
+        throw new CRuntimeError('dangling', `使えなくなったイテレーターを使おうとしました（${why}ので、その前に取ったイテレーターは使えません。もう一度 begin() などで取り直します）`, loc,
+          `attempt to ${verb} a singular iterator.`);
+      }
+      continue;
+    }
     if (h.realloc || i >= h.from) {
       const why = h.realloc ? `${h.why} で vector の領域を取り直した` : `${h.why} で要素が動いた`;
       throw new CRuntimeError('dangling', `使えなくなったイテレーターを使おうとしました（${why}ので、その前に取ったイテレーターは使えません。もう一度 begin() などで取り直します）`, loc,

@@ -18,7 +18,7 @@ import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
 import { STD_TYPEDEF_TYPES, STD_TYPEDEF_NAMES, headerTypedefs, STDINT_MACROS } from './std-typedefs.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
+import { T, CType, ptr, ref, isRef, array, func, vector, dequeType, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -68,6 +68,7 @@ export const CPP_HEADERS = {
   queue: null, stack: null, set: null, functional: null,   // ADR-034
   iterator: null,   // distance・next・prev・advance（ADR-038）
   unordered_map: null, unordered_set: null,   // ADR-040
+  deque: null,   // ADR-043
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h', cstdint: 'stdint.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -76,7 +77,7 @@ export const CPP_HEADERS = {
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 /** C++ の標準ライブラリのテンプレート（vector<int>。ADR-009 の追記 5c） */
-const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）
+const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset', 'deque']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）・deque（ADR-043）
 /** 型引数の中だけで使える比べ方の型（priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>。ADR-034） */
 const CMP_TEMPLATES = new Set(['less', 'greater']);
 
@@ -123,6 +124,10 @@ function stdTemplate(name, args, err, constFirst = false) {
         throw err(`priority_queue の 2 つ目の型引数 ${typeName(args[1])}（vector<${typeName(args[0])}> が使えます）`, `the container type of std::priority_queue`, true);
       }
       return adapterType('priority_queue', args[0], args[2] ? cmpOf(args[2], 2) : 'less');
+    case 'deque':   // ADR-043
+      if (args.length > 1) throw err('deque の 2 つ目の型引数', 'the allocator type of std::deque', true);
+      count(1);
+      return dequeType(args[0]);
     default: count(1); return vector(args[0]);
   }
 }

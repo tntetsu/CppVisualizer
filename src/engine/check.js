@@ -13,7 +13,7 @@ import { CCompileError } from './errors.js';
 import {
   T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
-  isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, userOrdered,
+  isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, isPlainVector, userOrdered,
 } from './types.js';
 import { formatIssue, defaultPromotion, FORMAT_FUNCS } from './format-spec.js';
 import { BUILTIN_SIGS } from './builtins.js';
@@ -1596,9 +1596,10 @@ class Checker {
    * v.emplace_back(引数)（ADR-033）：引数から要素を作って後ろに足す（v.push_back(要素の型(引数)) と同じ。ただし一時的な値を作らないので、
    * デストラクタは呼ばれない）。pair は (first, second)、クラスはコンストラクタ、vector・string は ( ) の作り方、数は値 1 つ（なければ 0）
    */
-  emplaceBack(e, vt) {
+  emplaceBack(e, vt, front = false) {
     const elem = vt.of;
-    if (this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, isAdapter(vt) ? 'emplace' : 'emplace_back', e);
+    const ename = isAdapter(vt) ? 'emplace' : front ? 'emplace_front' : 'emplace_back';   // emplace_front は deque（ADR-043）
+    if (this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, ename, e);
     let arg;
     // 同じ型の値 1 つ（v.emplace_back(Node{1, 2})・pq.emplace(n)）は、その値を写す（コンストラクタのない構造体でも通る。ADR-036 で見つけた）
     const same = e.arguments.length === 1 && isStruct(elem) && !e.arguments[0].initList && sameType(decay(this.rvalue(e.arguments[0])), elem);
@@ -1606,7 +1607,7 @@ class Checker {
     else if (isStruct(elem) || isVector(elem) || isMap(elem) || isStringType(elem)) {
       if (isStruct(elem) && !isPair(elem) && !this.ctorsOf(elem) && e.arguments.length) {
         // g++ の最初のエラーは標準ライブラリの中（new_allocator.h）で、文面は C++17 の ( ) では集成体を作れないこと
-        throw this.error(`${typeName(elem)} にはコンストラクタがないので、${isAdapter(vt) ? 'emplace' : 'emplace_back'} に値を並べて渡すことはできません（${isAdapter(vt) ? (vt.adapter === 'set' ? 'insert' : 'push') : 'push_back'}({…}) と書きます）`, e,
+        throw this.error(`${typeName(elem)} にはコンストラクタがないので、${ename} に値を並べて渡すことはできません（${isAdapter(vt) ? (vt.adapter === 'set' ? 'insert' : 'push') : front ? 'push_front' : 'push_back'}({…}) と書きます）`, e,
           'new initializer expression list treated as compound expression [-fpermissive]');
       }
       arg = { type: 'ConstructExpression', ctype: elem, args: e.arguments, brace: false, emplaced: true, loc: e.loc, range: e.range };
@@ -1623,7 +1624,7 @@ class Checker {
       e.emplace = true;
       return T.void;
     }
-    e.vectorMethod = 'push_back';
+    e.vectorMethod = front ? 'push_front' : 'push_back';
     e.emplace = true;
     return T.void;
   }
@@ -2282,6 +2283,10 @@ class Checker {
   binaryType(op, a, b, e) {
     if (isStringType(a) || isStringType(b)) return this.stringBinary(op, a, b, e);
     if (isIter(a) || isIter(b)) return this.iterBinary(op, a, b, e);
+    // 同じ型の vector・deque の比べる演算（v == w・v < w）は g++ は通すが、エンジンはまだ（前は誤った誤りだった。ADR-043 で見つけた）
+    if (['==', '!=', '<', '>', '<=', '>='].includes(op) && isPlainVector(a) && sameType(a, b)) {
+      throw this.unsupportedError(`${typeName(a)} どうしを ${op} で比べること（要素を 1 つずつ比べます）`, e, `comparing '${gppTypeName(a)}' values with '${op}'`);
+    }
     const bad = () => this.error(`${typeName(a)} と ${typeName(b)} には ${op} を使えません`, e,
       `invalid operands to binary ${op} (have '${typeName(a)}' and '${typeName(b)}')`);
     switch (op) {
@@ -2539,8 +2544,16 @@ class Checker {
     if (!args?.length) return { kind: 'empty' };
     const t0 = this.rvalue(args[0]);
     if (args.length === 1 && isVector(t0)) { this.convertible(args[0], vt, args[0], 'init'); return { kind: 'copy', from: args[0] }; }
+    const kind = vt.deque ? 'deque' : 'vector';
+    if (args.length === 2 && isIter(t0)) {   // (first, last)：vector・deque のイテレーターの範囲から作る（ADR-043）
+      const t1 = this.rvalue(args[1]);
+      if (isRandomIter(t0) && isRandomIter(t1) && t0.cont !== T.string && sameType(t0.cont, t1.cont) && sameType(t0.to, vt.of)) {
+        return { kind: 'range', first: args[0], last: args[1] };
+      }
+      if (isIter(t1)) throw this.unsupportedError(`${typeName(t0.cont)} のイテレーターの範囲から ${typeName(vt)} を作ること（同じ要素の型の vector・deque の範囲が使えます）`, at, `constructing '${gppTypeName(vt)}' from an iterator range of '${gppTypeName(t0.cont)}'`);
+    }
     if (!isInteger(t0) || args.length > 2) {
-      throw this.error(`vector の ( ) には、要素の数（と、入れる値）を書きます`, at, `no matching function for call to '${gppTypeName(vt)}::vector(${args.map(a => gppTypeName(decay(a.ctype ?? this.expr(a)))).join(', ')})'`);
+      throw this.error(`${kind} の ( ) には、要素の数（と、入れる値）か、範囲（v.begin(), v.end()）を書きます`, at, `no matching function for call to '${gppTypeName(vt)}::${kind}(${args.map(a => gppTypeName(decay(a.ctype ?? this.expr(a)))).join(', ')})'`);
     }
     if (args[1]) { this.initializer(args[1], vt.of, at); }
     return { kind: 'count', count: args[0], fill: args[1] ?? null };
@@ -2846,16 +2859,28 @@ class Checker {
       cbegin: [[], iterType(vt, true, true)], cend: [[], iterType(vt, true, true)],   // ADR-038
       reserve: [[T.ulong], T.void], capacity: [[], T.ulong],   // 容量（libstdc++ と同じ増え方。ADR-038）
     };
+    if (vt.deque) {   // deque（ADR-043）：先頭に足す・消すメソッドがあり、容量（reserve・capacity）・data はない
+      Object.assign(sigs, { push_front: [[elem], T.void], pop_front: [[], T.void] });
+      delete sigs.reserve;
+      delete sigs.capacity;
+      if (['reserve', 'capacity', 'data'].includes(name)) {
+        throw this.error(`deque には ${name} というメソッドはありません（${name === 'data' ? '要素は 1 つの続いた領域に並んでいません' : '容量はありません'}）`, e.callee.property, `'class ${gppFull(vt)}' has no member named '${name}'`);
+      }
+      if (name === 'emplace_front') return this.emplaceBack(e, vt, true);
+    } else if (['push_front', 'pop_front', 'emplace_front'].includes(name)) {
+      throw this.error(`vector には ${name} というメソッドはありません（先頭に足す・先頭を消すには deque を使うか、insert(v.begin(), x)・erase(v.begin()) と書きます）`, e.callee.property, `'class ${gppFull(vt)}' has no member named '${name}'`);
+    }
     if (name === 'emplace_back') return this.emplaceBack(e, vt);   // ADR-033
     if (name === 'erase' || name === 'insert') return this.vectorEdit(e, vt);   // ADR-038
     const sig = sigs[name];
     if (!sig) {
-      const err = this.error(`vector のメソッド ${name} は、まだ対応していません`, e, `the std::vector member function '${name}' is not supported yet`);
+      const kind = vt.deque ? 'deque' : 'vector';
+      const err = this.error(`${kind} のメソッド ${name} は、まだ対応していません`, e, `the std::${kind} member function '${name}' is not supported yet`);
       err.unsupported = true;
       throw err;
     }
     const [params, ret, lvalue, min = params.length] = sig;
-    if (['push_back', 'pop_back', 'clear', 'resize', 'reserve'].includes(name) && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
+    if (['push_back', 'pop_back', 'push_front', 'pop_front', 'clear', 'resize', 'reserve'].includes(name) && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
     if (e.arguments.length < min || e.arguments.length > params.length) {
       throw this.error(`v.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(vt)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
     }
@@ -3425,7 +3450,7 @@ export function gppTypeName(t) {
   if (isIter(t)) return gppIterImpl(t);   // ADR-038
   if (t?.kind === 'lambda') return lambdaGpp(t.lambda);   // decltype(cmp)（ADR-037）
   if (isAdapter(t)) return gppAdapter(t, gppTypeName);   // ADR-034
-  if (isVector(t)) return `std::vector<${gppTypeName(t.of)}>`;
+  if (isVector(t)) return `std::${t.deque ? 'deque' : 'vector'}<${gppTypeName(t.of)}>`;
   if (isMap(t)) return `std::${t.unordered ? 'unordered_map' : 'map'}<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
   if (isPair(t)) return `std::pair<${t.mapPair ? 'const ' : ''}${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033（map の要素はキーが const。ADR-040 で見つけた）
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
@@ -3441,6 +3466,7 @@ function gppIterImpl(t) {
     const u = unorderedParts(t.cont);
     return close(`std::__detail::_Node_${t.isConst ? 'const_' : ''}iterator<${u.V}, ${u.constIters}, ${u.cache}`);
   }
+  if (t.random && t.cont.deque) return close(`std::_Deque_iterator<${gppFull(t.to)}, ${t.isConst ? 'const ' : ''}${gppFull(t.to)}&, ${t.isConst ? 'const ' : ''}${gppFull(t.to)}*`);   // ADR-043
   if (t.random) return close(`__gnu_cxx::__normal_iterator<${t.isConst ? 'const ' : ''}${gppFull(t.to)}*, ${gppFull(t.cont)}`);
   const pair = isMap(t.cont) ? close(`std::pair<const ${gppFull(t.cont.key)}, ${gppFull(t.cont.val)}`) : gppFull(t.to);
   return close(`std::_Rb_tree_${t.elemConst ? 'const_' : ''}iterator<${pair}`);
@@ -3449,6 +3475,7 @@ function gppIterImpl(t) {
 /** g++ の診断の、イテレーターの型の名前（'std::vector<int>::iterator'。map・set は {aka …} 付き。cannot convert の文面。ADR-038） */
 function iterTypedefQuoted(t) {
   const n = `${gppFull(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}`;
+  if (t.random && t.cont.deque) return `'${n}' {aka '${close(`std::_Deque_base<${gppFull(t.to)}, ${close(`std::allocator<${gppFull(t.to)}`)}`)}::${t.isConst ? 'const_iterator' : 'iterator'}'}`;   // ADR-043
   if (t.random) return `'${n}'`;
   if (t.forward) {   // unordered（ADR-040）：{aka 'std::__detail::_Insert_base<…>::iterator'}
     const u = unorderedParts(t.cont), K = u.K, V = u.V;
@@ -3496,7 +3523,7 @@ function gppAdapter(t, name) {
 export function gppFull(t) {
   if (isStringType(t)) return 'std::__cxx11::basic_string<char>';
   if (isAdapter(t)) return gppAdapter(t, gppFull);   // ADR-034
-  if (isVector(t)) return close(`std::vector<${gppFull(t.of)}`);
+  if (isVector(t)) return close(`std::${t.deque ? 'deque' : 'vector'}<${gppFull(t.of)}`);
   if (isMap(t)) return close(`std::${t.unordered ? 'unordered_map' : 'map'}<${gppFull(t.key)}, ${gppFull(t.val)}`);
   if (isPair(t)) return close(`std::pair<${t.mapPair ? 'const ' : ''}${gppFull(t.fields[0].type)}, ${gppFull(t.fields[1].type)}`);
   return gppTypeName(t);

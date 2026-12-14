@@ -1191,7 +1191,7 @@
     "stack": "supported",
     "unordered_map": "supported",
     "unordered_set": "supported",
-    "deque": "unsupported",
+    "deque": "supported",
     "list": "unsupported",
     "array": "unsupported",
     "tuple": "unsupported",

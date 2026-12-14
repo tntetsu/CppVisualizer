@@ -79,7 +79,7 @@ def containers():
                     if x.type.strip_typedefs().code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):
                         x = x.referenced_value()
                     n = str(x.type.strip_typedefs().unqualified())
-                    if re.match(r'std::(vector|__cxx11::basic_string|map|set|multiset|unordered_map|unordered_set)<', n):
+                    if re.match(r'std::(vector|deque|__cxx11::basic_string|map|set|multiset|unordered_map|unordered_set)<', n):
                         out.append(x)
                 except (gdb.error, gdb.MemoryError, RuntimeError):
                     pass
@@ -105,6 +105,16 @@ def iter_repr(v):
                     p = int(c['_M_dataplus']['_M_p'])
                     if p <= cur <= p + int(c['_M_string_length']):
                         return '<it+%d>' % (cur - p)
+            return '<it>'
+        if n.startswith('std::_Deque_iterator<'):   # deque（ADR-043）：先頭からの距離（libstdc++ の operator- と同じ式）
+            for c in containers():
+                cn = str(c.type.strip_typedefs().unqualified())
+                if not cn.startswith('std::deque<') or is_pattern(c):
+                    continue
+                st, fin = c['_M_impl']['_M_start'], c['_M_impl']['_M_finish']
+                k = deque_distance(v, st)
+                if k is not None and 0 <= k <= deque_distance(fin, st):
+                    return '<it+%d>' % k
             return '<it>'
         if n.startswith('std::__detail::_Node_'):   # unordered_map・unordered_set（ADR-040）：要素のつながりを先頭からたどる
             cur = int(v['_M_cur'])
@@ -151,12 +161,26 @@ def iter_repr(v):
         return '<it>'
 
 
+def deque_distance(x, y):
+    """deque のイテレーター x - y（libstdc++ の _Deque_iterator の operator-。ADR-043）"""
+    try:
+        es = x['_M_cur'].dereference().type.sizeof or 1
+        buf = 512 // es if es < 512 else 1
+        xn, yn = int(x['_M_node']), int(y['_M_node'])
+        if xn == 0 or yn == 0:
+            return None
+        nodes = (xn - yn) // 8
+        return buf * (nodes - 1) + (int(x['_M_cur']) - int(x['_M_first'])) // es + (int(y['_M_last']) - int(y['_M_cur'])) // es
+    except (gdb.error, gdb.MemoryError):
+        return None
+
+
 def srepr(v, depth=0):
     t = v.type.strip_typedefs()
     code = t.code
     if code in (gdb.TYPE_CODE_REF, gdb.TYPE_CODE_RVALUE_REF):   # C++ の参照：参照先の値（ADR-009）。構造化束縛の宣言で pair を分けた名前は && の参照（ADR-035）
         return srepr(v.referenced_value(), depth)
-    if code == gdb.TYPE_CODE_STRUCT and re.match(r'(__gnu_cxx::__normal_iterator|std::_Rb_tree_(const_)?iterator|std::__detail::_Node_(const_)?iterator)<', str(t.unqualified())):   # イテレーター（ADR-038。unordered は ADR-040）
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'(__gnu_cxx::__normal_iterator|std::_Rb_tree_(const_)?iterator|std::__detail::_Node_(const_)?iterator|std::_Deque_iterator)<', str(t.unqualified())):   # イテレーター（ADR-038。unordered は ADR-040）
         return '?' if is_pattern(v) else iter_repr(v)
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::vector<'):   # std::vector：要素を [1, 2]（ADR-009 の追記 5c）
         if is_pattern(v):
@@ -169,7 +193,7 @@ def srepr(v, depth=0):
             return '[' + ', '.join(srepr((start + i).dereference(), depth + 1) for i in range(n)) + ']'
         except gdb.error:
             return '?'
-    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(queue|stack|priority_queue|set|multiset|unordered_set)<', str(t.unqualified())):   # queue など（unordered_set は ADR-040）：要素を [1, 2]（ADR-034。libstdc++ の表示の仕組みで読む）
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(queue|stack|priority_queue|set|multiset|unordered_set|deque)<', str(t.unqualified())):   # queue など（deque は ADR-043）（unordered_set は ADR-040）：要素を [1, 2]（ADR-034。libstdc++ の表示の仕組みで読む）
         if is_pattern(v):
             return '?'
         try:
@@ -352,7 +376,7 @@ def visible_vars(frame, line, visited):
             except gdb.error:   # まだ読めない（関数の入口で準備の前の this・optimized out）：まだ見えない変数とする
                 continue
             # 作りかけの std::string（宣言の行の途中で止まった。コンストラクタがまだ）：まだ見えない変数とする（ADR-009 の追記 5a）
-            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<', 'std::queue<', 'std::stack<', 'std::priority_queue<', 'std::set<', 'std::multiset<', 'std::unordered_map<', 'std::unordered_set<')):
+            if text == '?' and any(n in str(val.type.strip_typedefs()) for n in ('basic_string', 'std::vector<', 'std::map<', 'std::queue<', 'std::stack<', 'std::priority_queue<', 'std::set<', 'std::multiset<', 'std::unordered_map<', 'std::unordered_set<', 'std::deque<')):
                 continue
             # C++：宣言の行の途中で、まだコンストラクタが済んでいないオブジェクト（フィールドが 0xFE の並び）も、まだ見えない変数とする
             # （new の式の途中で止まった Account *c = new …; の c も同じ。値のない変数は、宣言が済むまで見えない変数とする）

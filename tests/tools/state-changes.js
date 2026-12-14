@@ -21,7 +21,7 @@ export function srepr(v, depth = 0, as = null) {
   if (v?.__type__ === 'CFnPtr') return '<ptr>';   // 関数へのポインタ（Phase 6a。gdb の側もアドレスを比べない）
   if (v === null) return 'NULL';
   // イテレーター（ADR-038）：コンテナの何番目を指すか（end() は要素の数。gdb の側も同じに書く）
-  if (isPtr(v) && v.gen !== undefined) return `<it+${v.base?.__type__ === 'CppString' ? v.offset : v.offset / Math.max(v.to.size, 1)}>`;
+  if (isPtr(v) && v.gen !== undefined) return `<it+${v.base?.__type__ === 'CppString' ? v.offset : v.offset / Math.max(v.to.size, 1) - (v.base?.__c?.lo ?? 0)}>`;   // deque は先頭の動かない番号から（ADR-043）
   if (v?.__type__ === 'CNodeIter') {
     const items = v.cont.__type__ === 'CppMap' ? v.cont.items : v.cont;
     if (v.item?.__type__ === 'CEnd' && v.cont.__c?.ctype?.unordered) return '<it+end>';   // unordered の end()（gdb の側も同じ。ADR-040）

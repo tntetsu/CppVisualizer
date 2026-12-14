@@ -131,7 +131,7 @@ test('vector・sort の使い方の誤り：日本語の説明で止める（g++
   assert.match(err(v('    vector<int> a = {1}, b = {2};\n    sort(a.begin(), b.end());')).message, /別々のコンテナのイテレーター/);
   assert.match(err(v('    vector<int> a = {1};\n    int x = 1;\n    sort(a.begin(), &x);')).message, /範囲が正しくありません/);
   assert.match(err(v('    vector<P> a;\n    sort(a.begin(), a.end());', 'struct P {\n    int x;\n};')).message, /sort で並べられるのは数と文字列です/);
-  assert.match(err(v('    vector<int> a(1, 2, 3);')).message, /要素の数（と、入れる値）を書きます/);
+  assert.match(err(v('    vector<int> a(1, 2, 3);')).message, /要素の数（と、入れる値）か、範囲（v\.begin\(\), v\.end\(\)）を書きます/);
   assert.match(err(v('    vector<int> a;\n    a.push_back();')).message, /a\.push_back の引数の数が合いません|v\.push_back の引数の数が合いません/);
 });
 

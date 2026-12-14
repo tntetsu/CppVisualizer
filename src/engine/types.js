@@ -83,6 +83,18 @@ export function vector(of) {
   return v;
 }
 export const isVector = (t) => t?.kind === 'vector';
+const dequeCache = new Map();
+/**
+ * C++ の std::deque<T>（ADR-043）。vector と同じ「要素の並び」の値に deque の印を付ける（[ ]・範囲 for・ランダムアクセスの
+ * イテレーターは vector の仕組みのまま）。大きさは libstdc++ と同じ 80 バイト。要素を指すポインタ・参照の位置は、先頭に足しても
+ * 動かない番号（__c.lo からの番号。iterators.js の dqLo）で持つ（本物の deque は push_front で要素を動かさない）
+ */
+export function dequeType(of) {
+  let v = dequeCache.get(of);
+  if (!v) dequeCache.set(of, (v = Object.freeze(new CType('vector', { of, deque: true, size: 80, align: 8 }))));
+  return v;
+}
+export const isDeque = (t) => t?.kind === 'vector' && !!t.deque;
 /**
  * C++ の queue・stack・priority_queue・set（ADR-034）。値の持ち方は vector と同じ（要素の並び。写す・代入する・画面に見せるのは
  * vector の仕組みのまま）で、型に種類（adapter）の印を付ける。使えるメソッド・[ ]・範囲 for は静的な検査が種類で分ける。
@@ -406,7 +418,7 @@ export function sameType(a, b) {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'ptr') return sameType(a.to, b.to);
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
-  if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi;
+  if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi && !!a.deque === !!b.deque;
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val) && !!a.unordered === !!b.unordered;
   if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
@@ -429,7 +441,7 @@ export function typeName(t, name = '') {
     case 'func': return typeName(t.ret, `${name}(${t.params.map(p => typeName(p)).join(', ')}${t.variadic ? ', ...' : ''})`);
     case 'struct': return `${t.alias ?? (t.tag ? `struct ${t.tag}` : 'struct {...}')}${inner(name)}`;
     case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
-    case 'vector': return `${t.adapter ? adapterName(t) : `vector<${typeName(t.of)}>`}${inner(name)}`;
+    case 'vector': return `${t.adapter ? adapterName(t) : `${t.deque ? 'deque' : 'vector'}<${typeName(t.of)}>`}${inner(name)}`;
     case 'closure': return `lambda${inner(name)}`;
     case 'map': return `${t.unordered ? 'unordered_map' : 'map'}<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     case 'iter': return `${typeName(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}${inner(name)}`;

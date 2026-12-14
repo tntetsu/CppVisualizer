@@ -11,7 +11,7 @@ import {
   T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
   isPair, userOrdered, isIter, isRandomIter,
 } from './types.js';
-import { makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
+import { elemPtr as elemPtrOf, dqLo, dqShift, dqInvalidate, makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
 import { htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
@@ -516,7 +516,7 @@ function* addrOf(node, env, rt, d, cd) {
       if (node.computed) {
         let a = (yield ev(node.object)), i = (yield ev(node.property));
         if (node.stringIndex) return makePtr(a, Number(i), T.char);   // s[i]：文字列の中の文字（memory.js の stringElement）
-        if (node.vecIndex) return makePtr(a, Number(i) * Math.max(node.ctype.size, 1), node.ctype);   // v[i]（memory.js の descend）
+        if (node.vecIndex) return elemPtrOf(a, Number(i), node.ctype);   // v[i]（memory.js の descend。deque は先頭の動かない番号から。ADR-043）
         if (node.iterIndex) { const q = iterMove(a, Number(numeric(i)), node.loc, 'subscript'); return makePtr(q.base, q.offset, node.ctype); }   // it[n]（ADR-038）
         if (node.swapped) [a, i] = [i, a];
         const p = ptrAdd(a, i, node.loc);
@@ -1012,8 +1012,7 @@ function* buildVector(vi, vt, env, rt, d, cd) {
       const first = yield rv(vi.first, env, rt, d, cd), last = yield rv(vi.last, env, rt, d, cd);
       const n = iterDistance(last, first, vi.first.loc);
       if (n < 0) throw new CRuntimeError('out-of-bounds', '範囲の始めが終わりより後ろにあります', vi.first.loc, 'function requires a valid iterator range [first, last).');
-      const es = Math.max(vt.of.size, 1);
-      const src = first.base.slice(first.offset / es, first.offset / es + n);
+      const src = first.base.slice(iterIndex(first), iterIndex(first) + n);   // deque は先頭の動かない番号から数える（ADR-043）
       const lt = vi.compare ? userLess(vi.compare, vt, rt, d, cd, vi.first.loc, v) : null;   // 自分で書いた比べ方（ADR-036）
       for (const x of src) {
         const c = copyValue(x);
@@ -1044,26 +1043,42 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
   const v = obj.lvalue ? locate((yield addrOf(obj, env, rt, d, cd)), vt, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const es = Math.max(vt.of.size, 1);
-  const elemPtr = (i) => makePtr(v, i * es, vt.of);
+  const elemPtr = (i) => elemPtrOf(v, i, vt.of);   // deque は先頭の動かない番号から数える（ADR-043）
   const elemAt = (p) => (place ? (place(p), undefined) : locate(p, vt.of, node.loc).get());
+  const kind = vt.deque ? 'deque' : 'vector';
   const arg = (i) => valueOf(node.arguments[i], vt.of, env, rt, d, cd);
   switch (name) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
     case 'push_back': { const x = (yield arg(0)); vecChange(v, v.length, v.length + 1, node.emplace ? 'emplace_back' : 'push_back'); v.push(x); noteHeapWrite(); return undefined; }
     case 'pop_back':
-      if (!v.length) throw new CRuntimeError('out-of-bounds', '空の vector に pop_back しようとしました', node.loc, 'pop_back() called on empty std::vector');
+      if (!v.length) throw new CRuntimeError('out-of-bounds', `空の ${kind} に pop_back しようとしました`, node.loc, `pop_back() called on empty std::${kind}`);
       vecChange(v, v.length - 1, v.length - 1, 'pop_back');
       v.pop();
       noteHeapWrite();
       return undefined;
+    case 'push_front': {   // deque（ADR-043）：すべてのイテレーターが使えなくなる。参照は同じ要素を指したまま
+      const x = (yield arg(0));
+      dqInvalidate(v, -Infinity, Infinity, node.emplace ? 'emplace_front' : 'push_front');
+      dqShift(v, -1);
+      v.unshift(x);
+      noteHeapWrite();
+      return undefined;
+    }
+    case 'pop_front':
+      if (!v.length) throw new CRuntimeError('out-of-bounds', '空の deque に pop_front しようとしました', node.loc, 'pop_front() called on empty std::deque');
+      dqInvalidate(v, dqLo(v), dqLo(v) + 1, 'pop_front');
+      dqShift(v, 1);
+      v.shift();
+      noteHeapWrite();
+      return undefined;
     case 'clear': vecChange(v, 0, 0, 'clear'); v.length = 0; noteHeapWrite(); return undefined;
     case 'front': case 'back':
-      if (!v.length) throw new CRuntimeError('out-of-bounds', `空の vector の ${name} を使おうとしました`, node.loc, `${name}() called on empty std::vector`);
+      if (!v.length) throw new CRuntimeError('out-of-bounds', `空の ${kind} の ${name} を使おうとしました`, node.loc, `${name}() called on empty std::${kind}`);
       return elemAt(elemPtr(name === 'front' ? 0 : v.length - 1));
     case 'at': {
       const i = Number((yield rv(node.arguments[0], env, rt, d, cd)));
-      if (i >= v.length || i < 0) throw cppThrowOutOfRange(`vector::_M_range_check: __n (which is ${i}) >= this->size() (which is ${v.length})`, node.loc);
+      if (i >= v.length || i < 0) throw cppThrowOutOfRange(vt.deque ? `deque::_M_range_check: __n (which is ${i})>= this->size() (which is ${v.length})` : `vector::_M_range_check: __n (which is ${i}) >= this->size() (which is ${v.length})`, node.loc);
       return elemAt(elemPtr(i));
     }
     case 'resize': {
@@ -1109,17 +1124,36 @@ function* vectorEdit(node, v, vt, env, rt, d, cd) {
       throw new CRuntimeError('out-of-bounds', 'end() の位置を erase しようとしました（end() は最後の要素の次の位置で、消す要素はありません）', node.loc,
         'attempt to erase from container with a past-the-end iterator.');
     }
-    if (j > i) vecChange(v, i, v.length - (j - i), 'erase');
+    if (vt.deque) dequeErase(v, i, j);
+    else if (j > i) vecChange(v, i, v.length - (j - i), 'erase');
     v.splice(i, j - i);
     noteHeapWrite();
     return makeIter(v, i, vt.of);
   }
   const n = node.arguments.length === 3 ? Number(numeric((yield rv(node.arguments[1], env, rt, d, cd)))) : 1;
   const x = yield valueOf(node.arguments[node.arguments.length - 1], vt.of, env, rt, d, cd);
-  if (n > 0) vecChange(v, i, v.length + n, 'insert');
+  if (vt.deque) {   // deque（ADR-043）：すべてのイテレーターが使えなくなる。先頭の側に足すか後ろの側に足すかは libstdc++ と同じ
+    dqInvalidate(v, -Infinity, Infinity, 'insert');
+    // insert(begin()) は push_front、途中は前にある要素の数が半分より少なければ先頭の側（_M_insert_aux・_M_fill_insert）
+    if (i === 0 || (i !== v.length && i < Math.floor(v.length / 2))) dqShift(v, -n);
+  } else if (n > 0) vecChange(v, i, v.length + n, 'insert');
   v.splice(i, 0, ...Array.from({ length: n }, () => copyValue(x)));
   noteHeapWrite();
   return makeIter(v, i, vt.of);
+}
+
+/**
+ * deque の erase で [i, j) を消す前に呼ぶ（ADR-043）。-D_GLIBCXX_DEBUG と同じく、先頭から・最後までを消すなら消した要素の
+ * イテレーターだけ、途中ならすべてを使えなくする。先頭の側を詰めるか後ろの側を詰めるかは libstdc++ の _M_erase と同じ
+ * （先頭の側を詰めると、先頭の動かない番号が進む）
+ */
+function dequeErase(v, i, j) {
+  if (j === i) return;
+  const lo = dqLo(v), n = v.length, k = j - i;
+  if (j - i === 1 ? (i === 0 || i === n - 1) : (i === 0 || j === n)) dqInvalidate(v, lo + i, j === n ? Infinity : lo + j, 'erase');   // 後ろまで消すなら end() も（pop_back と同じ）
+  else dqInvalidate(v, -Infinity, Infinity, 'erase');
+  if (i === 0 && j === n) return;   // すべてを消す：clear と同じ
+  if (k === 1 ? i < (n >> 1) : i <= Math.floor((n - k) / 2)) dqShift(v, k);
 }
 
 /**
@@ -1554,8 +1588,8 @@ function* rangeOp(node, env, rt, d, cd) {
   {
     if (x === null || y === null || x.base !== y.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
     const es = Math.max(elem.size, 1);
-    from = x.offset / es; to = y.offset / es;
     holder = x.base;
+    from = x.offset / es - dqLo(holder); to = y.offset / es - dqLo(holder);   // deque は先頭の動かない番号から（ADR-043）
     if (to < from || to > holder.length) throw new CRuntimeError('out-of-bounds', `${name} の範囲が配列の外に出ています`, node.loc, 'invalid iterator range');
   }
   const items = holder.slice(from, to);
@@ -1611,7 +1645,7 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
   // 比べ方の関数に渡す値：位置（要素）か、取り出した値
   const arg = (x, p) => {
     if (isRef(p)) {
-      if (typeof x === 'number') return { __type__: 'CRef', ptr: makePtr(holder, (from + x) * size, elem), to: elem };
+      if (typeof x === 'number') return { __type__: 'CRef', ptr: elemPtrOf(holder, from + x, elem), to: elem };
       if (!x.box) {   // ライブラリの中の一時的な値（val）：参照が指す箱を 1 つ作る
         const boxType = array(elem, 1);
         x.box = makeStorage(boxType, 'zero', rt.alloc.meta(boxType, 'stack', null));
@@ -1623,7 +1657,7 @@ function sortWithComparator(node, holder, from, to, cmp, rt, d, cd) {
     return isStruct(p) || isStringType(p) ? copyValue(v) : convert(v, elem, p, node.loc);
   };
   // 比べる値の場所（メンバーの operator< の this）
-  const place = (x) => (typeof x === 'number' ? makePtr(holder, (from + x) * size, elem) : arg(x, ref(elem)).ptr);
+  const place = (x) => (typeof x === 'number' ? elemPtrOf(holder, from + x, elem) : arg(x, ref(elem)).ptr);
   // 比べ方の関数を呼ぶ（stdsort.js から呼ばれるので、入れ子の駆動役で最後まで動かす。ADR-016）
   function* less(a, b) {
     if (c.kind === 'operator' && c.owner) {   // a.operator<(b)
@@ -1881,16 +1915,16 @@ function* algoCall(node, env, rt, d, cd) {
   } else {
     if (first === null || last === null || first === UNINIT || last === UNINIT || first.base !== last.base) throw new CRuntimeError('pointer', `${name} の 2 つのポインタが、同じ配列を指していません`, node.loc, 'invalid iterator range');
     const es = Math.max(et.size, 1);
-    base = first.base; from = first.offset / es; to = last.offset / es;
+    base = first.base; from = first.offset / es - dqLo(base); to = last.offset / es - dqLo(base);   // deque は先頭の動かない番号から（ADR-043）
     if (to < from) throw new CRuntimeError('out-of-bounds', `${name} の範囲の始めが終わりより後ろにあります`, node.loc, 'function requires a valid iterator range [first, last).');
   }
   const at = (i) => {
-    const x = isCppString(base) ? new CChar((base.bytes[i] << 24) >> 24) : locate(makePtr(base, i * Math.max(et.size, 1), et), et, node.loc).get();
+    const x = isCppString(base) ? new CChar((base.bytes[i] << 24) >> 24) : locate(elemPtrOf(base, i, et), et, node.loc).get();
     if (x === UNINIT) throw uninitError(null, node.loc);
     return x;
   };
   const cmp = (op, x, xt, y, yt) => (isPair(xt) && isPair(yt) ? pairCompare(op, x, y, xt, node.loc) : binaryOp(op, x, xt, y, yt, node.cmpType ?? (isArithType(xt) ? xt : null), node.loc) === 1);
-  const result = (i) => (isRandomIter(it) ? makeIter(base, i, et) : makePtr(base, i * Math.max(et.size, 1), et));
+  const result = (i) => (isRandomIter(it) ? makeIter(base, i, et) : elemPtrOf(base, i, et));
   const notPartitioned = () => new CRuntimeError('other', `${name} の範囲が、小さい順に並んでいません（${name} は小さい順に並べた範囲に使います。先に sort します）`, node.loc,
     'elements in iterator range [first, last) are not partitioned by the value __val.');
   const partitioned = (pred) => {   // pred が真の要素がすべて前にあるか
@@ -2045,7 +2079,7 @@ function* forOf(node, env, rt, d, cd) {
     count = () => (isVector(t) ? obj.length : isMap(t) ? obj.items.length : t.length);
     // vector の要素は vector の中身（obj）の中。フィールドの vector（for (… : titles)）の p はオブジェクトの中を指すので、p から数えない（ADR-025 で見つけた）
     elemAt = isMap(t) ? (i) => makePtr(obj, i * t.pair.size, t.pair)
-      : isVector(t) ? (i) => makePtr(obj, i * Math.max(t.of.size, 1), t.of)
+      : isVector(t) ? (i) => elemPtrOf(obj, i, t.of)
         : (i) => makePtr(p.base, p.offset + i * Math.max(t.of.size, 1), t.of);
   }
   const vt = node.varType, elem = node.elemType, name = node.left.name;

@@ -2199,3 +2199,48 @@ int main() {
 `;
   assert.equal(cppOut(src), '1read 1plan 2write 2test \n');
 });
+
+// ── ADR-043：deque（先頭にも後ろにも足せる。足しても参照は同じ要素を指す） ──
+const dqEx1 = `#include <iostream>
+#include <deque>
+using namespace std;
+int main() {
+    deque<int> d = {10, 20};
+    int &last = d.back();
+    int *p = &d[0];
+    d.push_front(5);
+    d.push_back(30);
+    last += 1;
+    *p += 1;
+    for (int x : d) cout << x << " ";
+    cout << endl;
+    d.pop_front();
+    cout << d.front() << " " << d.size() << endl;
+    return 0;
+}
+`;
+
+test('ADR-043 例 1：deque は先頭にも後ろにも足せ、足す前に取った参照・ポインタは同じ要素を指したまま（g++ と同じ）', () => {
+  assert.equal(cppOut(dqEx1), '5 11 21 30 \n11 3\n');
+});
+
+test('ADR-043 例 2：変数のビューの型は deque<int>。push_front のあと、ポインタ p の矢印は同じ要素（いまは 1 番のマス）を指す', () => {
+  const dbg = new CDebugger(dqEx1, { lang: 'cpp' });
+  const env = (line) => dbg.trace.find(e => e.loc?.line === line && e.callStack.length === 1).frameEnvs.at(-1);   // その行を実行する前
+  const before = env(8), after = env(10);
+  assert.equal(dbg.trace.findLast(e => e.callStack.length === 1).callStack[0].varTypes.d, 'deque<int>');
+  assert.deepEqual(vm.pointer(before.p), { target: before.d, key: 0 });
+  assert.deepEqual(vm.pointer(after.p), { target: after.d, key: 1 });
+  assert.equal(vm.literal(after.p), '&d[1]');
+});
+
+test('ADR-043 例 3：要素を足したあとの前のイテレーター・pop_front で消した要素を指す参照は止め、vector の push_front は g++ と同じ誤り', () => {
+  const e1 = cppError('#include <deque>\nusing namespace std;\nint main() {\n    deque<int> d = {1};\n    auto it = d.begin();\n    d.push_back(2);\n    return *it;\n}\n');
+  assert.equal(e1.cause?.loc?.line ?? e1.line, 7);
+  assert.match(e1.message, /使えなくなったイテレーター.*push_back/);
+  const e2 = cppError('#include <deque>\nusing namespace std;\nint main() {\n    deque<int> d = {1, 2};\n    int &r = d.front();\n    d.pop_front();\n    return r;\n}\n');
+  assert.equal(e2.cause?.loc?.line ?? e2.line, 7);
+  assert.match(e2.message, /deque の範囲の外/);
+  const e3 = cppError('#include <vector>\nusing namespace std;\nint main() {\n    vector<int> v;\n    v.push_front(1);\n    return 0;\n}\n');
+  assert.match(e3.message, /vector には push_front というメソッドはありません/);
+});

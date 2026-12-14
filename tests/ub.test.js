@@ -140,6 +140,14 @@ const cppCases = [
   // multiset（ADR-042）：同じ値が並んでも、消した要素のイテレーターだけが使えなくなる
   ['erase(it) で消した multiset の要素のイテレーター（ADR-042）', cpp('    multiset<int> s = {2, 2, 2};\n    auto it = next(s.begin());\n    s.erase(it);\n    cout << *it << endl;', '#include <set>\n#include <iterator>'), 'dangling', 10, /erase/],
   ['erase(x) で同じ値をすべて消した multiset のイテレーター（ADR-042）', cpp('    multiset<int> s = {1, 2, 2};\n    auto it = prev(s.end());\n    s.erase(2);\n    cout << *it << endl;', '#include <set>\n#include <iterator>'), 'dangling', 10, /erase/],
+  // deque（ADR-043）：要素を足すとすべてのイテレーターが、先頭・後ろを消すと消した要素のイテレーターと参照が使えなくなる
+  ['push_back したあとの deque のイテレーター（ADR-043）', cpp('    deque<int> d = {1};\n    auto it = d.begin();\n    d.push_back(2);\n    cout << *it << endl;', '#include <deque>'), 'dangling', 9, /push_back/],
+  ['push_front したあとの deque のイテレーター（ADR-043）', cpp('    deque<int> d = {1};\n    auto it = d.begin();\n    d.push_front(0);\n    cout << *it << endl;', '#include <deque>'), 'dangling', 9, /push_front/],
+  ['途中に insert したあとの deque のイテレーター（ADR-043）', cpp('    deque<int> d = {1, 2, 3, 4};\n    auto it = d.begin();\n    d.insert(d.begin() + 2, 9);\n    cout << *it << endl;', '#include <deque>'), 'dangling', 9, /insert/],
+  ['pop_front で消した要素のイテレーター（ADR-043）', cpp('    deque<int> d = {1, 2};\n    auto it = d.begin();\n    d.pop_front();\n    cout << *it << endl;', '#include <deque>'), 'dangling', 9, /pop_front/],
+  ['pop_back のあとの end()（ADR-043）', cpp('    deque<int> d = {1, 2};\n    auto e = d.end();\n    d.pop_back();\n    if (d.begin() != e) cout << 1 << endl;', '#include <deque>'), 'dangling', 9, /pop_back/],
+  ['pop_front で消した要素を指す参照（ADR-043）', cpp('    deque<int> d = {1, 2};\n    int &r = d.front();\n    d.pop_front();\n    cout << r << endl;', '#include <deque>'), 'out-of-bounds', 9, /deque の範囲の外/],
+  ['空の deque の pop_front（ADR-043）', cpp('    deque<int> d;\n    d.pop_front();', '#include <deque>'), 'out-of-bounds', 7, /空の deque/],
 ];
 for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {
@@ -239,4 +247,14 @@ test('ADR-042：multiset で 1 つを erase(it) しても、同じ値のほか�
 test('ADR-042：multiset の insert が返すイテレーターは、同じ値の後ろに入れた要素を指す（g++ と同じ 2）', () => {
   const src = cpp('    multiset<int> s = {2, 2};\n    auto it = s.insert(2);\n    cout << distance(s.begin(), it) << endl;', '#include <set>\n#include <iterator>');
   assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), '2\n');
+});
+
+test('ADR-043：deque の pop_front・erase(begin()) のあと、ほかの要素のイテレーターは使える（本物と同じ）', () => {
+  const src = cpp('    deque<int> d = {1, 2, 3, 4};\n    auto it = d.begin() + 2;\n    d.pop_front();\n    cout << *it << " " << (it - d.begin()) << endl;\n    d.erase(d.begin());\n    cout << *it << " " << (it - d.begin()) << endl;', '#include <deque>');
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), '3 1\n3 0\n');
+});
+
+test('ADR-043：deque の push_front・push_back のあとも、要素を指す参照・ポインタは同じ要素を指す（本物と同じ）', () => {
+  const src = cpp('    deque<int> d = {1, 2};\n    int &r = d.back();\n    int *p = &d[0];\n    d.push_front(0);\n    d.push_back(3);\n    r = 20;\n    *p = 10;\n    cout << d[0] << d[1] << d[2] << d[3] << endl;', '#include <deque>');
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), '010203\n');
 });

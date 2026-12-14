@@ -302,12 +302,14 @@ function descend(block, obj, type, off, want, loc, writing, path) {
   }
   if (isVector(type)) {   // v[i]（ADR-009 の追記 5c）：範囲の外は未定義動作
     const es = Math.max(type.of.size, 1);
-    const i = Math.floor(off / es);
+    const lo = obj.__c?.lo ?? 0;   // deque の先頭の動かない番号（ADR-043。iterators.js の dqLo）
+    const i = Math.floor(off / es) - lo;
     if (i < 0 || i >= obj.length) {
-      throw new CRuntimeError('out-of-bounds', `vector の範囲の外（添字 ${i}）を${writing ? '書き換えよう' : '読もう'}としました。要素は ${obj.length} 個（添字は 0 から ${obj.length - 1} まで）です`, loc,
-        `index ${i} out of bounds for std::vector of size ${obj.length}`);
+      const kind = type.deque ? 'deque' : 'vector';
+      throw new CRuntimeError('out-of-bounds', `${kind} の範囲の外（添字 ${i}）を${writing ? '書き換えよう' : '読もう'}としました。要素は ${obj.length} 個（添字は 0 から ${obj.length - 1} まで）です${type.deque ? '（pop_front・pop_back・erase で消した要素を指す参照・ポインタも、ここで止まります）' : ''}`, loc,
+        `index ${i} out of bounds for std::${kind} of size ${obj.length}`);
     }
-    return child(block, obj, i, type.of, off - i * es, want, loc, writing, `${path}[${i}]`);
+    return child(block, obj, i, type.of, off - (i + lo) * es, want, loc, writing, `${path}[${i}]`);
   }
   if (isArray(type)) {
     const es = type.of.size;
@@ -410,10 +412,11 @@ export function pointee(p) {
     }
     if (isVector(type)) {   // vector・set の要素（&v[1]・v.begin() + 1。ADR-038）：その要素のマス。end() はちょうど 1 つ先
       const es = Math.max(type.of.size, 1);
-      const i = Math.floor(off / es);
+      const lo = obj.__c?.lo ?? 0;   // deque の先頭の動かない番号（ADR-043）
+      const i = Math.floor(off / es) - lo;
       if (i < 0 || i >= obj.length) return { target: obj, key: null, path: `${path}[${i}]`, outside: true };
       if (isArray(type.of) || isStruct(type.of) || isVector(type.of)) {
-        obj = obj[i]; type = type.of; off -= i * es; path += `[${i}]`;
+        obj = obj[i]; type = type.of; off -= (i + lo) * es; path += `[${i}]`;
         continue;
       }
       return { target: obj, key: i, path: path + `[${i}]` };
