@@ -112,6 +112,10 @@
     {
       "code": "return undefined;",
       "why": "syncCall の終わり。スレッドの型のメソッドは、check の syncMethod が知っているものだけを通すので、上の case ですべて返る（守りの行。ADR-048）"
+    },
+    {
+      "code": "throw new Error(`pthreadCall：${name}`);",
+      "why": "呼ぶ所が PTHREAD_FUNCS の名前だけを渡し、上の if ですべて扱っている（守りの行。ADR-048 段階 3）"
     }
   ],
   "src/engine/memory.js": [

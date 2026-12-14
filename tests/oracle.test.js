@@ -23,7 +23,9 @@ for (const dir of dirs) {
       const real = runGcc(src, stdin);
       assert.equal(real.compileError, null, `gcc がコンパイルできない：${real.compileError}`);
       const mine = runC(src, { stdin, maxSteps: 2_000_000 });
-      assert.equal(Buffer.from(mine.stdout).toString('utf8'), real.stdout.toString('utf8'));
+      // 名前が _anyorder の題材（C の pthread。ADR-048 段階 3）：行の順は本物では決まらないので、行を並べ替えて比べる
+      const lines = (t) => (f.includes('_anyorder') ? t.split('\n').sort().join('\n') : t);
+      assert.equal(lines(Buffer.from(mine.stdout).toString('utf8')), lines(real.stdout.toString('utf8')));
       assert.equal(mine.exitCode, real.exitCode);
     });
   }

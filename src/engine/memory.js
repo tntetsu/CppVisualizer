@@ -173,6 +173,7 @@ export function detachState(v) {
 /** スカラーの型の 0 の値 */
 export function zeroOf(type) {
   if (type.kind === 'atomic') return zeroOf(type.of);   // atomic<int>（ADR-048）
+  if (type.kind === 'pthread') return { __type__: 'CThread', state: 'no thread' };   // 大域の pthread_t（まだ作っていない。ADR-048 段階 3）
   if (type === T.bool) return false;
   if (isCharType(type)) return new CChar(0);
   if (isInteger(type)) return type.size === 8 ? 0n : 0;
@@ -277,6 +278,15 @@ function blockName(base) {
   return m.name ? `配列 ${m.name}` : '配列';
 }
 
+/**
+ * 数から作ったポインタ（(void *)(intptr_t)1。ADR-048 段階 3：pthread の引数・戻り値の書き方）が指す、アドレス 0 の見せかけの箱。
+ * ポインタの offset が数そのもの。%p・比べる演算・(intptr_t)p で数に戻すことはでき、指す先を使うと未定義動作として止める
+ */
+export const INT_BLOCK = Object.freeze({ __type__: 'CIntBlock', __c: Object.freeze({ addr: 0, region: 'int', ctype: null }) });
+/** 記録は値を写して残すので、写した箱も見分けられるよう、物でなく印（__type__）で見る */
+const isIntBlock = (b) => b?.__type__ === 'CIntBlock';
+export const isIntPtr = (p) => isPtr(p) && isIntBlock(p.base);
+
 /** 箱の見せかけのアドレス */
 export function blockAddr(base) {
   return isVarRef(base) ? base.addr : base.__c.addr;
@@ -289,6 +299,10 @@ export function ptrAddr(p) {
 
 /** 箱がまだ使えるか（解放・スコープの終わりを調べる） */
 function checkAlive(base, loc, writing) {
+  if (isIntBlock(base)) {
+    throw new CRuntimeError('other', `数から作ったアドレスの先を${writing ? '書き換えよう' : '読もう'}としました（変数や malloc の領域を指していないので、指す先がありません。未定義動作です）`, loc,
+      `SEGV on unknown address (${writing ? 'WRITE' : 'READ'} through a pointer made from an integer)`);
+  }
   if (isVarRef(base)) {
     if (base.scope.dead) {
       throw new CRuntimeError('dangling', `関数・ブロックが終わって、なくなった変数 ${base.name} を、ポインタを通して${writing ? '書き換えよう' : '読もう'}としました`, loc,
@@ -455,6 +469,7 @@ export function decodeBytes(codes) {
 export function pointee(p) {
   if (!isPtr(p)) return null;
   const base = p.base;
+  if (isIntBlock(base)) return { target: null, key: null, path: '', intAddr: p.offset };   // 数から作ったポインタ（ADR-048 段階 3）
   // std::string の中の文字・std::map の要素を指すポインタ：箱としては描かない
   if (isCppString(base) || isCppMap(base)) return { target: null, key: null, path: `[${p.offset}]` };
   if (isVarRef(base)) {

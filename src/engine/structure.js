@@ -45,6 +45,8 @@ class StructureReader {
     }
     // ヘッダーが定める size_t・int32_t など（ADR-041）
     for (const m of source.matchAll(/^[ \t]*#[ \t]*include[ \t]*<([^>]+)>/gm)) this.ctx.includeTypedefs(m[1]);
+    // <pthread.h> のまだ扱わない型（pthread_attr_t など）も型の名前として読む。「まだ」と言うのは評価器（ADR-048 段階 3）
+    if (this.ctx.lang === 'c' && /^[ \t]*#[ \t]*include[ \t]*<pthread\.h>/m.test(source)) for (const m of source.matchAll(/\bpthread_\w+_t\b/g)) if (!this.ctx.typedefs.has(m[0])) this.ctx.typedefs.set(m[0], T.int);
     // <stdarg.h> の va_list（ADR-031。lezer は va_arg(ap, int) の型を誤りと読むので、ここで文の形を読み直す）
     if (STDARG_INCLUDE.test(source)) { this.ctx.typedefs.set('va_list', T.int); this.ctx.includes.add('stdarg.h'); }
   }

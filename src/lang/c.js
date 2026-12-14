@@ -269,7 +269,8 @@ export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
   controlFlow: { switchCases: true },
   valueModel: cValueModel,
   // スレッド（ADR-048）：見出しは main・thread 1 (a)（作った順の番号と変数の名前）。メモリのビューの STACK をスレッドごとの段にし、
-  // 止まっているスレッドの変数も描く。画面の文言のうち、Go の言葉（ゴルーチン・go 文）で書いたものを C++ の言葉に差し替える
+  // 止まっているスレッドの変数も描く。画面の文言のうち、Go の言葉（ゴルーチン・go 文）で書いたものを C の言葉に差し替える
+  // （C の pthread は段階 3。C++ 版は cpp.js が std::thread の言葉に差し替える）
   flowLabel: (f) => f.name,
   flowStacks: true,
   messages: {
@@ -278,14 +279,14 @@ export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
       'race-var': 'データ競合：ほかのスレッドが同期なしで読み書きした（未定義動作）',
       'race-found': 'データ競合',
       'flow-leak': 'main が終わったので途中で止まった',
-      'memoryview-flow-not-started': '{line} 行目で std::thread を作り、まだ動いていない',
+      'memoryview-flow-not-started': '{line} 行目で pthread_create で作り、まだ動いていない',
     },
     en: {
       'flow-follow-title': 'Step buttons stop only at events of this thread; events of other threads are skipped',
       'race-var': 'Data race: another thread read or wrote it without synchronization (undefined behavior)',
       'race-found': 'Data race',
       'flow-leak': 'stopped in the middle because main returned',
-      'memoryview-flow-not-started': 'std::thread created at line {line}, not running yet',
+      'memoryview-flow-not-started': 'created by pthread_create at line {line}, not running yet',
     },
   },
   // コード表示の色分け。先頭の 2 つは HTML エスケープの前に順に当てる。文字列を先にして、文字列の中の // をコメントにしない

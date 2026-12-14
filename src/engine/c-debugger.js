@@ -93,19 +93,43 @@ function waitJa(w) {
   if ((m = w?.match(/^join (.*)$/))) return `${m[1]} の終わりを待っています`;
   if ((m = w?.match(/^lock (\S+) \(held by (.*)\)$/))) return `mutex ${m[1]} を待っています（持っているのは ${m[2]}）`;
   if ((m = w?.match(/^notify (.*)$/))) return `${m[1]} の notify を待っています`;   // condition_variable（段階 2）
+  if ((m = w?.match(/^signal (.*)$/))) return `${m[1]} の pthread_cond_signal を待っています`;   // C の pthread_cond_t（段階 3）
   if ((m = w?.match(/^get (\S+) \((.*)\)$/))) return `future ${m[1]} の結果（${m[2]} の終わり）を待っています`;
   if ((m = w?.match(/^get (\S+)$/))) return `future ${m[1]} の結果（promise の set_value）を待っています`;
+  if ((m = w?.match(/^sleep (\S+) s$/))) return `sleep(${m[1]}) で ${m[1]} 秒待っています`;   // C の <unistd.h>（段階 3）
+  if ((m = w?.match(/^usleep (\S+) us$/))) return `usleep(${m[1]}) で ${m[1]} マイクロ秒待っています`;
   return `${w} を待っています`;
 }
 
-/** main が終わったとき、途中で止まった detach したスレッドを、コンソールの注意として知らせる（★5 案 a） */
+/**
+ * main が終わったとき、途中で止まった detach したスレッドを、コンソールの注意として知らせる（★5 案 a）。
+ * C の pthread（段階 3 ★11 案 a）は terminate がないので、join しないまま途中で止まったスレッドと、終わったが join も detach も
+ * しなかったスレッド（片付け忘れ。解放し忘れた箱と同じ）も知らせる
+ */
 function noteDetached(recorder, rt, lang) {
+  if (!lang || !recorder.trace.length) return;
+  const join = (list) => list.map(th => th.name).join(lang === 'en' ? ', ' : '・');
+  const s = (list) => (list.length > 1 ? 's' : '');
+  const push = (text) => recorder.consoleLogs.push({ atIndex: recorder.trace.length - 1, level: 'warn', text });
   const left = rt.threads.unfinished().filter(th => th.detached);
-  if (!lang || !left.length || !recorder.trace.length) return;
-  const names = left.map(th => th.name).join(lang === 'en' ? ', ' : '・');
-  recorder.consoleLogs.push({ atIndex: recorder.trace.length - 1, level: 'warn', text: lang === 'en'
-    ? `warning: detached thread${left.length > 1 ? 's' : ''} ${names} stopped in the middle because main returned`
-    : `⚠ detach したスレッド ${names} は、main が終わったので途中で止まりました（最後まで動かすには join で待ちます）` });
+  if (left.length) {
+    push(lang === 'en'
+      ? `warning: detached thread${s(left)} ${join(left)} stopped in the middle because main returned`
+      : `⚠ detach したスレッド ${join(left)} は、main が終わったので途中で止まりました（最後まで動かすには join で待ちます）`);
+  }
+  if (rt.ast.lang !== 'c') return;
+  const cut = rt.threads.unfinished().filter(th => !th.detached);
+  if (cut.length) {
+    push(lang === 'en'
+      ? `warning: thread${s(cut)} ${join(cut)} stopped in the middle because main returned without pthread_join`
+      : `⚠ スレッド ${join(cut)} は、pthread_join で待たないまま main が終わったので、途中で止まりました（最後まで動かすには pthread_join で待ちます）`);
+  }
+  const done = rt.threads.list.filter(th => th !== rt.threads.main && th.state === 'done' && !th.joined && !th.detached);
+  if (done.length) {
+    push(lang === 'en'
+      ? `warning: thread${s(done)} ${join(done)} finished but ${done.length > 1 ? 'were' : 'was'} neither joined nor detached (its resources are not released)`
+      : `⚠ スレッド ${join(done)} は終わりましたが、pthread_join も pthread_detach もしていません（スレッドの後片付けがされません。pthread_join で待つか、待たないなら pthread_detach します）`);
+  }
 }
 
 /** プログラムが終わったとき、解放し忘れをコンソールの最後の行として足す */

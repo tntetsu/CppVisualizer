@@ -2536,3 +2536,40 @@ test('ADR-048 段階 2 例 4：2 つの mutex を逆の順に取る 2 つのス�
   const e = cppError(body('lock_guard<mutex> x(a); this_thread::sleep_for(chrono::milliseconds(1)); lock_guard<mutex> y(b);', 'lock_guard<mutex> x(b); this_thread::sleep_for(chrono::milliseconds(1)); lock_guard<mutex> y(a);'));
   assert.equal(e.cause.kind, 'deadlock');
 });
+
+// ── ADR-048 の追記：スレッドの段階 3（C の pthread） ─────────────────────────
+const thr3 = (body) => `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\n#include <pthread.h>\n${body}`;
+const cRun = (src) => runC(src, { lang: 'c' });
+const cErr = (src) => { try { cRun(src); } catch (e) { return e.cause ?? e; } assert.fail('エラーにならなかった'); };
+
+test('ADR-048 段階 3 例 1：pthread_create(&a, …) で thread 1 (a) ができ、pthread_join(a, &ret) で main が止まり、ret にスレッドが返した値が入る', () => {
+  const src = thr3('void *square(void *arg) {\n    int n = (int)(intptr_t)arg;\n    return (void *)(intptr_t)(n * n);\n}\nint main(void) {\n    pthread_t a;\n    void *ret;\n    pthread_create(&a, NULL, square, (void *)(intptr_t)7);\n    pthread_join(a, &ret);\n    printf("%d\\n", (int)(intptr_t)ret);\n    return 0;\n}\n');
+  const r = cRun(src);
+  assert.equal(Buffer.from(r.stdout).toString(), '49\n');
+  assert.deepEqual(r.trace.at(-1).flows.map(x => x.name), ['main', 'thread 1 (a)']);
+  assert.ok(r.trace.some(ev => ev.flows?.[0]?.wait === 'join thread 1 (a)'));
+});
+
+test('ADR-048 段階 3 例 2：pthread_mutex_lock で守った count++ は 2 つのスレッドでも 200 になり、mutex を外すとデータ競合として止まる', () => {
+  const body = (inc) => thr3(`int count = 0;\npthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\nvoid *work(void *arg) {\n    for (int i = 0; i < 100; i++) {\n        ${inc}\n    }\n    return arg;\n}\nint main(void) {\n    pthread_t a, b;\n    pthread_create(&a, NULL, work, NULL);\n    pthread_create(&b, NULL, work, NULL);\n    pthread_join(a, NULL);\n    pthread_join(b, NULL);\n    printf("%d\\n", count);\n    return 0;\n}\n`);
+  assert.equal(Buffer.from(cRun(body('pthread_mutex_lock(&m); count++; pthread_mutex_unlock(&m);')).stdout).toString(), '200\n');
+  const e = cErr(body('count++;'));
+  assert.equal(e.kind, 'data-race');
+  assert.match(e.message, /count を同期なしで使いました/);
+});
+
+test('ADR-048 段階 3 例 3：ループの変数のアドレス &i をスレッドに渡す誤りは、未定義動作として止まる', () => {
+  const src = thr3('void *show(void *arg) {\n    int id = *(int *)arg;\n    printf("%d\\n", id);\n    return NULL;\n}\nint main(void) {\n    pthread_t ts[3];\n    for (int i = 0; i < 3; i++) pthread_create(&ts[i], NULL, show, &i);\n    for (int i = 0; i < 3; i++) pthread_join(ts[i], NULL);\n    return 0;\n}\n');
+  const e = cErr(src);
+  assert.equal(e.kind, 'dangling');
+  assert.equal(e.loc.line, 6);
+  assert.match(e.message, /なくなった変数 i を、ポインタを通して読もうとしました/);
+});
+
+test('ADR-048 段階 3 例 4：while (!ready) pthread_cond_wait(&cv, &m); で止まり「cv の pthread_cond_signal を待っている」、pthread_cond_signal(&cv) で起きる', () => {
+  const src = thr3('#include <unistd.h>\nbool ready = false;\npthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\npthread_cond_t cv = PTHREAD_COND_INITIALIZER;\nvoid *waiter(void *arg) {\n    pthread_mutex_lock(&m);\n    while (!ready) pthread_cond_wait(&cv, &m);\n    pthread_mutex_unlock(&m);\n    printf("go\\n");\n    return arg;\n}\nint main(void) {\n    pthread_t t;\n    pthread_create(&t, NULL, waiter, NULL);\n    sleep(0);\n    pthread_mutex_lock(&m);\n    ready = true;\n    pthread_cond_signal(&cv);\n    pthread_mutex_unlock(&m);\n    pthread_join(t, NULL);\n    return 0;\n}\n');
+  const r = cRun(src);
+  assert.equal(Buffer.from(r.stdout).toString(), 'go\n');
+  const waits = r.trace.map(ev => ev.flows?.[1]?.wait).filter(Boolean);
+  assert.ok(waits.includes('signal cv'), waits.join(' / '));
+});

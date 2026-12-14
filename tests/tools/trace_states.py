@@ -292,6 +292,8 @@ def atomic_value(v):
 
 
 SYNC_TYPES = re.compile(r'std::(thread|mutex|lock_guard<|unique_lock<|scoped_lock<|condition_variable|future<|promise<|vector<std::thread|vector<std::future<)')
+# C の pthread（段階 3）：typedef の名前で見分ける（pthread_t の中身は unsigned long、mutex・条件変数は共用体）
+C_SYNC_TYPES = re.compile(r'^pthread_(t|mutex_t|cond_t)\b')
 
 
 def flat_fields(v):
@@ -413,7 +415,7 @@ def visible_vars(frame, line, visited):
             if str(sym.type) == 'va_list':
                 continue
             # thread・mutex・lock_guard・unique_lock・vector<thread>（中身は処理系の作り。エンジンの側も比べない。ADR-048）
-            if SYNC_TYPES.match(str(sym.type.strip_typedefs().unqualified())):
+            if SYNC_TYPES.match(str(sym.type.strip_typedefs().unqualified())) or C_SYNC_TYPES.match(str(sym.type.unqualified())):
                 continue
             # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
@@ -574,7 +576,7 @@ def main():
 def uses_threads():
     with open(os.environ['TRACE_SRC']) as fh:
         src = fh.read()
-        return any(f'#include <{h}>' in src for h in ('thread', 'future', 'condition_variable'))   # 段階 2 も
+        return any(f'#include <{h}>' in src for h in ('thread', 'future', 'condition_variable', 'pthread.h'))   # 段階 2・3 も
 
 
 def main_threads():
@@ -600,7 +602,8 @@ def main_threads():
             pass
     # C++ の例外（段階 2：join の system_error・get の future_error など）：ライブラリの中で投げられると、戻り先のブレークポイントに
     # 戻らない。main() と同じく、捕まえた所（__cxa_begin_catch）で止まり、そこから catch の本体へ戻る
-    gdb.execute('catch catch', to_string=True)
+    if SRC.endswith('.cpp'):   # C には例外がない（段階 3）
+        gdb.execute('catch catch', to_string=True)
     gdb.execute(f'run < {STDIN}', to_string=True)
     gdb.execute('set scheduler-locking step', to_string=True)
     # 行の情報のない関数（libstdc++ の join・pthread の lock）も、step でまたがずに入口で止まる。またぐと、step の間は

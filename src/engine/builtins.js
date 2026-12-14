@@ -74,6 +74,24 @@ export const BUILTIN_SIGS = {
   islower: sig('ctype.h', T.int, [T.int]),
   isalnum: sig('ctype.h', T.int, [T.int]),
   time: sig('time.h', T.long, [vptr]),
+  // スレッドの段階 3（ADR-048 の追記。C の <pthread.h>・<unistd.h>）：評価器が行う（interpreter.js の pthreadCall。スレッドを止めるので）。
+  // 属性（pthread_attr_t など）は NULL だけ（受け取る型は void *）
+  pthread_create: sig('pthread.h', T.int, [ptr(T.pthread), vptr, ptr(func(vptr, [vptr])), vptr]),
+  pthread_join: sig('pthread.h', T.int, [T.pthread, ptr(vptr)]),
+  pthread_detach: sig('pthread.h', T.int, [T.pthread]),
+  pthread_exit: sig('pthread.h', T.void, [vptr]),
+  pthread_mutex_init: sig('pthread.h', T.int, [ptr(T.pthreadMutex), vptr]),
+  pthread_mutex_destroy: sig('pthread.h', T.int, [ptr(T.pthreadMutex)]),
+  pthread_mutex_lock: sig('pthread.h', T.int, [ptr(T.pthreadMutex)]),
+  pthread_mutex_unlock: sig('pthread.h', T.int, [ptr(T.pthreadMutex)]),
+  pthread_mutex_trylock: sig('pthread.h', T.int, [ptr(T.pthreadMutex)]),
+  pthread_cond_init: sig('pthread.h', T.int, [ptr(T.pthreadCond), vptr]),
+  pthread_cond_destroy: sig('pthread.h', T.int, [ptr(T.pthreadCond)]),
+  pthread_cond_wait: sig('pthread.h', T.int, [ptr(T.pthreadCond), ptr(T.pthreadMutex)]),
+  pthread_cond_signal: sig('pthread.h', T.int, [ptr(T.pthreadCond)]),
+  pthread_cond_broadcast: sig('pthread.h', T.int, [ptr(T.pthreadCond)]),
+  sleep: sig('unistd.h', T.uint, [T.uint]),
+  usleep: sig('unistd.h', T.int, [T.uint]),   // useconds_t。-std=c17 では、最初の #include の前に #define _DEFAULT_SOURCE を書いたときだけ（★12）
 };
 
 const num = (v) => (v instanceof CChar ? v.code : typeof v === 'boolean' ? Number(v) : v);
@@ -371,6 +389,23 @@ function allocate(ctx, size, fill) {
 export const BUILTINS = {
   // qsort・bsearch は比べ方の関数（ユーザーの関数）を呼ぶので、評価器が行う（interpreter.js）。ここは画面に見せる呼び出し先
   qsort() { throw new Error('qsort は評価器が行う'); },
+  // スレッドの段階 3（ADR-048 の追記）：評価器が行う（interpreter.js の pthreadCall）。ここは画面に見せる呼び出し先
+  pthread_create() { throw new Error('pthread_create は評価器が行う'); },
+  pthread_join() { throw new Error('pthread_join は評価器が行う'); },
+  pthread_detach() { throw new Error('pthread_detach は評価器が行う'); },
+  pthread_exit() { throw new Error('pthread_exit は評価器が行う'); },
+  pthread_mutex_init() { throw new Error('pthread_mutex_init は評価器が行う'); },
+  pthread_mutex_destroy() { throw new Error('pthread_mutex_destroy は評価器が行う'); },
+  pthread_mutex_lock() { throw new Error('pthread_mutex_lock は評価器が行う'); },
+  pthread_mutex_unlock() { throw new Error('pthread_mutex_unlock は評価器が行う'); },
+  pthread_mutex_trylock() { throw new Error('pthread_mutex_trylock は評価器が行う'); },
+  pthread_cond_init() { throw new Error('pthread_cond_init は評価器が行う'); },
+  pthread_cond_destroy() { throw new Error('pthread_cond_destroy は評価器が行う'); },
+  pthread_cond_wait() { throw new Error('pthread_cond_wait は評価器が行う'); },
+  pthread_cond_signal() { throw new Error('pthread_cond_signal は評価器が行う'); },
+  pthread_cond_broadcast() { throw new Error('pthread_cond_broadcast は評価器が行う'); },
+  sleep() { throw new Error('sleep は評価器が行う'); },
+  usleep() { throw new Error('usleep は評価器が行う'); },
   bsearch() { throw new Error('bsearch は評価器が行う'); },
   printf(args, ctx) {
     const fmt = readCString(args[0], ctx.loc);

@@ -120,6 +120,7 @@ export function createEncoder() {
   const pointer = (p, type, to) => {
     const t = pointee(p);
     const toName = to ? engineTypeName(to) : null;
+    if (t.intAddr !== undefined) return { type, to: toName, target: null, address: hex(t.intAddr) };   // 数から作ったポインタ（ADR-048 段階 3）
     if (t.variable !== undefined) {
       const out = { type, to: toName, variable: t.variable, frame: t.frameId ?? null };
       if (p.offset) out.offset = p.offset;   // &x + 1（変数の 1 つ先）

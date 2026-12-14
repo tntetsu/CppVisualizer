@@ -1,6 +1,6 @@
 # ADR-048: スレッド（扱う範囲と見せ方）
 
-- ステータス: 採用（2026-12-14。田中さんが ★1〜★6 を勧める案（案 a）のとおりに決めた。同じ日に段階 1 を作った。段階 2 は、追記の ★7〜★10 を同じ日に案 a で決めて、作った）
+- ステータス: 採用（2026-12-14。田中さんが ★1〜★6 を勧める案（案 a）のとおりに決めた。同じ日に段階 1 を作った。段階 2 は、追記の ★7〜★10 を同じ日に案 a で決めて、作った。段階 3 は、追記の ★11〜★14 を同じ日に案 a で決めて、作った）
 - 日付: 2026-12-14
 - 台帳: XR-053（スレッドを Java・Python・C++ にも足すかを決める。Go・Rust・Java は動く）
 
@@ -241,3 +241,92 @@ int main() {
 - テスト：題材 61〜65（g++・gdb はスレッドごと・TSan）、`tests/race.test.js` に 1 件、`tests/threads.test.js` に 15 件、compile-errors 12 本、unsupported（動くようになった 3 本を外し、まだの 7 本を足した）、ADR-048 段階 2 例 1〜4（直す前で落ちることを確かめた）、わざと壊す確認（mutation）
 - サンプル：生産者と消費者（`condition_variable`）・`async` と `future`
 - 文書：library.md 日英・README 日英・C++ マニュアル日英・開発計画・台帳 XR-053
+
+## 追記：段階 3 の設計（2026-12-14。田中さんが ★11〜★14 を案 a で決めた）
+
+範囲は ★1 の表の段階 3（C の `<pthread.h>`）。しくみは段階 1・2 のスケジューラー（止まる所だけで切り替え、列は先入れ先出し）・データ競合の見つけ方（ベクトル時計）・流れの記録をそのまま使い、C の関数の形（`pthread_create(&t, NULL, f, arg)` のように、ポインタで渡してエラーの番号を返す）をそれに当てる。
+
+### 本物（gcc 13.3・glibc 2.39、`-std=c17 -pedantic`）で確かめたこと
+
+- `pthread_create`・`pthread_join`・`pthread_mutex_*`・`pthread_cond_*` は、`-std=c17` のままで使え、`-pthread` なしでもリンクできる。引数と戻り値は `void *` で、数を渡すときは `(void *)(intptr_t)1`・`(int)(intptr_t)ret` と書く
+- `join` しないまま `main` が終わると、ほかのスレッドが途中でも、プログラム全体が終わる（`usleep` してから `printf` するスレッドの出力は出ず、終わりのコードは 0。C++ と違い terminate しない）
+- 本物が黙って続けるもの（POSIX では未定義動作）：`detach` したスレッドの `pthread_join` は 22（`Invalid argument`）、2 回目の `pthread_join` は 3（`No such process`）を返して続く。持っていない mutex の `pthread_mutex_unlock` は 0 を返す
+- 決まった答えのあるもの：取られている mutex の `pthread_mutex_trylock` は 16（`EBUSY`）を返す
+- `for (int i = 0; i < 3; i++) pthread_create(&ts[i], NULL, work, &i);` は、TSan が「main の `i++`（10 行目）と thread T1 の `*(int *)arg`（4 行目）のデータ競合」を知らせる（定番の誤り）
+- `<stdatomic.h>` の `atomic_int n; n++;`・`_Atomic int k; atomic_fetch_add(&k, 2);` は `-std=c17 -pedantic` で通り、TSan も黙る
+- `pthread_cond_wait`・`pthread_cond_signal` を使う定番の書き方は、そのまま動く（TSan も黙る）
+- **`usleep` は、`-std=c17` では宣言されない**（`#define _DEFAULT_SOURCE` を最初に書いたときだけ使える。書かなければ gcc 13 は `implicit declaration of function 'usleep'` の警告、gcc 14 はエラー）。`sleep`（秒）は `<unistd.h>` だけで使える
+
+### 利用者に見える例（作るときにテストにする）
+
+1. **作って待つ**：`pthread_create(&a, NULL, work, (void *)(intptr_t)1);` で `thread 1 (a)` ができ、`pthread_join(a, &ret);` で `main` が止まり、`ret` にスレッドが返した値が入る
+2. **mutex**：`pthread_mutex_lock(&m); count++; pthread_mutex_unlock(&m);` の 2 つのスレッドは、データ競合にならず `count` が 200000 になる。mutex を外すと、C++ と同じくデータ競合として止まる
+3. **ループの変数のアドレスを渡す誤り**：上の `&i` のプログラムは、データ競合か、寿命の終わった変数の読み出しとして止まる（作って確かめた結果、寿命の終わった変数の読み出し。「段階 3 で決めたこと」。本物の TSan はデータ競合）
+4. **条件変数**：`while (!ready) pthread_cond_wait(&cv, &m);` で止まり、ほかのスレッドの `pthread_cond_signal(&cv);` で起きる
+
+### ★11 `join` しないまま `main` が終わるスレッド（決定：案 a）
+
+C には C++ の terminate がない。本物は、動いているスレッドを途中で打ち切って終わる。
+
+- **案 a（勧める）**：本物と同じく、`main` が終わったらそこで終える。途中で打ち切ったスレッドには、段階 1 の `detach` と同じ注意を出す（「thread 1 (t) は、main が終わったので途中で止まりました。pthread_join で待ちます」）。終わっていても `join` も `detach` もしていないスレッドには、解放し忘れた箱（Phase 3）と同じく、片付け忘れの注意を出す
+- 案 b：途中で打ち切ったスレッドにだけ注意を出す（終わったスレッドの `join` し忘れは黙る）
+
+### ★12 スレッドを待たせる関数（`sleep`・`usleep`）（決定：案 a）
+
+- **案 a（勧める）**：`sleep`（秒）と、`#define _DEFAULT_SOURCE` を書いたときの `usleep`（マイクロ秒）を、段階 1 と同じ仮の時計で扱う。書かずに `usleep` を使ったら、gcc 14 と同じエラーで止め、「`#define _DEFAULT_SOURCE` を最初に書くか、`sleep` を使います」と説明する。`nanosleep`（`struct timespec` が要る）はまだ
+- 案 b：`sleep` だけ（`usleep` は「まだ対応していません」）
+
+### ★13 C の atomic（`<stdatomic.h>`）（決定：案 a）
+
+★1 の表の段階 3 には入っていない。C++ の `atomic<int>` に当たるもので、C の開発でときどき使う（2026-12-12 の方針で扱う側に数える）。
+
+- **案 a（勧める）**：段階 1 の `atomic<int>` と同じ範囲を扱う。`atomic_int`・`atomic_bool`・`_Atomic int` などの数と、`++`・`--`・`+=`・`-=`・`atomic_load`・`atomic_store`・`atomic_fetch_add`・`atomic_fetch_sub`・`atomic_exchange`（`memory_order` を指定する `_explicit` の関数は、段階 1 と同じく扱わない）
+- 案 b：扱わない（★1 の表の「扱わない」に足す）
+
+### ★14 本物がエラーの番号を返して続ける誤り（決定：案 a）
+
+`detach` したスレッドの `join`・2 回目の `join`・持っていない mutex の `unlock`・lock したままの `pthread_mutex_destroy` は、POSIX では未定義動作。glibc は番号（22・3・0 など）を返して続く。
+
+- **案 a（勧める）**：ほかの未定義動作と同じく、止めて説明する（C++ の段階 1 と同じ誤りを同じ言葉で説明する。C++ では例外として投げたが、C には例外がない）
+- 案 b：glibc と同じ番号を返して続ける（未定義動作を黙って通すことになる）
+
+### 案のまま進める所
+
+- **扱う書き方**：`pthread_t`・`pthread_create`（属性は `NULL` だけ）・`pthread_join`（戻り値を受け取る形と `NULL`）・`pthread_detach`・`pthread_exit`（`main` 以外のスレッドの中だけ）。`pthread_mutex_t`（`PTHREAD_MUTEX_INITIALIZER`・`pthread_mutex_init(&m, NULL)`・`pthread_mutex_destroy`）の `lock`・`unlock`・`trylock`。`pthread_cond_t`（`PTHREAD_COND_INITIALIZER`・`pthread_cond_init`・`pthread_cond_destroy`）の `wait`・`signal`・`broadcast`。関数はどれも、うまくいけば 0 を返す（`if (pthread_create(…) != 0)` の書き方がそのまま動く）。構造体のフィールドの mutex（`pthread_mutex_lock(&q->lock)`）も使える
+- **まだ扱わないもの**：属性（`pthread_attr_t`・`pthread_mutexattr_t`）、`pthread_self`・`pthread_equal`、`pthread_cancel`、`pthread_once`、`pthread_rwlock_*`・`pthread_barrier_*`・`pthread_spin_*`、`<semaphore.h>`、`pthread_cond_timedwait`、スレッドごとの変数（`pthread_key_*`・`_Thread_local`）、C11 の `<threads.h>`（★1 のとおり）
+- **★7・★8 は C でも同じ**：`pthread_cond_signal` は待ち始めた順に起こし、偽りの目覚めは起こさない
+- **見出し**：`pthread_create` の最初の引数の名前を添える（`thread 1 (a)`・`thread 2 (ts[0])`）
+- **デッドロック**：誰も起こさない `pthread_cond_wait` は、段階 1・2 と同じく、誰が何を待っているかの説明で止める（持っている mutex をもう一度 `lock` したとき（glibc の既定の mutex は止まったまま返らない）は、作るときに C++ と同じ未定義動作の説明にした。「段階 3 で決めたこと」）
+- **本物との比べ方**：段階 1・2 と同じ（出力・gdb のスレッドごとの変数の状態・TSan）。C の題材は `tests/cases/` に置く（C の題材の場所）
+- **サンプル**：C 版に、mutex で数える題材と、条件変数の生産者と消費者を 1 本ずつ足す
+
+## 段階 3 で決めたこと・分かったこと（2026-12-14、作りながら）
+
+- **使える形**：`pthread_create`（属性は `NULL`）・`pthread_join`（戻り値を受け取る形と `NULL`）・`pthread_detach`・`pthread_exit`（`main` 以外）、`pthread_mutex_t`（`PTHREAD_MUTEX_INITIALIZER`・`pthread_mutex_init`・`pthread_mutex_destroy`・`lock`・`unlock`・`trylock`）、`pthread_cond_t`（`PTHREAD_COND_INITIALIZER`・`pthread_cond_init`・`pthread_cond_destroy`・`wait`・`signal`・`broadcast`）、`pthread_t ts[3]` などの配列、構造体のフィールドの mutex（`&q->lock`）、`<unistd.h>` の `sleep`・`usleep`（★12）、`<stdatomic.h>` の `atomic_int` などの型・`_Atomic int`・`atomic_load`・`atomic_store`・`atomic_init`・`atomic_exchange`・`atomic_fetch_add`・`sub`・`and`・`or`・`xor`（★13。gcc の総称の関数と同じく、ふつうの `int` を指すポインタにも使える）
+- **数をポインタに入れる書き方**：pthread の引数と戻り値に使う `(void *)(intptr_t)1`・`(int)(intptr_t)ret` を扱うようにした（今までは「整数をポインタに変換することは、まだ対応していません」）。数から作ったポインタは、アドレス 0 の見せかけの箱を指し、位置（offset）に数を持つ。`%p`・比べる演算・数に戻すことはでき、画面では `0x2a` と見せ、矢印は描かない。指す先を使うと未定義動作として止める（「数から作ったアドレスの先を読もうとしました」）。入れられるのは 8 バイトの整数（`intptr_t`・`long`）からだけ（`(void *)n` の `int` は、今までどおり「まだ対応していません」に、`intptr_t` を通す書き方を添えた）
+- **pthread_t に書く順**：glibc と同じく、スレッドを動かす前に `pthread_t` へ書く。後で書くと、作ったスレッドが同じ変数を読んだとき（`pthread_join(self, NULL)` など）、データ競合と言ってしまった
+- **★11 の形**：途中で打ち切ったスレッドは「⚠ スレッド thread 1 (a) は、pthread_join で待たないまま main が終わったので、途中で止まりました」、終わったが片付けていないスレッドは「⚠ スレッド thread 2 (b) は終わりましたが、pthread_join も pthread_detach もしていません」。`detach` したスレッドは段階 1 と同じ注意
+- **★14 の形**：止める説明に「POSIX では未定義動作です。本物はエラーの番号を返して、そのまま続くことがあります」を添える。作っていない `pthread_t`（大域の 0）・自分自身の `join` も同じ。持っている mutex をもう一度 `lock` するのは、C++ と同じく未定義動作として止める（設計の「デッドロックとして説明する」から変えた。止まる所と説明が C++ とそろう）。一方、自分で持っている mutex の `pthread_mutex_trylock` は、POSIX が `EBUSY`（16）を返すと決めているので、止めずに 16 を返す（C++ の `try_lock` と違う）
+- **初期化していない mutex**：関数の中で初期化子のない `pthread_mutex_t`・`pthread_cond_t` は、`pthread_mutex_init`・`pthread_cond_init` の前に使うと未定義動作として止める（大域の変数は 0 で始まり、glibc ではそのまま使えるので止めない）
+- **例 3（ループの変数のアドレス `&i`）**：エンジンは「なくなった変数 `i` を、ポインタを通して読もうとしました」で止まる（スレッドは `main` が `join` で止まってから動くので、そのときには最初の `for` の `i` の寿命が終わっている）。本物の TSan はデータ競合と言うが、どちらも未定義動作で、直し方（値を配列に入れて、その要素のアドレスを渡す）は同じ
+- **待ちの説明**：`pthread_cond_wait` は「`cv` の pthread_cond_signal を待っています」（英語は `waiting for signal cv`）、`sleep(1)` は「sleep(1) で 1 秒待っています」、`usleep(500)` は「usleep(500) で 500 マイクロ秒待っています」。画面の「まだ動いていない」の文言は、C 版を「{line} 行目で pthread_create で作り」にした（C++ 版は今までどおり std::thread）
+- **ヘッダーと文面**（gcc 13 で確かめた）：`<pthread.h>`・`<unistd.h>` は `size_t` と `NULL` も定める。`usleep` は、最初の `#include` より前に `#define _DEFAULT_SOURCE`（か `_GNU_SOURCE` など）を書いたときだけ使え、書かなければ gcc と同じ `implicit declaration of function 'usleep'; did you mean 'sleep'?` で止める（gcc 13 は警告、14 はエラー。`tests/stricter/`）。`pthread_create` に形の違う関数を渡したときの説明には、`void *名前(void *arg)` の書き方を添えた
+- **まだのもの（「まだ対応していません」）**：属性（`pthread_attr_t` などの型と、`NULL` でない 2 つ目の引数）、`pthread_self`・`pthread_equal`・`pthread_cancel`・`pthread_once`・`pthread_cond_timedwait`・`pthread_rwlock_*`・`pthread_barrier_*`・`pthread_spin_*`・`pthread_key_*`・`nanosleep`、`main` の中の `pthread_exit`、`pthread_t` と数の受け渡し（`pthread_t t = 0;`）、`pthread_mutex_t` を写すこと、`memory_order` を指定する `_explicit` の関数と `atomic_compare_exchange_*`、整数でない値（`double`・構造体・ポインタ）の `atomic_load`・`atomic_store`・`atomic_exchange` と、ポインタの `atomic_fetch_add`（gcc の総称の関数は通す。`double`・`bool` の足し引きは gcc もエラーにするので、gcc と同じ文面で止める）、`<stdatomic.h>` の `atomic_flag_*`・`atomic_thread_fence`・`atomic_signal_fence`
+- **本物との比べ方**：C の題材 28〜32（`tests/cases/`）とサンプル 36・37 を、gcc の出力（`_anyorder` は行を並べ替えて）・gdb のスレッドごとの変数の状態（`pthread_t`・`pthread_mutex_t`・`pthread_cond_t` は両方とも比べない。値を入れる前の `pthread_t` も型で見分けて外す）・TSan（`tests/race.test.js` に C の 3 件と、競合のない 5 本）と比べる。gdb の道具は、C には例外がないので `catch catch` を C++ のときだけにした
+- **標準ライブラリの数え上げ**（ADR-028 決定 10）：`stdatomic.h` を使えるヘッダーに数え（12 個）、その中の `atomic_flag_*` など 6 つは「まだ対応していません」と言う
+
+## 利用者に見える例（段階 3。tests/adr-examples.test.js の ADR-048 段階 3 例 1〜4）
+
+1. **作って待つ**：`pthread_create(&a, NULL, square, (void *)(intptr_t)7);` で流れに `thread 1 (a)` が足され、`pthread_join(a, &ret);` の間 `main` は「`thread 1 (a)` の終わりを待っている」。`ret` には `49` が入る
+2. **mutex**：`pthread_mutex_lock(&m); count++; pthread_mutex_unlock(&m);` を 2 つのスレッドで 100 回ずつ行うと `200`。`count++;` だけにすると、データ競合（`count` を同期なしで使いました）で止まる
+3. **ループの変数のアドレスを渡す誤り**：`for (int i = 0; i < 3; i++) pthread_create(&ts[i], NULL, show, &i);` は、スレッドの `*(int *)arg` の行で「なくなった変数 `i` を、ポインタを通して読もうとしました」で止まる
+4. **条件変数**：`while (!ready) pthread_cond_wait(&cv, &m);` で止まったスレッドは「`cv` の pthread_cond_signal を待っている」と見え、`main` の `pthread_cond_signal(&cv);` で起きて `go` を出す
+
+## 影響（段階 3）
+
+- `src/engine/types.js`・`parse.js`・`builtins.js`・`std-typedefs.js`・`std-names.js`：`pthread_t`・`pthread_mutex_t`・`pthread_cond_t`、`<pthread.h>`・`<unistd.h>`・`<stdatomic.h>`、`_Atomic`、`_DEFAULT_SOURCE` の印、関数の型
+- `src/engine/check.js`：`PTHREAD_*_INITIALIZER` の宣言、`usleep` の検査、`<stdatomic.h>` の関数、`pthread_t` と C の mutex の受け渡しの誤り（gcc と同じ文面）、まだ扱わない関数の一覧
+- `src/engine/interpreter.js`：`pthreadCall`・`cAtomicCall`、数とポインタの変換。`threads.js`：文面の C と C++ の違い、`sleep` の待ちの説明。`memory.js`・`show.js`・`src/lib/to-json.js`：数から作ったポインタ、大域の `pthread_t`。`c-debugger.js`：★11 の注意・待ちの説明。`src/lang/c.js`・`cpp.js`：作る所の文言
+- テスト：題材 `tests/cases/28〜32`（gcc・gdb はスレッドごと・TSan）、`tests/race.test.js` に C の 3 件と競合のない 5 本、`tests/threads.test.js` に 11 件、compile-errors 4 本・stricter 3 本・unsupported 6 本、ADR-048 段階 3 例 1〜4（直す前で落ちることを確かめた）、わざと壊す確認（mutation）に 10 通り
+- サンプル（C 版）：mutex で和を足す（`36_pthread_mutex`）・条件変数の生産者と消費者（`37_pthread_cond`）
+- 文書：library.md 日英（数え上げ・Known Limitations）・README 日英・C のマニュアル日英・開発計画・台帳 XR-053

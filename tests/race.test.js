@@ -1,18 +1,18 @@
 /**
- * race.test.js — データ競合（ADR-048 ★2 案 a）を、本物の ThreadSanitizer（g++ -fsanitize=thread）と比べる
+ * race.test.js — データ競合（ADR-048 ★2 案 a）を、本物の ThreadSanitizer（g++・gcc -fsanitize=thread）と比べる
  *
- * C++ では、同期のない読み書きの組（データ競合）は未定義動作なので、エンジンは止めて説明する。
+ * C・C++ では、同期のない読み書きの組（データ競合）は未定義動作なので、エンジンは止めて説明する。
  * TSan が最初に知らせる組（今の読み書きの行と種類、先の読み書きの行と種類、グローバル変数ならその名前）と、
  * エンジンが止めた所が同じことを確かめる。TSan は、たまたま時間が重ならなかった組も「先に起きた」の関係で見つける。
  * エンジンも同じくベクトル時計で見るので、本物の動く順によらず同じ組を知らせる（題材は、どちらのスレッドが先に動いても
- * 同じ組になるものにする）。また、競合のない題材（tests/cpp-cases の 58〜60）は、TSan もエンジンも何も言わないことを確かめる。
+ * 同じ組になるものにする）。また、競合のない題材（tests/cpp-cases の 58〜60 など、段階 3 の C は tests/cases の 28〜32）は、TSan もエンジンも何も言わないことを確かめる。
  * 本物の結果は tests/.cache/ に残る（gcc-oracle.js）。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { runGpp } from './tools/gcc-oracle.js';
+import { runGcc, runGpp } from './tools/gcc-oracle.js';
 import { runC } from '../src/engine/c-debugger.js';
 import { messageToEnglish } from '../src/engine/messages-en.js';
 
@@ -20,21 +20,21 @@ const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const TSAN = { flags: ['-fsanitize=thread'] };
 
 /** TSan の最初の知らせ：{ write, line, prevWrite, prevLine, name }（グローバル変数でなければ name は null） */
-function tsanReport(src) {
-  const r = runGpp(src, '', TSAN);
-  assert.equal(r.compileError, null, `g++ がコンパイルできない：${r.compileError}`);
+function tsanReport(src, lang = 'cpp') {
+  const r = (lang === 'c' ? runGcc : runGpp)(src, '', TSAN);
+  assert.equal(r.compileError, null, `本物がコンパイルできない：${r.compileError}`);
   const block = r.stderr.split('WARNING: ThreadSanitizer: data race')[1]?.split('SUMMARY')[0];
   if (!block) return null;
-  const cur = block.match(/(Read|Write) of size \d+ at \S+ by (?:main )?thread[^\n]*\n\s+#0 [^\n]*main\.cpp:(\d+)/);
-  const prev = block.match(/Previous (read|write) of size \d+ at \S+ by (?:main )?thread[^\n]*\n\s+#0 [^\n]*main\.cpp:(\d+)/);
+  const cur = block.match(/(Read|Write) of size \d+ at \S+ by (?:main )?thread[^\n]*\n\s+#0 [^\n]*main\.cp?p?:(\d+)/);
+  const prev = block.match(/Previous (read|write) of size \d+ at \S+ by (?:main )?thread[^\n]*\n\s+#0 [^\n]*main\.cp?p?:(\d+)/);
   const loc = block.match(/Location is global '([^'<]+)'/);   // スタックの変数は「Location is stack of main thread.」（名前は言わない）
   return { write: cur[1] === 'Write', line: Number(cur[2]), prevWrite: prev[1] === 'write', prevLine: Number(prev[2]), name: loc?.[1] ?? null };
 }
 
 /** エンジンが止めたデータ競合（止まらなければ null） */
-function engineReport(src) {
+function engineReport(src, lang = 'cpp') {
   let err = null;
-  try { runC(src, { lang: 'cpp' }); } catch (e) { err = e; }
+  try { runC(src, { lang }); } catch (e) { err = e; }
   if (!err) return null;
   const c = err.cause ?? err;
   assert.equal(c.kind, 'data-race', `データ競合でない誤り：${err.message}`);
@@ -162,5 +162,99 @@ for (const f of ['58_threads.cpp', '59_mutex_atomic.cpp', '60_threads_sleep_anyo
     const src = readFileSync(join(ROOT, 'tests/cpp-cases', f), 'utf8');
     assert.equal(tsanReport(src), null);
     assert.equal(engineReport(src), null);
+  });
+}
+
+// 段階 3（ADR-048 の追記）：C の pthread も、gcc -fsanitize=thread と同じ所で止める
+const CHEAD = '#include <stdio.h>\n#include <pthread.h>\n';
+const cCases = [
+  ['C：グローバル変数の count++ を 2 つのスレッドで', `${CHEAD}
+int count = 0;
+
+void *work(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 3; i++) {
+        count++;
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t a, b;
+    pthread_create(&a, NULL, work, NULL);
+    pthread_create(&b, NULL, work, NULL);
+    pthread_join(a, NULL);
+    pthread_join(b, NULL);
+    printf("%d\\n", count);
+    return 0;
+}
+`],
+  ['C：ポインタで渡した構造体のフィールド（スタックの変数）', `${CHEAD}
+struct acc {
+    int n;
+};
+
+void *add(void *arg) {
+    struct acc *p = arg;
+    p->n += 1;
+    return NULL;
+}
+
+int main(void) {
+    struct acc a = {0};
+    pthread_t t1, t2;
+    pthread_create(&t1, NULL, add, &a);
+    pthread_create(&t2, NULL, add, &a);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    printf("%d\\n", a.n);
+    return 0;
+}
+`],
+  ['C：片方のスレッドだけが mutex で守る', `${CHEAD}
+int balance = 100;
+pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+
+void *safe(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&m);
+    balance -= 10;
+    pthread_mutex_unlock(&m);
+    return NULL;
+}
+
+void *unsafe(void *arg) {
+    (void)arg;
+    balance += 5;
+    return NULL;
+}
+
+int main(void) {
+    pthread_t a, b;
+    pthread_create(&a, NULL, safe, NULL);
+    pthread_create(&b, NULL, unsafe, NULL);
+    pthread_join(a, NULL);
+    pthread_join(b, NULL);
+    printf("%d\\n", balance);
+    return 0;
+}
+`],
+];
+
+for (const [name, src] of cCases) {
+  test(`ADR-048 段階 3：データ競合を TSan と同じ所で止める：${name}`, () => {
+    const real = tsanReport(src, 'c');
+    assert.ok(real, 'TSan が知らせない');
+    const mine = engineReport(src, 'c');
+    assert.ok(mine, 'エンジンが止まらない');
+    assert.deepEqual({ ...mine, name: real.name === null ? null : mine.name.replace(/[[.].*$/, '') }, real);
+  });
+}
+
+for (const f of ['28_pthread_mutex.c', '29_pthread_cond.c', '30_stdatomic.c', '31_pthread_sleep.c', '32_pthread_broadcast_anyorder.c']) {
+  test(`ADR-048 段階 3：競合のない C の題材は、TSan もエンジンも何も言わない：${f}`, () => {
+    const src = readFileSync(join(ROOT, 'tests/cases', f), 'utf8');
+    assert.equal(tsanReport(src, 'c'), null);
+    assert.equal(engineReport(src, 'c'), null);
   });
 }

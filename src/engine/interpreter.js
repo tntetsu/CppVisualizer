@@ -9,14 +9,14 @@ import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSigna
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
   T, VA_SLOT, smartType, isSmart, isOwningSmart, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
-  isPair, userOrdered, isIter, isRandomIter, isAtomic, isSyncType, isThreadType, isMutexType, isLockType, isDuration,
+  isPair, userOrdered, isIter, isRandomIter, isAtomic, atomicType, isSyncType, isThreadType, isMutexType, isLockType, isDuration,
 } from './types.js';
 import { elemPtr as elemPtrOf, dqLo, dqShift, dqInvalidate, makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
 import { htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
-  ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange, makeMutex,
+  ptrAddr, INT_BLOCK, isIntPtr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange, makeMutex,
   makeCondVar, newSharedState, makeFutureLike, refreshState, detachState,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
@@ -25,6 +25,7 @@ import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } f
 import { stdSort, makeHeap, pushHeap, popHeap } from './stdsort.js';
 import { FlowTrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
 import { Threads } from './threads.js';
+import { pointerText } from './show.js';
 
 // 呼び出しの深さの上限（main を 1 段と数える）。評価器は JS のスタックを使わないので（ADR-016）、上限は記録の時間とメモリで決める。
 // 記録の時間は書き込みの追跡で深さに比例するようにした（ADR-017）。メモリはまだ深さの 2 乗（イベントごとにフレームの数の長さの配列）。
@@ -358,6 +359,195 @@ function* asyncCall(node, env, rt, d, cd) {
   return makeFutureLike('future', s);
 }
 
+// ── C の pthread（ADR-048 段階 3。スケジューラーは段階 1・2 と同じ） ───────────────────
+
+/** pthread_exit：スレッドの関数から抜ける合図（スレッドの本体が受け取って、戻り値にする） */
+class PthreadExit {
+  constructor(value) { this.value = value; }
+}
+
+/** pthread の関数（BUILTIN_SIGS の pthread.h）と sleep・usleep */
+export const PTHREAD_FUNCS = new Set(['pthread_create', 'pthread_join', 'pthread_detach', 'pthread_exit', 'pthread_mutex_init', 'pthread_mutex_destroy',
+  'pthread_mutex_lock', 'pthread_mutex_unlock', 'pthread_mutex_trylock', 'pthread_cond_init', 'pthread_cond_destroy', 'pthread_cond_wait',
+  'pthread_cond_signal', 'pthread_cond_broadcast', 'sleep', 'usleep']);
+
+/** 本物がエラーの番号を返して続くが、POSIX では未定義動作の誤り（★14 案 a：止めて説明する） */
+function pthreadUB(ja, loc, en) {
+  return new CRuntimeError('other', `${ja}（POSIX では未定義動作です。本物はエラーの番号を返して、そのまま続くことがあります）`, loc, en);
+}
+
+/** C の mutex の値（初期化していない・破棄したものは、未定義動作として止める） */
+function cMutex(p, a, loc, op) {
+  const mv = locate(p, T.pthreadMutex, loc).get();
+  const m = mutexOf(mv, a.type === 'UnaryExpression' && a.operator === '&' ? a.argument : { type: 'UnaryExpression', operator: '*', argument: a });
+  if (op !== 'init' && m.uninit) throw new CRuntimeError('other', `初期化していない mutex ${m.name} を ${op} しました（関数の中の pthread_mutex_t は、PTHREAD_MUTEX_INITIALIZER で初期化するか、pthread_mutex_init を呼んでから使います。未定義動作です）`, loc, `use of uninitialized pthread mutex '${m.name}'`);
+  if (op !== 'init' && m.destroyed) throw pthreadUB(`pthread_mutex_destroy で破棄した mutex ${m.name} を ${op} しました`, loc, `use of destroyed pthread mutex '${m.name}'`);
+  return m;
+}
+
+/** C の条件変数の値 */
+function cCond(p, a, loc, op) {
+  const v = locate(p, T.pthreadCond, loc).get();
+  const cv = cvOf(v, a.type === 'UnaryExpression' && a.operator === '&' ? a.argument : { type: 'UnaryExpression', operator: '*', argument: a });
+  if (op !== 'init' && cv.uninit) throw new CRuntimeError('other', `初期化していない条件変数 ${cv.name} を ${op} しました（関数の中の pthread_cond_t は、PTHREAD_COND_INITIALIZER で初期化するか、pthread_cond_init を呼んでから使います。未定義動作です）`, loc, `use of uninitialized pthread condition variable '${cv.name}'`);
+  if (op !== 'init' && cv.destroyed) throw pthreadUB(`pthread_cond_destroy で破棄した条件変数 ${cv.name} を ${op} しました`, loc, `use of destroyed pthread condition variable '${cv.name}'`);
+  return cv;
+}
+
+/** pthread_t の値が指すスレッド（作っていないものは未定義動作） */
+function cThread(v, a, loc, op) {
+  if (!v.th) throw pthreadUB(`${exprLabel(a)} はまだ pthread_create で作っていないスレッドです。${op} できません`, loc, `${op} of an invalid thread ID`);
+  return v.th;
+}
+
+/** pthread の関数と sleep・usleep（評価した引数 args で） */
+function* pthreadCall(name, args, node, rt) {
+  const loc = node.loc;
+  const a = node.arguments;
+  const threads = rt.threads;
+  switch (name) {
+    case 'pthread_create': {
+      const [tp, attr, fv, arg] = args;
+      if (attr !== null) throw new CCompileError('pthread_create の 2 つ目の引数（属性）は、まだ NULL だけが使えます', loc, 'pthread_create with thread attributes is not supported yet');
+      const fn = rt.functions.get(fnTarget(fv, loc).key);
+      if (!fn) throw new CCompileError(`関数 ${fv.name} は宣言だけで、定義（本体）がありません`, loc, `undefined reference to \`${fv.name}'`);
+      const place = isPtr(tp) ? pointerText(tp) : '';
+      // glibc と同じく、スレッドを動かす前に pthread_t へ書く（作ったスレッドがその変数を読んでも、データ競合にならない）
+      const v = threadValue(null, `thread ${threads.nextNum}`);
+      store(tp, T.pthread, v, loc);
+      const th = threads.spawn(function* body(me) {
+        try {
+          me.retval = yield callFunction(fn, [arg], rt, 0, 0, loc);
+        } catch (e) {
+          if (!(e instanceof PthreadExit)) throw e;
+          me.retval = e.value;
+        }
+      }, loc, place.startsWith('&') ? place.slice(1) : null);
+      if (threads.race.on) raceWatch = threads;
+      v.th = th;
+      th.view = v;
+      return 0;
+    }
+    case 'pthread_join': case 'pthread_detach': {
+      const th = cThread(args[0], a[0], loc, name);
+      const who = exprLabel(a[0]);
+      if (th === threads.cur) throw pthreadUB(`${th.name} が、自分自身を ${name} しました`, loc, `${name} of the calling thread`);
+      if (th.joined) throw pthreadUB(`${who}（${th.name}）は、もう pthread_join で待ち終えたスレッドです。${name} は 1 つのスレッドに 1 回だけです`, loc, `${name} of a thread that has already been joined`);
+      if (th.detached) throw pthreadUB(`${who}（${th.name}）は pthread_detach で切り離したスレッドです。${name === 'pthread_join' ? '切り離したスレッドは待てません' : 'もう切り離してあります'}`, loc, `${name} of a detached thread`);
+      if (name === 'pthread_detach') {
+        threads.detach(th);
+        th.view.state = 'detached';
+        noteHeapWrite();
+        return 0;
+      }
+      yield* threads.join(th, loc);
+      th.joined = true;
+      th.view.state = 'joined';
+      noteHeapWrite();
+      if (args[1] !== null) store(args[1], ptr(T.void), th.retval === undefined ? UNINIT : th.retval, loc);
+      return 0;
+    }
+    case 'pthread_exit':
+      if (threads.cur === threads.main) throw new CCompileError('main の中の pthread_exit（ほかのスレッドの終わりを待ってから終わる）は、まだ対応していません（pthread_join で待ってから return します）', loc, 'pthread_exit in main is not supported yet');
+      throw new PthreadExit(args[0]);
+    case 'pthread_mutex_init': case 'pthread_mutex_destroy': {
+      if (name === 'pthread_mutex_init' && args[1] !== null) throw new CCompileError('pthread_mutex_init の 2 つ目の引数（属性）は、まだ NULL だけが使えます', loc, 'pthread_mutex_init with attributes is not supported yet');
+      const m = cMutex(args[0], a[0], loc, name === 'pthread_mutex_init' ? 'init' : 'pthread_mutex_destroy');
+      if (m.owner) throw pthreadUB(`${m.owner.name} が lock している mutex ${m.name} を ${name} しました（unlock してからにします）`, loc, `${name} of a locked pthread mutex '${m.name}'`);
+      m.uninit = false;
+      m.destroyed = name === 'pthread_mutex_destroy';
+      return 0;
+    }
+    case 'pthread_mutex_lock': {
+      const m = cMutex(args[0], a[0], loc, name);
+      yield* threads.lock(m, loc);
+      syncMutexView(m);
+      return 0;
+    }
+    case 'pthread_mutex_unlock': {
+      const m = cMutex(args[0], a[0], loc, name);
+      threads.unlock(m, loc);
+      syncMutexView(m);
+      return 0;
+    }
+    case 'pthread_mutex_trylock': {
+      const m = cMutex(args[0], a[0], loc, name);
+      if (m.owner === threads.cur) return 16;   // 自分で持っていても EBUSY（POSIX が決めている。C++ の try_lock と違う）
+      const ok = threads.tryLock(m, loc);
+      syncMutexView(m);
+      return ok ? 0 : 16;   // EBUSY
+    }
+    case 'pthread_cond_init': case 'pthread_cond_destroy': {
+      if (name === 'pthread_cond_init' && args[1] !== null) throw new CCompileError('pthread_cond_init の 2 つ目の引数（属性）は、まだ NULL だけが使えます', loc, 'pthread_cond_init with attributes is not supported yet');
+      const cv = cCond(args[0], a[0], loc, name === 'pthread_cond_init' ? 'init' : 'pthread_cond_destroy');
+      if (cv.waiters.length) throw pthreadUB(`${cv.waiters.map(x => x.name).join('・')} が待っている条件変数 ${cv.name} を ${name} しました`, loc, `${name} of a pthread condition variable with waiters`);
+      cv.uninit = false;
+      cv.destroyed = name === 'pthread_cond_destroy';
+      return 0;
+    }
+    case 'pthread_cond_wait': {
+      const cv = cCond(args[0], a[0], loc, name);
+      const m = cMutex(args[1], a[1], loc, name);
+      if (m.owner !== threads.cur) {
+        throw new CRuntimeError('other', `${threads.cur.name} が lock していない mutex ${m.name} で pthread_cond_wait を呼びました（pthread_cond_wait の前に pthread_mutex_lock で lock します。未定義動作です）`, loc,
+          `pthread_cond_wait with pthread mutex '${m.name}' not owned by the current thread`);
+      }
+      yield* threads.cvWait(cv, m, loc, () => syncMutexView(m));
+      syncMutexView(m);
+      return 0;
+    }
+    case 'pthread_cond_signal': case 'pthread_cond_broadcast':
+      threads.notify(cCond(args[0], a[0], loc, name), name === 'pthread_cond_broadcast');
+      return 0;
+    case 'sleep': {
+      const sec = Number(args[0]);
+      yield* threads.sleep(sec * 1000, loc, `sleep ${sec} s`);
+      return 0;
+    }
+    case 'usleep': {
+      const us = Number(args[0]);
+      yield* threads.sleep(us / 1000, loc, `usleep ${us} us`);
+      return 0;
+    }
+  }
+  throw new Error(`pthreadCall：${name}`);
+}
+
+/** C の atomic_load(&n)・atomic_fetch_add(&n, 1) など（★13 案 a）：ひとまとまりの読み書き（同期として扱う） */
+function* cAtomicCall(node, env, rt, d, cd) {
+  const name = node.cAtomic;
+  const [pa, va] = node.arguments;
+  const p = yield rv(pa, env, rt, d, cd);
+  const to = p?.to;
+  const at = to && isAtomic(to) ? to : atomicType(to ?? T.int);
+  const v = va ? convert((yield rv(va, env, rt, d, cd)), decay(va.ctype), at.of, va.loc) : undefined;
+  if (p === null || p === UNINIT) locate(p, at.of, node.loc);   // ヌル・値を入れていないポインタ：同じ説明で止める
+  const loc = node.loc;
+  const pp = isAtomic(to) ? p : makePtr(p.base, p.offset, to);
+  // ふつうの int を指すポインタ（gcc の総称の関数と同じく使える）：ひとまとまりの操作なので、ふつうの読み書きとして数えない
+  const watch = raceWatch;
+  if (!isAtomic(to)) raceWatch = null;
+  try {
+    return cAtomicOp(name, pp, to, at, v, loc, rt);
+  } finally {
+    raceWatch = watch;
+  }
+}
+
+function cAtomicOp(name, pp, to, at, v, loc, rt) {
+  switch (name) {
+    case 'atomic_load': return atomicLoad(pp, to, loc, rt);
+    case 'atomic_store': case 'atomic_init': atomicStore(pp, to, v, loc, rt); return undefined;
+    case 'atomic_exchange': { const old = atomicLoad(pp, to, loc, rt); atomicStore(pp, to, v, loc, rt); return old; }
+    default: {
+      const op = { atomic_fetch_add: '+', atomic_fetch_sub: '-', atomic_fetch_and: '&', atomic_fetch_or: '|', atomic_fetch_xor: '^' }[name];
+      const old = atomicLoad(pp, to, loc, rt);
+      atomicStore(pp, to, atomicArith(op, old, v, at, loc), loc, rt);
+      return old;
+    }
+  }
+}
+
 /** std::thread・std::async の呼ぶ関数と引数を求める（引数は写す。参照の引数は std::ref の先） */
 function* prepareTask(info, env, rt, d, cd) {
   const { fn, args, callable: c } = info;
@@ -409,8 +599,8 @@ function* syncDecl(decl, env, rt, d, cd, fill) {
       }
       v = a ? (yield spawnThread(a, decl, env, rt, d, cd, name)) : threadValue(null, 'no thread');
       break;
-    case 'mutex': v = makeMutex(name); break;
-    case 'condvar': v = makeCondVar(name); cvOf(v, decl.id); break;   // 段階 2
+    case 'mutex': v = makeMutex(name); if (decl.pthreadUninit) v.m.uninit = true; break;   // C の関数の中の、初期化子のない pthread_mutex_t（段階 3）
+    case 'condvar': v = makeCondVar(name); cvOf(v, decl.id); if (decl.pthreadUninit) v.cv.uninit = true; break;   // 段階 2
     case 'promise': v = makeFutureLike('promise', newSharedState()); break;
     case 'future':   // future<int> f = async(g);・auto f = p.get_future();・future<int> f;（空）
       v = decl.syncAdopt ? (yield rv(decl.syncAdopt, env, rt, d, cd)) : makeFutureLike('future', null);
@@ -679,6 +869,8 @@ export function convert(v, from, to, loc) {
   if (isVoid(to)) return undefined;
   if (to === T.bool) return truthy(v, loc);
   if (isInteger(to)) {
+    if (isIntPtr(v)) return wrapInt(v.offset, to);   // (intptr_t)p：数から作ったポインタは、元の数に戻る（ADR-048 段階 3）
+    if (v === null && isPointer(from) && to.size === 8) return wrapInt(0, to);   // (intptr_t)NULL・(void *)(intptr_t)0 を戻したもの
     if (v === null || isPtr(v)) {
       throw new CRuntimeError('unsupported', 'ポインタを整数に変換することは、まだ対応していません', loc, 'conversion from pointer to integer is not supported');
     }
@@ -706,7 +898,9 @@ export function convert(v, from, to, loc) {
     if (isFnValue(v)) return v;   // 関数へのポインタ
     if (isPtr(v)) return v.to === to.to ? v : makePtr(v.base, v.offset, to.to);
     if (numeric(v) == 0) return null;   // 0 はヌルポインタ（0n も）
-    throw new CRuntimeError('unsupported', '整数をポインタに変換することは、まだ対応していません', loc, 'conversion from integer to pointer is not supported');
+    // (void *)(intptr_t)1（pthread の引数・戻り値に数を入れる書き方。ADR-048 段階 3）：指す先のない、数を持ったポインタ
+    if (isInteger(from) && from.size === 8) return makePtr(INT_BLOCK, Number(BigInt.asUintN(64, BigInt(numeric(v)))), to.to);
+    throw new CRuntimeError('unsupported', '整数をポインタに変換することは、まだ対応していません（intptr_t を通すと、数をポインタに入れて、あとで取り出せます）', loc, 'conversion from integer to pointer is not supported');
   }
   return v;
 }
@@ -4384,6 +4578,7 @@ function* call(node, env, rt, d, cd) {
   if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
   if (node.smartMethod) return (yield smartCall(node, env, rt, d, cd));   // ADR-046
   if (node.syncMethod) return (yield syncCall(node, env, rt, d, cd));   // ADR-048
+  if (node.cAtomic) return (yield cAtomicCall(node, env, rt, d, cd));   // C の <stdatomic.h>（ADR-048 段階 3）
   if (node.adapterMethod) return (yield adapterCall(node, env, rt, d, cd));   // ADR-034
   if (node.method) return (yield methodCallRt(node, env, rt, d, cd));
   if (node.stringMethod) return (yield stringCall(node, env, rt, d, cd));
@@ -4417,6 +4612,7 @@ function* call(node, env, rt, d, cd) {
   }
   if (closureValue) return (yield callClosure(closureValue, args, rt, d, cd, node.loc, node));
   if (builtin === 'qsort' || builtin === 'bsearch') return (yield librarySearch(builtin, args, node, rt, d, cd));
+  if (PTHREAD_FUNCS.has(builtin)) return (yield pthreadCall(builtin, args, node, rt));   // C の pthread（ADR-048 段階 3）
   if (builtin) {
     const ctx = {
       rt, loc: node.loc, node, argTypes,

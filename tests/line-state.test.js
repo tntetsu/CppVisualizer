@@ -46,7 +46,7 @@ for (const f of [...files, ...cppFiles]) {
     assert.equal(expected.error, null);
     const src = readFileSync(join(ROOT, f), 'utf8');
     const { trace } = runC(src, { maxSteps: 2_000_000, stdin: stdinOf(f), lang: isCpp(f) ? 'cpp' : 'c' });
-    if (!/#include <(thread|future|condition_variable)>/.test(src)) {
+    if (!/#include <(thread|future|condition_variable|pthread\.h)>/.test(src)) {
       assert.deepEqual(stateChanges(trace), expected.changes);
       return;
     }

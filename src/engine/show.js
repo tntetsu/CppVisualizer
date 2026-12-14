@@ -19,6 +19,7 @@ export function charLiteral(code) {
  */
 export function pointerText(p) {
   const t = pointee(p);
+  if (t.intAddr !== undefined) return `0x${t.intAddr.toString(16)}`;   // 数から作ったポインタ（(void *)(intptr_t)1。ADR-048 段階 3）
   if (t.target === null && t.variable === undefined) return `→${t.path}`;   // std::string の中の文字
   if (t.variable !== undefined) return `&${t.variable}${t.path}`;
   const name = p.base.__c.name;

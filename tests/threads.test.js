@@ -269,3 +269,121 @@ test('段階 2：async のタスク・set_value の書き込みは、get のあ�
   const r = run2('int x = 0;\nint y = 0;\nint main() {\n    auto f = async([] { x = 5; });\n    f.get();\n    cout << x << endl;\n    promise<void> p;\n    auto g = p.get_future();\n    thread t([&p] { y = 7; p.set_value(); });\n    g.get();\n    cout << y << endl;\n    t.join();\n    return 0;\n}\n');
   assert.equal(out(r), '5\n7\n');
 });
+
+// ── 段階 3（ADR-048 の追記）：C の pthread・<unistd.h> の sleep・usleep・<stdatomic.h> ──
+const HC = '#include <stdio.h>\n#include <stdint.h>\n#include <pthread.h>\n';
+const runC3 = (body, opts = {}) => runC(HC + body, { lang: 'c', ...opts });
+function failC(body) {
+  try { runC3(body); } catch (e) { const c = e.cause ?? e; return { message: c.message, english: c.english, kind: c.kind, line: c.loc?.line ?? c.line, unsupported: !!(c.unsupported ?? e.unsupported), stdout: e.stdout ? Buffer.from(e.stdout).toString() : '' }; }
+  assert.fail('エラーにならなかった');
+}
+const W = 'void *work(void *arg) { return arg; }\n';
+const cLiteral = (v) => makeValueModel('NULL').literal(v);
+
+test('段階 3 ★14：detach したスレッドの join・2 回目の join・自分自身の join は、未定義動作として止める（glibc は番号を返して続く）', () => {
+  let e = failC(`${W}int main(void) {\n    pthread_t t;\n    pthread_create(&t, NULL, work, NULL);\n    pthread_detach(t);\n    pthread_join(t, NULL);\n    return 0;\n}\n`);
+  assert.equal(e.line, 9);
+  assert.match(e.message, /t（thread 1 \(t\)）は pthread_detach で切り離したスレッドです。切り離したスレッドは待てません（POSIX では未定義動作です/);
+  assert.equal(e.english, 'pthread_join of a detached thread');
+  e = failC(`${W}int main(void) {\n    pthread_t t;\n    pthread_create(&t, NULL, work, NULL);\n    pthread_join(t, NULL);\n    pthread_detach(t);\n    return 0;\n}\n`);
+  assert.match(e.message, /もう pthread_join で待ち終えたスレッドです。pthread_detach は 1 つのスレッドに 1 回だけです/);
+  e = failC(`${W}int main(void) {\n    pthread_t t;\n    pthread_create(&t, NULL, work, NULL);\n    pthread_detach(t);\n    pthread_detach(t);\n    return 0;\n}\n`);
+  assert.match(e.message, /もう切り離してあります/);
+  e = failC('pthread_t self;\nvoid *me(void *arg) {\n    pthread_join(self, NULL);\n    return arg;\n}\nint main(void) {\n    pthread_create(&self, NULL, me, NULL);\n    pthread_join(self, NULL);\n    return 0;\n}\n');
+  assert.match(e.message, /thread 1 \(self\) が、自分自身を pthread_join しました/);
+  e = failC('pthread_t g;\nint main(void) {\n    pthread_join(g, NULL);\n    return 0;\n}\n');
+  assert.match(e.message, /g はまだ pthread_create で作っていないスレッドです/);
+});
+
+test('段階 3 ★14：持っていない mutex の unlock・lock したままの destroy・破棄した mutex と条件変数の使用は、未定義動作として止める', () => {
+  let e = failC('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\nint main(void) {\n    pthread_mutex_unlock(&m);\n    return 0;\n}\n');
+  assert.match(e.message, /lock していない mutex m を unlock しました/);
+  assert.equal(e.english, "unlock of pthread mutex 'm' not owned by the current thread");
+  e = failC('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\nint main(void) {\n    pthread_mutex_lock(&m);\n    pthread_mutex_destroy(&m);\n    return 0;\n}\n');
+  assert.match(e.message, /main が lock している mutex m を pthread_mutex_destroy しました/);
+  e = failC('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\nint main(void) {\n    pthread_mutex_destroy(&m);\n    pthread_mutex_lock(&m);\n    return 0;\n}\n');
+  assert.match(e.message, /pthread_mutex_destroy で破棄した mutex m を pthread_mutex_lock しました/);
+  e = failC('pthread_cond_t cv = PTHREAD_COND_INITIALIZER;\nint main(void) {\n    pthread_cond_destroy(&cv);\n    pthread_cond_signal(&cv);\n    return 0;\n}\n');
+  assert.match(e.message, /pthread_cond_destroy で破棄した条件変数 cv を pthread_cond_signal しました/);
+  e = failC('#include <unistd.h>\npthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\npthread_cond_t cv = PTHREAD_COND_INITIALIZER;\nvoid *w(void *arg) {\n    pthread_mutex_lock(&m);\n    pthread_cond_wait(&cv, &m);\n    pthread_mutex_unlock(&m);\n    return arg;\n}\nint main(void) {\n    pthread_t t;\n    pthread_create(&t, NULL, w, NULL);\n    sleep(0);\n    pthread_cond_destroy(&cv);\n    return 0;\n}\n');
+  assert.match(e.message, /thread 1 \(t\) が待っている条件変数 cv を pthread_cond_destroy しました/);
+});
+
+test('段階 3：関数の中で初期化しない mutex・条件変数は、pthread_mutex_init・pthread_cond_init の前には使えない（未定義動作）', () => {
+  let e = failC('int main(void) {\n    pthread_mutex_t m;\n    pthread_mutex_lock(&m);\n    return 0;\n}\n');
+  assert.match(e.message, /初期化していない mutex m を pthread_mutex_lock しました/);
+  e = failC('int main(void) {\n    pthread_cond_t cv;\n    pthread_cond_signal(&cv);\n    return 0;\n}\n');
+  assert.match(e.message, /初期化していない条件変数 cv を pthread_cond_signal しました/);
+  const r = runC3('int main(void) {\n    pthread_mutex_t m;\n    pthread_cond_t cv;\n    pthread_mutex_init(&m, NULL);\n    pthread_cond_init(&cv, NULL);\n    pthread_mutex_lock(&m);\n    pthread_cond_signal(&cv);\n    pthread_mutex_unlock(&m);\n    printf("ok\\n");\n    return 0;\n}\n');
+  assert.equal(out(r), 'ok\n');
+});
+
+test('段階 3：自分で持っている mutex の pthread_mutex_trylock は EBUSY（POSIX が決めている）。もう一度の lock は未定義動作', () => {
+  const r = runC3('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\nint main(void) {\n    pthread_mutex_lock(&m);\n    printf("%d\\n", pthread_mutex_trylock(&m));\n    return 0;\n}\n');
+  assert.equal(out(r), '16\n');
+  const e = failC('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\nint main(void) {\n    pthread_mutex_lock(&m);\n    pthread_mutex_lock(&m);\n    return 0;\n}\n');
+  assert.match(e.message, /自分で lock している mutex m を、もう一度 lock しました（pthread_mutex_t は同じスレッドが 2 回 lock できません/);
+  assert.equal(e.english, "pthread mutex 'm' locked twice by the same thread (resource deadlock would occur)");
+});
+
+test('段階 3：lock していない mutex での pthread_cond_wait は未定義動作。誰も起こさない pthread_cond_wait はデッドロックとして説明する', () => {
+  let e = failC('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\npthread_cond_t cv = PTHREAD_COND_INITIALIZER;\nint main(void) {\n    pthread_cond_wait(&cv, &m);\n    return 0;\n}\n');
+  assert.match(e.message, /main が lock していない mutex m で pthread_cond_wait を呼びました/);
+  e = failC('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\npthread_cond_t cv = PTHREAD_COND_INITIALIZER;\nvoid *w(void *arg) {\n    pthread_mutex_lock(&m);\n    pthread_cond_wait(&cv, &m);\n    return arg;\n}\nint main(void) {\n    pthread_t t;\n    pthread_create(&t, NULL, w, NULL);\n    pthread_join(t, NULL);\n    return 0;\n}\n');
+  assert.equal(e.kind, 'deadlock');
+  assert.match(e.message, /thread 1 \(t\) は cv の pthread_cond_signal を待っています/);
+  assert.match(e.english, /thread 1 \(t\) is waiting for signal cv/);
+});
+
+test('段階 3 ★11：join しないまま main が終わると、途中で止まったスレッドと、終わったが片付けていないスレッドを知らせる', () => {
+  const src = '#include <unistd.h>\nvoid *slow(void *arg) {\n    sleep(1);\n    return arg;\n}\nvoid *fast(void *arg) {\n    return arg;\n}\nint main(void) {\n    pthread_t a, b, c;\n    pthread_create(&a, NULL, slow, NULL);\n    pthread_create(&b, NULL, fast, NULL);\n    pthread_create(&c, NULL, fast, NULL);\n    pthread_detach(c);\n    sleep(0);\n    return 0;\n}\n';
+  const warn = (lang) => runC3(src, { noticeLang: lang }).consoleLogs.filter(l => l.level === 'warn').map(l => l.text);
+  assert.deepEqual(warn('ja'), [
+    '⚠ スレッド thread 1 (a) は、pthread_join で待たないまま main が終わったので、途中で止まりました（最後まで動かすには pthread_join で待ちます）',
+    '⚠ スレッド thread 2 (b) は終わりましたが、pthread_join も pthread_detach もしていません（スレッドの後片付けがされません。pthread_join で待つか、待たないなら pthread_detach します）',
+  ]);
+  assert.deepEqual(warn('en'), [
+    'warning: thread thread 1 (a) stopped in the middle because main returned without pthread_join',
+    'warning: thread thread 2 (b) finished but was neither joined nor detached (its resources are not released)',
+  ]);
+});
+
+test('段階 3：値の見せ方（pthread_t は thread 1・(joined)、mutex は持ち主、条件変数は待っているスレッド、数から作ったポインタは 0x…）', () => {
+  const r = runC3('pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;\npthread_cond_t cv = PTHREAD_COND_INITIALIZER;\nint main(void) {\n    pthread_t ts[2];\n    void *p = (void *)(intptr_t)42;\n    pthread_create(&ts[0], NULL, work0, NULL);\n    pthread_create(&ts[1], NULL, work0, NULL);\n    pthread_join(ts[0], NULL);\n    pthread_mutex_lock(&m);\n    pthread_mutex_unlock(&m);\n    pthread_join(ts[1], NULL);\n    return (int)(intptr_t)p - 42;\n}\n'.replace('int main', 'void *work0(void *arg) { return arg; }\nint main'));
+  const ev = r.trace.find(x => x.loc?.line === 14);   // pthread_mutex_unlock の行（unlock の前）
+  const ts = varOf(ev, 'ts');
+  assert.deepEqual([cLiteral(ts[0]), cLiteral(ts[1])], ['(joined)', 'thread 2']);
+  assert.equal(cLiteral(varOf(ev, 'm')), 'locked (main)');
+  assert.equal(cLiteral(varOf(ev, 'cv')), 'no waiters');
+  assert.equal(cLiteral(varOf(ev, 'p')), '0x2a');
+  assert.deepEqual(r.trace.at(-1).flows.map(f => f.name), ['main', 'thread 1 (ts[0])', 'thread 2 (ts[1])']);
+  assert.equal(r.exitCode, 0);
+});
+
+test('段階 3：数から作ったポインタの指す先を使うと、未定義動作として止める', () => {
+  const e = failC('int main(void) {\n    int *p = (int *)(intptr_t)8;\n    return *p;\n}\n');
+  assert.match(e.message, /数から作ったアドレスの先を読もうとしました/);
+  const e2 = failC('int main(void) {\n    int n = 8;\n    void *p = (void *)n;\n    return p != NULL;\n}\n');
+  assert.match(e2.message, /intptr_t を通すと、数をポインタに入れて、あとで取り出せます/);
+});
+
+test('段階 3：属性（NULL でない 2 つ目の引数）と main の中の pthread_exit は、まだ対応していない', () => {
+  const x = 'int attr;\n';
+  for (const call of ['pthread_t t;\n    pthread_create(&t, &attr, work, NULL);', 'pthread_mutex_t m;\n    pthread_mutex_init(&m, &attr);', 'pthread_cond_t c;\n    pthread_cond_init(&c, &attr);']) {
+    const e = failC(`${W}${x}int main(void) {\n    ${call}\n    return 0;\n}\n`);
+    assert.ok(e.unsupported, e.message);
+    assert.match(e.message, /2 つ目の引数（属性）は、まだ NULL だけが使えます/);
+  }
+});
+
+test('段階 3 ★12：sleep・usleep は仮の時計で待つ（短いほうが先に起きる）。待っている間の流れの説明', () => {
+  const r = runC('#define _DEFAULT_SOURCE\n#include <stdio.h>\n#include <unistd.h>\n#include <pthread.h>\nvoid *a(void *arg) {\n    sleep(1);\n    printf("a\\n");\n    return arg;\n}\nvoid *b(void *arg) {\n    usleep(500);\n    printf("b\\n");\n    usleep(2000000);\n    printf("c\\n");\n    return arg;\n}\nint main(void) {\n    pthread_t x, y;\n    pthread_create(&x, NULL, a, NULL);\n    pthread_create(&y, NULL, b, NULL);\n    pthread_join(x, NULL);\n    pthread_join(y, NULL);\n    return 0;\n}\n', { lang: 'c' });
+  assert.equal(out(r), 'b\na\nc\n');
+  const waits = new Set(r.trace.flatMap(e => e.flows ?? []).map(f => f.wait).filter(Boolean));
+  assert.ok(waits.has('sleep 1 s') && waits.has('usleep 2000000 us'), [...waits].join(' / '));
+});
+
+test('段階 3 ★13：<stdatomic.h> の関数は、ふつうの int を指すポインタにも使え、データ競合にならない', () => {
+  const r = runC('#include <stdio.h>\n#include <stdatomic.h>\n#include <pthread.h>\nint n;\nvoid *w(void *arg) {\n    for (int i = 0; i < 5; i++) {\n        atomic_fetch_add(&n, 2);\n    }\n    atomic_fetch_or(&n, 1);\n    return arg;\n}\nint main(void) {\n    pthread_t a, b;\n    pthread_create(&a, NULL, w, NULL);\n    pthread_create(&b, NULL, w, NULL);\n    pthread_join(a, NULL);\n    pthread_join(b, NULL);\n    printf("%d %d %d\\n", atomic_load(&n), atomic_fetch_and(&n, 6), atomic_fetch_xor(&n, 1));\n    return 0;\n}\n', { lang: 'c' });
+  assert.equal(out(r), '21 21 4\n');
+});

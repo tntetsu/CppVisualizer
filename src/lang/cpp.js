@@ -35,6 +35,11 @@ export function createCppProfile(samples, opts = {}) {
       ja: { label: '入力（cin で読みます。空白や改行で区切ります）', placeholder: '例：\n3\n10 20 30' },
       en: { label: 'Input (read with cin; separate values with spaces or new lines)', placeholder: 'e.g.\n3\n10 20 30' },
     },
+    // スレッド（ADR-048）：作る所の言葉は std::thread（C 版は pthread_create）
+    messages: {
+      ja: { ...c.messages.ja, 'memoryview-flow-not-started': '{line} 行目で std::thread を作り、まだ動いていない' },
+      en: { ...c.messages.en, 'memoryview-flow-not-started': 'std::thread created at line {line}, not running yet' },
+    },
     syntaxTokens: c.syntaxTokens.map(t => (t.cls === 'tok-keyword' && !t.re.source.startsWith('(#')
       ? { cls: 'tok-keyword', re: new RegExp(`\\b(${CPP_KEYWORDS})\\b`, 'g') } : t)),
   };

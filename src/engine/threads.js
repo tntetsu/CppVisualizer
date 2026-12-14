@@ -58,6 +58,9 @@ export class Threads {
     this.nextNum = 1;
     /** 2 つ目のスレッドを作ったら true（記録に流れを足した） */
     this.flowsOn = false;
+    /** mutex の型の書き方（C の pthread は段階 3。ADR-048 の追記） */
+    this.mx = rt.ast?.lang === 'c' ? 'pthread_mutex_t' : 'std::mutex';
+    this.mxEn = rt.ast?.lang === 'c' ? 'pthread mutex' : 'std::mutex';
     /** データ競合（★2 案 a） */
     this.race = new RaceDetector((r) => {
       rt.recorder.noteRace?.(r);
@@ -205,10 +208,10 @@ export class Threads {
   }
 
   /** std::this_thread::sleep_for：仮の時計で眠る（ミリ秒。ほかのスレッドが動ける） */
-  *sleep(ms, loc) {
+  *sleep(ms, loc, label = `sleep_for ${ms} ms`) {
     const timer = { when: this.now + Math.max(ms, 0), seq: this.seq++, th: this.cur };
     this.timers.push(timer);
-    yield* this.#block(`sleep_for ${ms} ms`, loc, () => { this.timers = this.timers.filter(x => x !== timer); });
+    yield* this.#block(label, loc, () => { this.timers = this.timers.filter(x => x !== timer); });
   }
 
   /**
@@ -218,8 +221,8 @@ export class Threads {
   *lock(m, loc) {
     const me = this.cur;
     if (m.owner === me) {
-      throw new CRuntimeError('other', `${me.name} が、自分で lock している mutex ${m.name} を、もう一度 lock しました（std::mutex は同じスレッドが 2 回 lock できません。未定義動作で、本物では止まったまま返らないことがあります）`, loc,
-        `std::mutex '${m.name}' locked twice by the same thread (resource deadlock would occur)`);
+      throw new CRuntimeError('other', `${me.name} が、自分で lock している mutex ${m.name} を、もう一度 lock しました（${this.mx} は同じスレッドが 2 回 lock できません。未定義動作で、本物では止まったまま返らないことがあります）`, loc,
+        `${this.mxEn} '${m.name}' locked twice by the same thread (resource deadlock would occur)`);
     }
     if (m.owner === null) m.owner = me;
     else {
@@ -233,8 +236,8 @@ export class Threads {
   tryLock(m, loc) {
     const me = this.cur;
     if (m.owner === me) {
-      throw new CRuntimeError('other', `${me.name} が、自分で lock している mutex ${m.name} に try_lock を使いました（std::mutex では未定義動作です）`, loc,
-        `std::mutex '${m.name}' try_lock by the thread that owns it`);
+      throw new CRuntimeError('other', `${me.name} が、自分で lock している mutex ${m.name} に ${this.mx === 'std::mutex' ? 'try_lock' : 'pthread_mutex_trylock'} を使いました（${this.mx} では未定義動作です）`, loc,
+        `${this.mxEn} '${m.name}' try_lock by the thread that owns it`);
     }
     if (m.owner !== null) return false;
     m.owner = me;
@@ -249,7 +252,7 @@ export class Threads {
       throw new CRuntimeError('other', m.owner === null
         ? `lock していない mutex ${m.name} を unlock しました（未定義動作です）`
         : `${me.name} が、${m.owner.name} の lock している mutex ${m.name} を unlock しました（unlock できるのは lock したスレッドだけです。未定義動作です）`, loc,
-      `unlock of std::mutex '${m.name}' not owned by the current thread`);
+      `unlock of ${this.mxEn} '${m.name}' not owned by the current thread`);
     }
     this.race.release(me, m);
     const next = m.waiters.shift();
@@ -269,7 +272,7 @@ export class Threads {
     onUnlock?.();   // 手放した mutex の見え方を直す（呼ぶ側の値）
     cv.waiters.push(me);
     cv.onChange?.();
-    yield* this.#block(`notify ${cv.name}`, loc, () => { cv.waiters = cv.waiters.filter(x => x !== me); cv.onChange?.(); });
+    yield* this.#block(`${this.mx === 'std::mutex' ? 'notify' : 'signal'} ${cv.name}`, loc, () => { cv.waiters = cv.waiters.filter(x => x !== me); cv.onChange?.(); });
     yield* this.lock(m, loc);
   }
 

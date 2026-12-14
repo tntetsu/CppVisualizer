@@ -792,7 +792,7 @@
     "signal.h": "unsupported",
     "stdalign.h": "unsupported",
     "stdarg.h": "supported",
-    "stdatomic.h": "unsupported",
+    "stdatomic.h": "supported",
     "stdbool.h": "supported",
     "stddef.h": "supported",
     "stdint.h": "supported",
@@ -1018,6 +1018,19 @@
     "stdarg.h": {
      "supported": [],
      "unsupported": [],
+     "undeclared": [],
+     "internal-error": []
+    },
+    "stdatomic.h": {
+     "supported": [],
+     "unsupported": [
+      "atomic_flag_clear",
+      "atomic_flag_clear_explicit",
+      "atomic_flag_test_and_set",
+      "atomic_flag_test_and_set_explicit",
+      "atomic_signal_fence",
+      "atomic_thread_fence"
+     ],
      "undeclared": [],
      "internal-error": []
     },

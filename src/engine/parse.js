@@ -53,12 +53,25 @@ const HEADER_MACROS = {
     ULONG_MAX: '18446744073709551615UL',
   },
   'stdint.h': STDINT_MACROS,   // ADR-041
+  'pthread.h': { NULL: '((void *)0)' },   // スレッドの段階 3（ADR-048 の追記）：glibc の <pthread.h>・<unistd.h> は NULL も定める
+  'unistd.h': { NULL: '((void *)0)' },
   'math.h': { M_PI: '3.14159265358979323846', M_E: '2.7182818284590452354', INFINITY: '(1.0 / 0.0)', NAN: '(0.0 / 0.0)' },
 };
 /** 対応している標準のヘッダー */
 /** #include <stdarg.h>（C++ は <cstdarg> も）の行（ADR-031・ADR-032。structure.js も使う） */
 export const STDARG_INCLUDE = /^[ \t]*#[ \t]*include[ \t]*<(?:stdarg\.h|cstdarg)>/m;
-export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h', 'stdarg.h', 'stdint.h']);   // stdint.h（ADR-041）
+export const KNOWN_HEADERS = new Set(['stdio.h', 'stdlib.h', 'string.h', 'stdbool.h', 'math.h', 'limits.h', 'stddef.h', 'ctype.h', 'time.h', 'stdarg.h', 'stdint.h',   // stdint.h（ADR-041）
+  'pthread.h', 'unistd.h', 'stdatomic.h']);   // スレッドの段階 3（ADR-048 の追記。C だけ）
+/** C の <pthread.h> の型（ADR-048 段階 3） */
+const PTHREAD_TYPES = { pthread_t: T.pthread, pthread_mutex_t: T.pthreadMutex, pthread_cond_t: T.pthreadCond };
+/** C の <stdatomic.h> の型の別名（ADR-048 段階 3 ★13。C++ の atomic<T> と同じ整数と bool） */
+const STDATOMIC_TYPES = { atomic_bool: T.bool, atomic_char: T.char, atomic_schar: T.schar, atomic_uchar: T.uchar, atomic_short: T.short, atomic_ushort: T.ushort,
+  atomic_int: T.int, atomic_uint: T.uint, atomic_long: T.long, atomic_ulong: T.ulong, atomic_llong: T.llong, atomic_ullong: T.ullong };
+/**
+ * glibc の機能の印（features.h は最初の #include で 1 回だけ読む）：これらのどれかを最初の #include より前に #define したときだけ、
+ * -std=c17 でも usleep などの POSIX・BSD の関数が宣言される（gcc 13 で確かめた。ADR-048 段階 3 ★12）
+ */
+const FEATURE_MACROS = ['_DEFAULT_SOURCE', '_GNU_SOURCE', '_BSD_SOURCE', '_XOPEN_SOURCE'];
 /**
  * C++ で対応しているヘッダー（ADR-009）。C のヘッダーの C++ の名前（<cstdio>）は、C のヘッダーと同じ関数・マクロにする。
  * C++ では NULL は 0（void * から別のポインタへは、暗黙に変換できないので）
@@ -282,9 +295,13 @@ class Ctx {
     const [plain, std] = headerTypedefs(this.lang, header);
     for (const n of plain) if (!this.typedefs.has(n)) this.typedefs.set(n, STD_TYPEDEF_TYPES.get(n));
     for (const n of std) this.stdTypedefs.set(n, STD_TYPEDEF_TYPES.get(n));
+    // スレッドの段階 3（ADR-048）：structure.js の文の形の読み直しも、この名前を型として読む
+    if (this.lang === 'c' && header === 'pthread.h') for (const [k, t] of Object.entries(PTHREAD_TYPES)) this.typedefs.set(k, t);
+    if (this.lang === 'c' && header === 'stdatomic.h') for (const [k, t] of Object.entries(STDATOMIC_TYPES)) this.typedefs.set(k, atomicType(t));
   }
 
   include(header) {
+    if (this.posixFeatures === undefined) this.posixFeatures = FEATURE_MACROS.some(m => this.macros.has(m));   // 最初の #include（ADR-048 段階 3 ★12）
     this.includes.add(header);
     if (header === 'stdarg.h') this.typedefs.set('va_list', T.valist);   // 可変長引数（ADR-031）
     for (const [k, v] of Object.entries(HEADER_MACROS[header] ?? {})) {
@@ -1002,6 +1019,12 @@ function tagType(ctx, kw, tag, pos) {
 
 /** 型の指定の語（unsigned・long・int・const・typedef の名前・構造体）→ 型 */
 function specifierType(ctx, words, pos) {
+  // C11 の _Atomic int（ADR-048 段階 3 ★13）：atomic_int と同じ。整数と bool だけ
+  if (ctx.lang === 'c' && words.some(w => w.t === 'word' && w.v === '_Atomic')) {
+    const t = specifierType(ctx, words.filter(w => !(w.t === 'word' && w.v === '_Atomic')), pos);
+    if (!isInteger(t) && t !== T.bool) throw ctx.unsupported(`_Atomic ${typeName(t)}（_Atomic は整数と bool に使えます）`, pos, `_Atomic ${typeName(t)}`);
+    return atomicType(t);
+  }
   const base = words.find(w => w.t === 'base');
   const kws = words.filter(w => w.t === 'word' && w.v !== 'const' && w.v !== 'volatile').map(w => w.v);
   if (base) {
@@ -1302,7 +1325,7 @@ export function parse(source, { lang = 'c' } = {}) {
   body.push(...conv.takeMethods());   // 関数の本体の中で実体を作ったクラステンプレートのメンバー関数（ADR-018）
   return {
     type: 'Program', body, loc: { line: 1, column: 1 }, end: null, range: [0, source.length], source,
-    includes: [...ctx.includes], structs: ctx.structs, enumConsts: ctx.enumConsts, lang, usingStd: ctx.usingStd,
+    includes: [...ctx.includes], posixFeatures: !!ctx.posixFeatures, structs: ctx.structs, enumConsts: ctx.enumConsts, lang, usingStd: ctx.usingStd,
   };
 }
 
@@ -1697,6 +1720,8 @@ class Converter {
           }
           // pair p(1, 2);・vector v = {1, 2};（C++17 のクラステンプレートの引数の推論）はまだ（ADR-033）
           if (ctx.lang === 'cpp' && TEMPLATES.has(name) && ctx.usingStd && !ctx.typedefs.has(name)) throw ctx.unsupported(`< > を書かない ${name}（${name}<int, int> のように型を書きます）`, s.from, `class template argument deduction for '${name}'`);
+          // <pthread.h> の、段階 3 でまだ扱わない型（pthread_attr_t・pthread_rwlock_t など。ADR-048 の追記）
+          if (ctx.lang === 'c' && !ctx.typedefs.has(name) && ctx.includes.has('pthread.h') && /^pthread_\w+_t$/.test(name)) throw ctx.unsupported(`型 ${name}`, s.from, `the type ${name}`);
           if (!ctx.typedefs.has(name)) throw ctx.syntaxError(unknownTypeJa(ctx, name, s.from), s.from, `unknown type name '${name}'`);
           words.push({ t: 'base', type: ctx.typedefs.get(name) });
           break;
@@ -1710,6 +1735,7 @@ class Converter {
           break;
         case 'static': case 'extern': case 'StorageClassSpecifier': case 'register': case 'inline': break;
         default:
+          if (ctx.lang === 'c' && text(ctx, s) === '_Atomic') { words.push({ t: 'word', v: '_Atomic', from: s.from }); break; }   // C11 の _Atomic int（ADR-048 段階 3 ★13）
           // decltype(x)：ラムダ式の変数のほかはまだ（構文エラーとは言わない。ADR-036 で見つけた）
           if (ctx.lang === 'cpp' && /^decltype\b/.test(text(ctx, s))) {
             // decltype(cmp)：auto で宣言したラムダ式の変数の型（priority_queue・set の比べ方の型引数。ADR-037）

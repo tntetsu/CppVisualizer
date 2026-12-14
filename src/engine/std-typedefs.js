@@ -33,6 +33,7 @@ const STDINT = [...STD_TYPEDEF_TYPES.keys()].filter(n => n !== 'size_t' && n !==
 /** C：ヘッダー → 使える名前 */
 const C_TABLE = {
   'stdio.h': S, 'stdlib.h': S, 'string.h': S, 'time.h': S, 'stddef.h': SP, 'stdint.h': STDINT,
+  'pthread.h': S, 'unistd.h': S,   // スレッドの段階 3（ADR-048 の追記）。<stdatomic.h> は何も定めない（gcc 13 で調べた）
 };
 /** C++：ヘッダー → 名前空間の外（::）で使える名前 */
 const CPP_TABLE = {

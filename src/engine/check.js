@@ -38,6 +38,15 @@ const UNSUPPORTED_LIBRARY = new Set([
   'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'log2', 'exp2', 'cbrt', 'hypot', 'trunc', 'lround', 'fmin', 'fmax',
   'isxdigit', 'ispunct', 'isprint', 'iscntrl', 'isgraph',
   'clock', 'difftime', 'localtime', 'strftime', 'assert',
+  // <pthread.h>・<unistd.h> のうち、段階 3（ADR-048 の追記）でまだ扱わないもの
+  'pthread_self', 'pthread_equal', 'pthread_cancel', 'pthread_once', 'pthread_cond_timedwait', 'pthread_attr_init', 'pthread_attr_destroy', 'pthread_attr_setdetachstate',
+  'pthread_mutexattr_init', 'pthread_mutexattr_destroy', 'pthread_mutexattr_settype', 'pthread_rwlock_init', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock',
+  'pthread_rwlock_wrlock', 'pthread_rwlock_unlock', 'pthread_barrier_init', 'pthread_barrier_destroy', 'pthread_barrier_wait', 'pthread_spin_init',
+  'pthread_spin_lock', 'pthread_spin_unlock', 'pthread_key_create', 'pthread_setspecific', 'pthread_getspecific', 'nanosleep',
+  // <stdatomic.h> の memory_order を指定するもの（★13 案 a：扱わない）と比べて入れ替えるもの
+  'atomic_load_explicit', 'atomic_store_explicit', 'atomic_exchange_explicit', 'atomic_fetch_add_explicit', 'atomic_fetch_sub_explicit',
+  'atomic_compare_exchange_strong', 'atomic_compare_exchange_weak', 'atomic_compare_exchange_strong_explicit', 'atomic_compare_exchange_weak_explicit',
+  'memory_order_relaxed', 'memory_order_acquire', 'memory_order_release', 'memory_order_acq_rel', 'memory_order_seq_cst', 'memory_order_consume',
 ]);
 
 /** 本物の標準ライブラリにある関数の名前（呼んだら「まだ対応していません」。ADR-030） */
@@ -1466,7 +1475,23 @@ class Checker {
     if (e.type === 'CallExpression' && e.callee?.cppFunc === 'move') e.moveConsume = true;   // std::move(x) を値で受け取る：x から移す（ADR-046）
     if (isSmart(to) || isSmart(from)) return this.smartConvertible(e, from, to, at, what);   // ADR-046
     if ((isSyncType(to) || isDuration(to)) && sameType(from, to)) return;   // thread(f) の一時的な値・時間（ADR-048）
+    if (to.kind === 'pthread' || from.kind === 'pthread') {   // C の pthread_t（ADR-048 段階 3）：pthread_t どうしだけ
+      if (sameType(from, to)) return;
+      if (to.kind === 'pthread' && isPointer(from)) {   // pthread_join(&t, NULL)：gcc 14 はエラー（13 は警告）
+        throw this.error(`pthread_t には ${this.sourceOf(e)} のようなアドレスでなく、pthread_t の変数そのもの（& を付けない）を渡します`, at,
+          what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' makes integer from pointer without a cast` : 'initialization of \'pthread_t\' {aka \'long unsigned int\'} from \'' + gccTypeName(from) + '\' makes integer from pointer without a cast');
+      }
+      // glibc の pthread_t は unsigned long なので gcc は通すが、数として使うのは glibc でだけ動く書き方
+      throw this.unsupportedError(`pthread_t と数（${typeName(to.kind === 'pthread' ? from : to)}）の受け渡し（pthread_t は pthread_create が作るスレッドの印です）`, at, 'converting between pthread_t and a number');
+    }
     if (isDuration(to) && isDuration(from) && from.ms >= to.ms) return;   // 2s を milliseconds に（細かい単位へ）
+    if (this.ast.lang === 'c' && (from.c || to.c || isAtomic(from) || isAtomic(to))) {   // C の pthread_mutex_t・pthread_cond_t・_Atomic（段階 3）
+      if (isAtomic(from) && !isSyncType(to)) return this.convertible({ ...e, ctype: from.of }, to, at, what, arg, toConst);   // atomic_int n を int として読む
+      if (isAtomic(to) && !isSyncType(from)) return this.convertible(e, to.of, at, what, arg, toConst);
+      const hint = from.c && isPointer(to) && sameType(to.to, from) ? `（アドレス &${this.sourceOf(e)} を渡します）` : '';
+      throw this.error(`${typeName(from)} の値は ${typeName(to)} に${what === 'arg' ? '渡せません' : '入れられません'}${hint}`, at,
+        what === 'arg' ? `incompatible type for argument ${arg.index} of '${arg.fn}'` : `incompatible types when ${what === 'init' ? 'initializing' : what === 'return' ? 'returning' : 'assigning to'} type '${gccTypeName(to)}'`);
+    }
     if (isSyncType(to) || isDuration(to) || isSyncType(from) || isDuration(from)) {
       const scalarTo = !isSyncType(to) && !isDuration(to) && !isStruct(to);   // int x = d;（g++ は cannot convert）
       throw this.error(`${typeName(from)} の値は ${typeName(to)} に${what === 'arg' ? '渡せません' : '入れられません'}${isDuration(from) && scalarTo ? `（数は ${this.sourceOf(e)}.count() で取り出します）` : ''}`, at,
@@ -1567,7 +1592,8 @@ class Checker {
     if (isPointer(to) && isPointer(from) && isFunc(to.to) && isFunc(from.to)) {
       // 関数へのポインタ（Phase 6a）：関数の型（戻り値と引数の型）が違う。qsort・bsearch には比べ方の関数の書き方を添える
       const hint = what === 'arg' && ['qsort', 'bsearch'].includes(arg.fn)
-        ? `。${arg.fn} に渡す比べ方の関数は int 名前(const void *a, const void *b) と書き、関数の中で (const int *)a のように指す先の型を付けます` : '';
+        ? `。${arg.fn} に渡す比べ方の関数は int 名前(const void *a, const void *b) と書き、関数の中で (const int *)a のように指す先の型を付けます`
+        : what === 'arg' && arg.fn === 'pthread_create' ? '。pthread_create に渡す関数は void *名前(void *arg) と書き、値を返さないときは return NULL; とします（ADR-048 段階 3）' : '';
       throw this.error(`関数の型が合いません（${typeName(from.to)} の関数を、${typeName(to.to)} の関数へのポインタとして使っています${hint}）`, at,
         what === 'arg' ? `passing argument ${arg.index} of '${arg.fn}' from incompatible pointer type`
           : what === 'return' ? `returning ${g(from)} from a function with incompatible return type ${g(to)}`
@@ -2010,6 +2036,10 @@ class Checker {
           if (BUILTIN_SIGS[e.name]) return this.builtinType(e);
           // FILE *fp = …;（型 FILE を知らないので、掛け算と読んだ所）：ファイルの読み書きはまだ（ADR-030）
           if (e.name === 'FILE') throw this.unsupportedError('ファイルの読み書き（FILE）', e, 'file input/output (FILE)');
+          // 宣言の初期化子のほかの PTHREAD_MUTEX_INITIALIZER（glibc は { … } に展開するので、式には書けない。ADR-048 段階 3）
+          if (this.ast.lang === 'c' && /^PTHREAD_(MUTEX|COND)_INITIALIZER$/.test(e.name) && this.ast.includes.includes('pthread.h')) {
+            throw this.error(`${e.name} は、宣言の初期化（pthread_mutex_t m = ${e.name};）にだけ使えます。あとから初期化するときは pthread_${e.name.includes('MUTEX') ? 'mutex' : 'cond'}_init を使います`, e, "expected expression before '{' token");
+          }
           if (UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || (this.ast.lang === 'cpp' && STD_CPP.has(e.name))))) {
             const err = this.error(`標準ライブラリの関数 ${e.name} は、まだ対応していません`, e, `the standard library function '${e.name}' is not supported yet`);
             err.unsupported = true;
@@ -2681,6 +2711,7 @@ class Checker {
    * 作る式（thread t = thread(f);）か直接の初期化（thread t(f);）だけ。d.syncArgs に作る引数を置く
    */
   threadDecl(d, decl) {
+    if (d.ctype.c) return this.pthreadDecl(d, decl);   // C の pthread_mutex_t・pthread_cond_t（ADR-048 段階 3）
     let t = d.ctype;
     const name = d.id.name;
     let args = d.ctorArgs ?? [];
@@ -2718,6 +2749,28 @@ class Checker {
     d.syncArgs = adopt ? null : this.syncArgs(t, args, d);
     d.syncAdopt = adopt;
     d.syncNodes = adopt ? [adopt] : args;   // 作る引数の式（注意の検査がたどる。notices.js）
+    d.ctorArgs = null;
+    d.init = null;
+  }
+
+  /**
+   * C の pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;・pthread_cond_t cv;（ADR-048 段階 3）。初期化子は PTHREAD_…_INITIALIZER だけ。
+   * 関数の中で初期化子を書かなかったものは、pthread_mutex_init・pthread_cond_init を呼ぶまで使えない（d.pthreadUninit。評価器が確かめる）
+   */
+  pthreadDecl(d, decl) {
+    const t = d.ctype;
+    const want = t.kind === 'mutex' ? 'PTHREAD_MUTEX_INITIALIZER' : 'PTHREAD_COND_INITIALIZER';
+    const i = d.init;
+    if (i && !(i.type === 'Identifier' && i.name === want && !this.lookup(want))) {
+      if (i.type === 'Identifier' && /^PTHREAD_\w+_INITIALIZER$/.test(i.name)) throw this.error(`${typeName(t)} の初期化には ${want} を使います`, i, `incompatible types when initializing type '${typeName(t)}'`);
+      throw this.unsupportedError(`${typeName(t)} を ${want} のほかの値で初期化すること（写すことは POSIX が決めていません）`, i, `initializing a '${typeName(t)}' from another value`);
+    }
+    d.binding = { kind: 'var', type: t, name: d.id.name, loc: d.id.loc, local: !!this.fn, isStatic: !!decl.static, isConst: !!d.isConst, syncInit: !!i };
+    this.declare(d.id.name, d.binding, d);
+    d.pthreadUninit = !i && !!this.fn && !decl.static;
+    d.syncArgs = [];
+    d.syncAdopt = null;
+    d.syncNodes = [];
     d.ctorArgs = null;
     d.init = null;
   }
@@ -3966,6 +4019,30 @@ class Checker {
     return t;
   }
 
+  /**
+   * C の <stdatomic.h> の atomic_load(&n)・atomic_fetch_add(&n, 1) など（ADR-048 段階 3 ★13）。gcc の総称の関数と同じく、
+   * atomic_int のほか、ふつうの整数を指すポインタも受け付ける（どちらも、ひとまとまりの読み書きとして扱う）
+   */
+  cAtomicCall(e) {
+    const name = e.callee.name;
+    const n = C_ATOMIC_FUNCS[name];
+    const args = e.arguments;
+    if (args.length !== n) throw this.error(`${name} の引数の数が違います（${n} つ渡します）`, e, `macro "${name}" ${args.length > n ? 'passed' : 'requires'} ${n} arguments, but ${args.length > n ? 'takes just' : 'only'} ${args.length > n ? n : args.length}${args.length > n ? '' : ' given'}`);
+    const pt = decay(this.expr(args[0]));
+    // gcc の総称の関数は、1 つ目の引数の指す先を読み書きする。足し引き（fetch_*）は整数だけ（bool も不可）、読み書きはどの型でもよい
+    if (!isPointer(pt)) throw this.error(`${name} の 1 つ目の引数には、atomic の変数のアドレス &n を渡します`, args[0], `invalid type argument of unary '*' (have '${gccTypeName(pt)}')`);
+    const of = isAtomic(pt.to) ? pt.to.of : pt.to;
+    const fetch = name.startsWith('atomic_fetch_');
+    if (fetch && !isPointer(of) && !(isInteger(of) && of !== T.bool)) {
+      throw this.error(`${name} の 1 つ目の引数には、整数の atomic の変数のアドレス &n を渡します`, args[0], `operand type '${gccTypeName(pt)}' is incompatible with argument 1 of '__${name}'`);
+    }
+    if (!(isInteger(of) || of === T.bool)) throw this.unsupportedError(`整数でない値の ${name}`, args[0], `${name} on a value that is not an integer`);
+    if (n === 2) this.convertible(args[1], of, args[1], 'arg');
+    e.cAtomic = name;
+    e.callee.builtin = null;
+    return (e.ctype = ['atomic_store', 'atomic_init'].includes(name) ? T.void : of);
+  }
+
   builtinType(e) {
     e.builtin = e.name;
     const s = BUILTIN_SIGS[e.name];
@@ -3973,10 +4050,15 @@ class Checker {
     if (header && !this.ast.includes.includes(header)) {
       throw this.error(`${e.name} を使うには #include <${header}> が必要です`, e, `implicit declaration of function '${e.name}'`);
     }
+    // usleep は、-std=c17 では最初の #include より前に #define _DEFAULT_SOURCE を書いたときだけ宣言される（gcc と同じ。ADR-048 段階 3 ★12）
+    if (e.name === 'usleep' && !this.ast.posixFeatures) {
+      throw this.error('usleep を使うには、最初の #include より前に #define _DEFAULT_SOURCE を書きます（-std=c17 の gcc と同じです。秒で待つなら sleep が使えます）', e, "implicit declaration of function 'usleep'; did you mean 'sleep'?");
+    }
     return func(s.ret, s.params, !!s.variadic);
   }
 
   call(e) {
+    if (this.ast.lang === 'c' && e.callee.type === 'Identifier' && C_ATOMIC_FUNCS[e.callee.name] !== undefined && !this.lookup(e.callee.name) && this.ast.includes.includes('stdatomic.h')) return this.cAtomicCall(e);
     if (e.callee.type === 'MemberExpression' && !e.callee.computed && e.callee.arrow && this.ast.lang === 'cpp') {
       // p->size()（string・vector・map を指すポインタ・スマートポインタ。ADR-046）：(*p).size() と読む
       const pt = decay(this.expr(e.callee.object));
@@ -4192,6 +4274,10 @@ export function ownsDtor(t) {
   if (isVector(t) && (!t.adapter || t.adapter === 'queue' || t.adapter === 'stack')) return classDtor(t.of) || ownsDtor(t.of);
   return false;
 }
+
+/** C の <stdatomic.h> の総称の関数と引数の数（ADR-048 段階 3 ★13。memory_order を指定する _explicit の関数はまだ） */
+const C_ATOMIC_FUNCS = { atomic_load: 1, atomic_store: 2, atomic_init: 2, atomic_exchange: 2, atomic_fetch_add: 2, atomic_fetch_sub: 2,
+  atomic_fetch_and: 2, atomic_fetch_or: 2, atomic_fetch_xor: 2 };
 
 const CPP_FUNCS = {
   move: { params: ['move'], ret: null },   // std::move（ADR-046）

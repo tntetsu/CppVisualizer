@@ -115,6 +115,11 @@ export function scopedLockType(n) {
 /** std::launch・std::defer_lock の値の型（launch::async・launch::deferred・defer_lock） */
 T.launch = Object.freeze(new CType('launch', { size: 4, align: 4, name: 'launch' }));
 T.deferLock = Object.freeze(new CType('deferlock', { size: 1, align: 1, name: 'defer_lock_t' }));
+// 段階 3（ADR-048 の追記）：C の <pthread.h>。大きさは glibc（x86-64）と同じ。pthread_t は数（写せる・配列に入る）なので、
+// C++ の thread と違い同期の物に数えない（値は interpreter.js の pthreadValue）。mutex・条件変数は C++ と同じ種類の別の型
+T.pthread = Object.freeze(new CType('pthread', { size: 8, align: 8, name: 'pthread_t' }));
+T.pthreadMutex = Object.freeze(new CType('mutex', { size: 40, align: 8, name: 'pthread_mutex_t', c: true }));
+T.pthreadCond = Object.freeze(new CType('condvar', { size: 48, align: 8, name: 'pthread_cond_t', c: true }));
 export const isThreadType = (t) => t?.kind === 'thread';
 export const isMutexType = (t) => t?.kind === 'mutex';
 export const isLockType = (t) => t?.kind === 'lock';

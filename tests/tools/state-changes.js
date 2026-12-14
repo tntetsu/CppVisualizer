@@ -49,7 +49,7 @@ export function srepr(v, depth = 0, as = null) {
 
 /** スレッドの値（ADR-048）：thread・mutex・lock と vector<thread>。段階 2 の condition_variable・future・promise（CSync）と vector<future<int>> */
 const SYNC = new Set(['CThread', 'CMutex', 'CLock', 'CSync']);
-const isSync = (v) => (v?.__type__ === 'CRef' ? isSync(v.value) : SYNC.has(v?.__type__) || (Array.isArray(v) && ['thread', 'future'].includes(v.__c?.ctype?.of?.kind)));   // auto &t : ts の参照も
+const isSync = (v) => (v?.__type__ === 'CRef' ? isSync(v.value) : SYNC.has(v?.__type__) || (Array.isArray(v) && ['thread', 'future', 'pthread', 'mutex', 'condvar'].includes(v.__c?.ctype?.of?.kind)));   // auto &t : ts の参照も。C の pthread_t ts[3]（段階 3）
 
 /** i（呼んだ先から戻った最初のイベント）のあと、同じフレームが別の行へ移る前に、同じ行から次の関数を呼ぶか */
 function callsAgainOnLine(trace, i) {
@@ -120,7 +120,7 @@ export function stateChanges(trace, root = 'main') {
     const env = ev.frameEnvs[ev.frameEnvs.length - 1] ?? {};
     const seen = lastSeen.get(key);
     const now = {};
-    for (const k of Object.keys(env)) if (env[k]?.__type__ !== 'CClosure' && k !== '...' && frame.varTypes?.[k] !== 'va_list' && !isSync(env[k])) now[k] = env[k];
+    for (const k of Object.keys(env)) if (env[k]?.__type__ !== 'CClosure' && k !== '...' && frame.varTypes?.[k] !== 'va_list' && !isSync(env[k]) && !/^pthread_(t|mutex_t|cond_t)\b/.test(frame.varTypes?.[k] ?? '')) now[k] = env[k];
     lastSeen.set(key, now);
     // デストラクタを呼ぶ値（vector<C>・C のフィールドの vector を持つクラスなど。ADR-047）も同じ（gdb は } で止まる）
     const ends = (k) => /_ptr</.test(frame.varTypes?.[k] ?? '') || (() => { const t = seen[k]?.__c?.ctype; return !!t && (classDtor(t) || ownsDtor(t)); })();
@@ -151,7 +151,8 @@ export function stateChanges(trace, root = 'main') {
     // 可変長引数（ADR-031）：... の箱（gdb にはない）と va_list（中身は処理系の作り。gdb の側も比べない）は比べない
     for (const k of Object.keys(vars)) if (k === '...' || frame.varTypes?.[k] === 'va_list') delete vars[k];
     // thread・mutex・lock_guard・unique_lock・vector<thread>（中身は処理系の作り。gdb の側も比べない。ADR-048）
-    for (const k of Object.keys(vars)) if (isSync(vars[k])) delete vars[k];
+    // C の pthread_t・pthread_mutex_t・pthread_cond_t（段階 3）：pthread_create の前の、値の入っていない pthread_t も比べない（型で見分ける）
+    for (const k of Object.keys(vars)) if (isSync(vars[k]) || /^pthread_(t|mutex_t|cond_t)\b/.test(frame.varTypes?.[k] ?? '')) delete vars[k];
     const fname = frame.lambda ? 'lambda' : frame.name;   // gdb の main()::{lambda(int, int)#1}::operator() を lambda と読む
     const old = prev.get(key) ?? {};
     const cur = { ...old };
