@@ -684,6 +684,10 @@ const MUTATIONS = [
   { name: 'goto：structure.js がブロックの中のラベルのすぐ後の宣言を誤りとする', file: 'src/engine/structure.js',
     from: "    if (tk.t === 'id' && this.isOp(':', 1) && !STMT_WORDS.has(tk.v) && !this.declStart()) { this.next(); this.next(); return; }\n", to: '', test: 'tests/goto.test.js' },
 
+  // 範囲を調べるアルゴリズムの値の型の誤り（ADR-038）
+  { name: 'find・upper_bound の値の型の誤り：g++ の文面の型の並びを入れ替えない', file: 'src/engine/check.js',
+    from: "name === 'upper_bound' || name === 'binary_search' ? `${v} and ${el}` : `${el} and ${v}`", to: "`${el} and ${v}`", test: 'tests/compile-errors.test.js' },
+
   // デストラクタを書いたクラスの vector・deque（ADR-047）
   { name: 'vector の要素：領域を取り直しても古い要素を壊さない', file: 'src/engine/interpreter.js',
     from: '      if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）\n      return undefined;', to: '      return undefined;', test: 'tests/adr-examples.test.js' },

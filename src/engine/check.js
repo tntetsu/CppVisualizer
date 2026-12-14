@@ -3766,7 +3766,13 @@ class Checker {
       else if (isPair(elem) && sameType(elem, vt)) e.cmpType = null;
       // g++ の誤りはライブラリの中（利用者の使った行）。数とポインタ（"x"）は比べる演算の誤り、ほかは operator の誤り
       else if (isArith(elem) && isPointer(decay(vt))) throw this.error(`${name} の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], 'ISO C++ forbids comparison between pointer and integer [-fpermissive]');
-      else throw this.error(`${name} の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], `no match for 'operator${name === 'find' || name === 'count' ? '==' : '<'}' (operand types are '${gppTypeName(elem)}' and '${gppTypeName(vt)}')`);
+      else {
+        // g++ の文面はライブラリの中の型の書き方（string は std::__cxx11::basic_string<char>）で、値に const が付く。upper_bound・binary_search は値が左
+        const lib = (t) => gppTypeName(t).replaceAll('std::string', 'std::__cxx11::basic_string<char>');
+        const el = `'${lib(elem)}'`, v = `'const ${lib(vt)}'`;
+        const ops = name === 'upper_bound' || name === 'binary_search' ? `${v} and ${el}` : `${el} and ${v}`;
+        throw this.error(`${name} の値（${typeName(vt)}）は、要素（${typeName(elem)}）と比べられません`, args[2], `no match for 'operator${name === 'find' || name === 'count' ? '==' : '<'}' (operand types are ${ops})`);
+      }
     }
     e.callee.cppFunc = name;
     e.callee.ctype = func(ret ?? tx, []);
