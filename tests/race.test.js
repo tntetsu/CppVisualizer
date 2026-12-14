@@ -44,6 +44,18 @@ function engineReport(src, lang = 'cpp') {
   return { write: m[2] === 'write', line: c.loc.line, prevWrite: m[3] === 'write', prevLine: Number(m[4]), name: m[1] };
 }
 
+/**
+ * エンジンの止めた所と TSan の最初の知らせが、同じ組の読み書きか。本物では、どちらのスレッドが先に動くかが実行ごとに変わり、
+ * 先に動いた側が「先の読み書き」になる（CI で入れ替わって落ちた。run 49300957030）。エンジンはいつも作った順に動かすので、
+ * 今と先が入れ替わった組も同じ組として認める。配列の要素・構造体のフィールドは、TSan は変数の名前（a）だけを言う
+ */
+function assertSameRace(mine, real) {
+  const m = { ...mine, name: real.name === null ? null : mine.name.replace(/[[.].*$/, '') };
+  const swapped = { ...m, write: m.prevWrite, line: m.prevLine, prevWrite: m.write, prevLine: m.line };
+  if (real.line === m.prevLine && real.prevLine === m.line && real.line !== real.prevLine) assert.deepEqual(swapped, real);
+  else assert.deepEqual(m, real);
+}
+
 const HEAD = '#include <iostream>\n#include <thread>\n#include <mutex>\nusing namespace std;\n';
 
 const cases = [
@@ -152,7 +164,7 @@ for (const [name, src] of cases) {
     const mine = engineReport(src);
     assert.ok(mine, 'エンジンが止まらない');
     // 配列の要素・構造体のフィールドは、TSan は変数の名前（a）だけを言う
-    assert.deepEqual({ ...mine, name: real.name === null ? null : mine.name.replace(/[[.].*$/, '') }, real);
+    assertSameRace(mine, real);
   });
 }
 
@@ -247,7 +259,7 @@ for (const [name, src] of cCases) {
     assert.ok(real, 'TSan が知らせない');
     const mine = engineReport(src, 'c');
     assert.ok(mine, 'エンジンが止まらない');
-    assert.deepEqual({ ...mine, name: real.name === null ? null : mine.name.replace(/[[.].*$/, '') }, real);
+    assertSameRace(mine, real);
   });
 }
 
