@@ -8,6 +8,7 @@
  */
 import { CChar, UNINIT, isPtr } from '../../src/engine/memory.js';
 import { generalDigits } from '../../src/engine/format.js';
+import { classDtor, ownsDtor } from '../../src/engine/check.js';
 
 /** trace_states.py の srepr と同じ書き方 */
 export function srepr(v, depth = 0, as = null) {
@@ -98,7 +99,9 @@ export function stateChanges(trace) {
     const now = {};
     for (const k of Object.keys(env)) if (env[k]?.__type__ !== 'CClosure' && k !== '...' && frame.varTypes?.[k] !== 'va_list') now[k] = env[k];
     lastSeen.set(key, now);
-    if (seen && prev.has(key) && Object.keys(seen).some(k => !(k in env) && /_ptr</.test(frame.varTypes?.[k] ?? ''))) {
+    // デストラクタを呼ぶ値（vector<C>・C のフィールドの vector を持つクラスなど。ADR-047）も同じ（gdb は } で止まる）
+    const ends = (k) => /_ptr</.test(frame.varTypes?.[k] ?? '') || (() => { const t = seen[k]?.__c?.ctype; return !!t && (classDtor(t) || ownsDtor(t)); })();
+    if (seen && prev.has(key) && Object.keys(seen).some(k => !(k in env) && ends(k))) {
       const old = prev.get(key);
       for (const k of Object.keys(seen).sort()) {
         if ((frame.captureNames ?? []).includes(k)) continue;
@@ -112,7 +115,9 @@ export function stateChanges(trace) {
     // operator+= から戻った所では p の途中の値を見せない。Phase 8）。行の最後なら次の行の始まりで止まる
     // ライブラリの中から呼んだ比べ方（site 'library'。map・set の operator< など）から戻った所：gdb はライブラリの中へ戻り、
     // 呼んだ行の途中では止まらない（cost[{2, 0}] = 8; の新しい要素の 0 を見せない。ADR-044）
-    if (i > 0 && trace[i - 1].callDepth > ev.callDepth && trace[i - 1].callStack[ev.callDepth]?.site !== 'library' && !callsAgainOnLine(trace, i)) returnedTo.add(key);
+    // ライブラリの中から呼んだデストラクタ・コンストラクタ（site 'implicit'。vector が領域を取り直して古い要素を壊す・emplace_back で作る。ADR-047）
+    // から戻った所も、gdb はライブラリの中へ戻るので止まらない
+    if (i > 0 && trace[i - 1].callDepth > ev.callDepth && !['library', 'implicit'].includes(trace[i - 1].callStack[ev.callDepth]?.site) && !callsAgainOnLine(trace, i)) returnedTo.add(key);
     const returned = returnedTo.has(key);
     if (returned) returnedTo.delete(key);
     if (!(first || leaving || newLine || returned)) continue;

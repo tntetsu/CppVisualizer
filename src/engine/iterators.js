@@ -27,20 +27,22 @@ export function vecGen(v) {
 /**
  * vector の要素の数を変える前に呼ぶ（push_back・insert・erase・pop_back・clear・resize・代入）。
  * newLen が容量を超えるなら領域を取り直す（libstdc++ の _M_check_len：いまの数 + max(いまの数, 増やす数)）。
- * 取り直さないなら、位置 from から後ろを指すイテレーター（end() を含む）が使えなくなる。why は説明に使う操作の名前
+ * 取り直さないなら、位置 from から後ろを指すイテレーター（end() を含む）が使えなくなる。why は説明に使う操作の名前。
+ * 取り直したら true（古い要素を壊す。ADR-047）
  */
 export function vecChange(v, from, newLen, why) {
   const c = v?.__c;
-  if (!c) return;
-  if (c.ctype?.deque) { dqChange(c, v, from, newLen, why); return; }
+  if (!c) return false;
+  if (c.ctype?.deque) { dqChange(c, v, from, newLen, why); return false; }
   if (c.cap === undefined) c.cap = v.length;   // 作ったときの容量は要素の数（{ } ・写し・ふつうの作り方。libstdc++ と同じ）
   const hist = c.hist ?? (c.hist = []);
   if (newLen > c.cap) {
     c.cap = Math.max(v.length + Math.max(v.length, newLen - v.length), newLen);
     hist.push({ realloc: true, why });
-  } else {
-    hist.push({ from, why });
+    return true;
   }
+  hist.push({ from, why });
+  return false;
 }
 
 /**
@@ -70,15 +72,17 @@ export function dqShift(v, k) {
   if (c) c.lo = (c.lo ?? 0) + k;
 }
 
-/** v.reserve(n)：容量より大きければ取り直す */
+/** v.reserve(n)：容量より大きければ取り直す（取り直したら true。ADR-047） */
 export function vecReserve(v, n, why) {
   const c = v?.__c;
-  if (!c) return;
+  if (!c) return false;
   if (c.cap === undefined) c.cap = v.length;
   if (n > c.cap) {
     c.cap = n;
     (c.hist ?? (c.hist = [])).push({ realloc: true, why });
+    return true;
   }
+  return false;
 }
 
 /** vector の容量（capacity()） */

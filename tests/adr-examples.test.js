@@ -2419,3 +2419,27 @@ test('ADR-046 例 5：unique_ptr が解放したあとの get() の値を読む�
   const e3 = cppError('#include <memory>\nusing namespace std;\nint main() {\n    unique_ptr<int[]> a(new int[3]);\n    return 0;\n}\n');
   assert.match(e3.message, /まだ対応していません/);
 });
+
+// ── ADR-047：デストラクタを書いたクラスの vector・deque ─────────────────────────
+const dtorItem = (ctor0 = false) => `#include <iostream>\n#include <vector>\n#include <map>\nusing namespace std;\nstruct Item {\n    int id;\n${ctor0 ? '    Item() : id(0) { cout << "make 0" << endl; }\n' : ''}    Item(int i) : id(i) { cout << "make " << id << endl; }\n    ~Item() { cout << "free " << id << endl; }\n};\n`;
+
+test('ADR-047 例 1：取り直しで古い要素を、pop_back で最後の要素を、main の終わりに残りを壊す（g++ と同じ順）', () => {
+  const src = `${dtorItem()}int main() {\n    vector<Item> v;\n    v.push_back(Item(1));\n    v.push_back(Item(2));\n    cout << "pop" << endl;\n    v.pop_back();\n    cout << "end" << endl;\n    return 0;\n}\n`;
+  assert.equal(cppOut(src), 'make 1\nfree 1\nmake 2\nfree 1\nfree 2\npop\nfree 2\nend\nfree 1\n');
+});
+
+test('ADR-047 例 2：vector<Item> v(2) と v.resize(3) は、要素ごとに引数のないコンストラクタを呼ぶ', () => {
+  const src = `${dtorItem(true)}int main() {\n    vector<Item> v(2);\n    v.resize(3);\n    cout << "end" << endl;\n    return 0;\n}\n`;
+  assert.equal(cppOut(src), 'make 0\nmake 0\nmake 0\nfree 0\nfree 0\nend\nfree 0\nfree 0\nfree 0\n');
+});
+
+test('ADR-047 例 3：for (Item x : v) は、回ごとに x を壊す（break で抜けるときも）', () => {
+  const src = `${dtorItem()}int main() {\n    vector<Item> v;\n    v.reserve(2);\n    v.emplace_back(1);\n    v.emplace_back(2);\n    for (Item x : v) {\n        cout << "x " << x.id << endl;\n    }\n    for (Item x : v) {\n        cout << "y " << x.id << endl;\n        break;\n    }\n    cout << "end" << endl;\n    return 0;\n}\n`;
+  assert.equal(cppOut(src), 'make 1\nmake 2\nx 1\nfree 1\nx 2\nfree 2\ny 1\nfree 1\nend\nfree 1\nfree 2\n');
+});
+
+test('ADR-047 例 4：デストラクタを書いたクラスを map の値にするのは「まだ対応していません」', () => {
+  const e = cppError(`${dtorItem(true)}int main() {\n    map<int, Item> m;\n    m[1].id = 5;\n    return 0;\n}\n`);
+  assert.match(unsupportedOf(e), /std::map of 'Item' that needs a destructor call/);
+  assert.match(e.message, /デストラクタを呼ぶ値（Item）を map に入れること/);
+});

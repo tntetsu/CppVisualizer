@@ -312,7 +312,7 @@ class Checker {
     }
     this.checkArgs(args, pick.type, pick.params, name);   // 演算子の関数には既定値の引数を書けない（C++ の決まり）
     e.opCall = { key: pick.key ?? name, owner, obj: owner ? operands[0] : null, args };
-    if (isStruct(pick.type.ret) && this.needsDtor(pick.type.ret)) e.tempDtor = true;
+    if ((isStruct(pick.type.ret) && this.needsDtor(pick.type.ret)) || ownsDtor(pick.type.ret)) e.tempDtor = true;
     return this.callResult(e, pick.type.ret);
   }
 
@@ -327,7 +327,7 @@ class Checker {
   }
 
   declare(name, info, node) {
-    if (info.kind === 'var') this.copyUnsupported(isRef(info.type) ? info.type.to : info.type, node);
+    if (info.kind === 'var') { this.copyUnsupported(isRef(info.type) ? info.type.to : info.type, node); this.dtorContainerUnsupported(info.type, node); }
     const scope = this.scopes.at(-1) ?? this.globals;
     const prev = scope.get(name);
     if (prev && !(prev.kind === 'func' && info.kind === 'func')) {
@@ -460,7 +460,7 @@ class Checker {
   memberInits() {
     for (const st of this.ast.structs.values()) {
       if (!st.cls) continue;
-      for (const f of st.fields) if ((f.owner ?? st) === st && f.loc) this.copyUnsupported(f.type, f);   // vector<C> のフィールド（ADR-020）
+      for (const f of st.fields) if ((f.owner ?? st) === st && f.loc) { this.copyUnsupported(f.type, f); this.dtorContainerUnsupported(f.type, f); }   // vector<C> のフィールド（ADR-020・ADR-047）
       for (const f of st.fields) {   // C items[2] のフィールド：引数のないコンストラクタで作る（ADR-021）
         if ((f.owner ?? st) !== st || !isArray(f.type)) continue;
         let et = f.type;
@@ -516,6 +516,26 @@ class Checker {
   }
 
   /** 写すコンストラクタを書いたクラスを、まだ写せない所で写す（ADR-020）。where がなければ vector・map の要素 */
+  /**
+   * デストラクタを呼ぶ値を、要素を壊す順を見せられないコンテナ（map・unordered_map の値、set・priority_queue など）に
+   * 入れる（ADR-047）。vector・deque・queue・stack は、本物と同じ順に壊す
+   */
+  dtorContainerUnsupported(t, at) {
+    const bad = (x) => {
+      if (isRef(x)) return null;
+      if (isArray(x)) return bad(x.of);
+      if (isMap(x)) return (classDtor(x.val) || ownsDtor(x.val) || classDtor(x.key)) ? x : (bad(x.key) ?? bad(x.val));
+      if (isVector(x)) return x.adapter && x.adapter !== 'queue' && x.adapter !== 'stack' && (classDtor(x.of) || ownsDtor(x.of)) ? x : bad(x.of);
+      return null;
+    };
+    const c = bad(t);
+    if (!c) return;
+    const name = isMap(c) ? (c.unordered ? 'unordered_map' : 'map') : c.adapter === 'set' ? (c.unordered ? 'unordered_set' : c.multi ? 'multiset' : 'set') : c.adapter;
+    const et = isMap(c) ? (classDtor(c.key) ? c.key : c.val) : c.of;
+    throw this.unsupportedError(`デストラクタを呼ぶ値（${typeName(et)}）を ${name} に入れること（vector・deque なら、本物と同じ順にデストラクタを呼びます）`, at,
+      `std::${name} of '${gppTypeName(et)}' that needs a destructor call`);
+  }
+
   copyUnsupported(t, at, where = null) {
     const inner = (x) => isVector(x) ? inner(x.of) : isMap(x) ? (inner(x.key) ?? inner(x.val)) : isArray(x) ? inner(x.of) : isStruct(x) && needsCopyCall(x) ? x : null;
     const st = where ? (isStruct(t) && needsCopyCall(t) ? t : null) : (isVector(t) || isMap(t)) ? inner(t) : null;
@@ -524,9 +544,7 @@ class Checker {
 
   /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
   needsDtor(st) {
-    if (!isStruct(st) || !st.cls) return false;
-    const elem = (t) => (isArray(t) ? elem(t.of) : t);   // C items[2] のフィールド（ADR-021）
-    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => (isStruct(elem(f.type)) && this.needsDtor(elem(f.type))) || ownsSmart(f.type)) || this.needsDtor(st.base);
+    return classDtor(st);   // C items[2] のフィールド（ADR-021）・vector<C> のフィールド（ADR-047）も
   }
 
   /**
@@ -562,7 +580,7 @@ class Checker {
       this.rvalue(a);
       if (isArray(a.ctype) && !a.isString) a.showDecayed = true;
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: fname }, params?.[i] ? !!params[i].isConst : undefined);
-      if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
+      if (i < np && (isStruct(ft.params[i]) || ownsDtor(ft.params[i])) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
       if (i < np) this.markCopy(a, ft.params[i]);
     });
     const defaults = params ? params.slice(n).map(p => p.defaultArg) : [];
@@ -690,7 +708,7 @@ class Checker {
     this.callAt = e;
     e.defaultArgs = this.checkArgs(e.arguments, fn.ctype, fn.params, fn.key);
     this.callAt = null;
-    if (isStruct(fn.ctype.ret) && this.needsDtor(fn.ctype.ret)) e.tempDtor = true;
+    if ((isStruct(fn.ctype.ret) && this.needsDtor(fn.ctype.ret)) || ownsDtor(fn.ctype.ret)) e.tempDtor = true;
     return this.callResult(e, fn.ctype.ret);
   }
 
@@ -718,7 +736,7 @@ class Checker {
     e.method = { key: ov.key, obj: ov.isStatic ? null : obj, arrow, owner: st, isStatic: ov.isStatic };
     // 仮想関数：呼ぶ関数は、実行するときにオブジェクトの実際の型の表から選ぶ（Animal::speak() と書いたら選ばない。Phase 7）
     if (ov.virtual && !e.callee.qualifier) e.method.vsig = vsig(name, ov.type);
-    if (isStruct(ov.type.ret) && this.needsDtor(ov.type.ret)) e.tempDtor = true;
+    if ((isStruct(ov.type.ret) && this.needsDtor(ov.type.ret)) || ownsDtor(ov.type.ret)) e.tempDtor = true;
     return this.callResult(e, ov.type.ret);
   }
 
@@ -1131,7 +1149,7 @@ class Checker {
           this.returns?.push({ s, info: s.argument.type === 'Identifier' ? this.lookup(s.argument.name) : null });
           if (isVoid(ret) && !isVoid(t)) throw this.error(`void の関数 ${this.fn.id.name} は値を返せません`, s, "'return' with a value, in function returning void");
           if (!isVoid(ret)) this.convertible(s.argument, ret, s.argument, 'return', undefined, this.fn?.retConst);
-          if (isStruct(ret) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;
+          if ((isStruct(ret) || ownsDtor(ret)) && ['ConstructExpression', 'CallExpression'].includes(s.argument.type)) s.argument.prvalueConsumed = true;
           if (!isVoid(ret)) this.markCopy(s.argument, ret);
         } else if (!isVoid(ret) && this.fn.id.name !== 'main') {
           throw this.error(`関数 ${this.fn.id.name} は値を返す関数です（return のあとに値を書きます）`, s, "'return' with no value, in function returning non-void");
@@ -1634,7 +1652,7 @@ class Checker {
     }
     e.arguments = [arg];
     this.initializer(arg, elem, e);
-    if (arg.type === 'ConstructExpression') arg.prvalueConsumed = true;
+    if (arg.type === 'ConstructExpression' || (ownsDtor(elem) && arg.type === 'CallExpression')) arg.prvalueConsumed = true;
     if (isAdapter(vt)) {   // q.emplace(…)・s.emplace(…)：push・insert と同じ（ADR-034）
       e.adapterMethod = vt.adapter === 'set' ? 'insert' : 'push';
       e.emplace = true;
@@ -2261,6 +2279,10 @@ class Checker {
         if (e.operator === '=') {
           this.convertible(e.right, lt, e, 'assign', undefined, this.knownConst(e.left));
           if (isSmart(lt)) e.smartAssign = true;   // 前に指していた先を手放す（ADR-046）
+          else if (ownsDtor(lt) || (isStruct(lt) && classDtor(lt))) {   // v = w・v = move(w)・v = f()：前の要素のうち、本物が壊すものを壊す（ADR-047）
+            e.dtorAssign = e.right.moveConsume || ['CallExpression', 'ConstructExpression'].includes(e.right.type) ? 'move' : 'copy';
+            if (e.right.type === 'CallExpression' && !isStruct(lt)) e.right.prvalueConsumed = true;   // クラスの一時的な値は、移したあと文の終わりに壊す
+          }
         } else {
           const op = e.operator.slice(0, -1);
           e.opType = this.binaryType(op, lt, rt, e);
@@ -2724,11 +2746,16 @@ class Checker {
     if (init) {
       this.expr(init);
       this.convertible(init, vt, init, 'init');
+      if (init.type === 'CallExpression') init.prvalueConsumed = true;   // vector<C> v = f();：返り値をそのまま使う（ADR-047）
       return { kind: 'copy', from: init };
     }
     if (!args?.length) return { kind: 'empty' };
     const t0 = this.rvalue(args[0]);
-    if (args.length === 1 && isVector(t0)) { this.convertible(args[0], vt, args[0], 'init'); return { kind: 'copy', from: args[0] }; }
+    if (args.length === 1 && isVector(t0)) {
+      this.convertible(args[0], vt, args[0], 'init');
+      if (args[0].type === 'CallExpression') args[0].prvalueConsumed = true;   // ADR-047
+      return { kind: 'copy', from: args[0] };
+    }
     const kind = vt.deque ? 'deque' : 'vector';
     if (args.length === 2 && isIter(t0)) {   // (first, last)：vector・deque のイテレーターの範囲から作る（ADR-043）
       const t1 = this.rvalue(args[1]);
@@ -2741,7 +2768,20 @@ class Checker {
       throw this.error(`${kind} の ( ) には、要素の数（と、入れる値）か、範囲（v.begin(), v.end()）を書きます`, at, `no matching function for call to '${gppTypeName(vt)}::${kind}(${args.map(a => gppTypeName(decay(a.ctype ?? this.expr(a)))).join(', ')})'`);
     }
     if (args[1]) { this.initializer(args[1], vt.of, at); }
-    return { kind: 'count', count: args[0], fill: args[1] ?? null };
+    return { kind: 'count', count: args[0], fill: args[1] ?? null, elemCtor: args[1] ? null : this.elemDefaultCtor(vt.of, at) };
+  }
+
+  /**
+   * vector<C> v(n)・v.resize(n) の要素を作るコンストラクタ（ADR-047）：引数のないコンストラクタ（{ key, defaults }）。
+   * コンストラクタを書いていないクラスは { key: null }（フィールドの初期値だけ）。クラスでなければ null
+   */
+  elemDefaultCtor(et, at) {
+    if (!isStruct(et) || !et.cls) return null;
+    const ctors = this.ctorsOf(et);
+    if (!ctors) return { key: null, defaults: [] };
+    const def = ctors.find(o => (o.params ?? []).every(p => p.defaultArg));
+    if (!def) throw this.error(`${et.tag} には引数のないコンストラクタがないので、要素を作れません（入れる値も渡します）`, at, `no matching function for call to '${et.tag}::${et.tag}()'`);
+    return { key: def.key, defaults: (def.params ?? []).map(p => p.defaultArg) };
   }
 
   /** map の初期化：空・{{"a", 1}, {"b", 2}}・写す（ADR-009 の追記 5c） */
@@ -3081,7 +3121,11 @@ class Checker {
     if (e.arguments.length < min || e.arguments.length > params.length) {
       throw this.error(`v.${name} の引数の数が合いません`, e, `no matching function for call to '${gppTypeName(vt)}::${name}(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
     }
-    e.arguments.forEach((a, i) => { this.braceExpr(a, params[i]); this.initializer(a, params[i], e); });   // v.push_back({1, 2})（ADR-033）
+    e.arguments.forEach((a, i) => {
+      this.braceExpr(a, params[i]); this.initializer(a, params[i], e);   // v.push_back({1, 2})（ADR-033）
+      if (ownsDtor(params[i]) && a.type === 'CallExpression') a.prvalueConsumed = true;   // 関数の結果の vector から移す（ADR-047）
+    });
+    if (name === 'resize' && e.arguments.length === 1) e.elemCtor = this.elemDefaultCtor(vt.of, e);   // ADR-047
     e.vectorMethod = name;
     if (lvalue) e.lvalue = true;
     return ret;
@@ -3110,6 +3154,7 @@ class Checker {
       if (x.type === 'ArrayExpression' || x.initList) throw this.unsupportedError('v.insert(位置, { … })', e, 'std::vector::insert with an initializer list');
       this.braceExpr(x, vt.of);
       this.initializer(x, vt.of, e);
+      if (ownsDtor(vt.of) && x.type === 'CallExpression') x.prvalueConsumed = true;   // ADR-047
     }
     args.slice(0, name === 'erase' ? args.length : 1).forEach(a => this.convertible(a, ct, a, 'arg'));
     e.vectorMethod = name;
@@ -3624,11 +3669,11 @@ class Checker {
         this.callAt = e;
         e.defaultArgs = this.checkArgs(e.arguments, ft, ov.params, e.callee.name);
         this.callAt = null;
-        if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
+        if ((isStruct(ft.ret) && this.needsDtor(ft.ret)) || ownsDtor(ft.ret)) e.tempDtor = true;
         return this.callResult(e, ft.ret);
       }
     }
-    if (isStruct(ft.ret) && this.needsDtor(ft.ret)) e.tempDtor = true;
+    if ((isStruct(ft.ret) && this.needsDtor(ft.ret)) || ownsDtor(ft.ret)) e.tempDtor = true;
     const n = e.arguments.length, np = ft.params.length;
     // 呼んだ式の書き方：関数の名前、関数へのポインタなら式（gcc は (*f) を f と書く。g++ は書かない）
     const calleeText = e.indirect ? this.sourceOf(e.callee.type === 'UnaryExpression' && e.callee.operator === '*' ? e.callee.argument : e.callee) : e.callee.name;
@@ -3661,7 +3706,7 @@ class Checker {
         throw this.unsupportedError(`${typeName(a.ctype)} の値を可変長引数（...）として渡すこと`, a, `passing a '${typeName(a.ctype)}' as a variadic argument`);
       }
       if (i < np) this.convertible(a, ft.params[i], a, 'arg', { index: i + 1, fn: calleeText }, this.paramConst(e, i));
-      if (i < np && isStruct(ft.params[i]) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
+      if (i < np && (isStruct(ft.params[i]) || ownsDtor(ft.params[i])) && ['ConstructExpression', 'CallExpression'].includes(a.type)) a.prvalueConsumed = true;
       if (i < np) this.markCopy(a, ft.params[i]);
     });
     if (e.callee.builtin === 'scanf') e.scanfTypes = e.arguments.slice(1).map(a => decay(a.ctype));
@@ -3735,6 +3780,27 @@ const CONST_PARAMS = {
 /** スコープの終わりなどに、指す先を手放す必要のある型（unique_ptr・shared_ptr と、その配列・vector。ADR-046） */
 export function ownsSmart(t) {
   return isOwningSmart(t) || ((isArray(t) || isVector(t)) && !t.adapter && ownsSmart(t.of));
+}
+
+/**
+ * デストラクタを呼ぶ必要のあるクラス（自分のデストラクタ・デストラクタを呼ぶフィールド・基底クラス）。
+ * フィールドは、クラスの配列・デストラクタを呼ぶ要素の vector・スマートポインタも数える（ADR-047）
+ */
+export function classDtor(st) {
+  if (!isStruct(st)) return false;
+  const elem = (t) => (isArray(t) ? elem(t.of) : t);
+  return !!st.cls?.ovs.get(`~${st.tag}`) || st.fields.some(f => classDtor(elem(f.type)) || ownsDtor(f.type)) || classDtor(st.base);
+}
+
+/**
+ * スコープの終わりなどに中身を壊す必要のある値の型：スマートポインタ（ADR-046）と、デストラクタを呼ぶ要素の
+ * vector・deque・queue・stack（ADR-047）、それらの配列。クラスの値そのもの（classDtor）は含まない
+ */
+export function ownsDtor(t) {
+  if (ownsSmart(t)) return true;
+  if (isArray(t)) return ownsDtor(t.of);
+  if (isVector(t) && (!t.adapter || t.adapter === 'queue' || t.adapter === 'stack')) return classDtor(t.of) || ownsDtor(t.of);
+  return false;
 }
 
 const CPP_FUNCS = {

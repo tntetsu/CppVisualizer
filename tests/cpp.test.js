@@ -321,3 +321,23 @@ test('ADR-046：数・ポインタの move(x) は写すだけで、元の値は�
   assert.equal(g.compileError, null);
   assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), Buffer.from(g.stdout).toString());
 });
+
+// ADR-047 決定 3：引数のないコンストラクタのないクラスの vector<C> v(n)・v.resize(n) は、g++ と同じく誤り
+test('ADR-047：引数のないコンストラクタがないクラスの vector<C> v(2)・v.resize(2) は g++ と同じ誤り', () => {
+  const pre = '#include <vector>\nusing namespace std;\nstruct C {\n    int id;\n    C(int i) : id(i) {}\n    ~C() {}\n};\n';
+  for (const body of ['    vector<C> v(2);\n', '    vector<C> v;\n    v.resize(2);\n']) {
+    const src = `${pre}int main() {\n${body}    return 0;\n}\n`;
+    let err = null;
+    try { runC(src, { lang: 'cpp' }); } catch (e) { err = e; }
+    assert.equal(err?.gcc, "no matching function for call to 'C::C()'");
+    assert.match(runGpp(src).compileError, /no matching function for call to .C::C\(\)./);
+  }
+});
+
+// ADR-047 決定 2：基底クラスがデストラクタを書いていると、派生クラスの移す代入でも基底の部分は写す代入（余った要素を壊す）
+test('ADR-047：デストラクタを書いた基底クラスの vector のフィールドは、移す代入でも写す代入になる（g++ と同じ出力）', () => {
+  const src = '#include <iostream>\n#include <vector>\nusing namespace std;\nstruct Item {\n    int id;\n    Item(int i) : id(i) {}\n    ~Item() { cout << "free " << id << endl; }\n};\nstruct Base {\n    vector<Item> items;\n    ~Base() { cout << "~Base" << endl; }\n};\nstruct Box : Base {\n    int n = 0;\n};\nBox make() {\n    Box b;\n    b.items.reserve(1);\n    b.items.emplace_back(9);\n    return b;\n}\nint main() {\n    Box a;\n    a.items.reserve(2);\n    a.items.emplace_back(1);\n    a.items.emplace_back(2);\n    a = make();\n    cout << "end" << endl;\n    return 0;\n}\n';
+  const g = runGpp(src);
+  assert.equal(g.compileError, null);
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), Buffer.from(g.stdout).toString());
+});

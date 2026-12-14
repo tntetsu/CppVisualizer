@@ -19,7 +19,7 @@ import {
   ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
-import { decay, ownsSmart } from './check.js';
+import { decay, ownsSmart, ownsDtor, classDtor } from './check.js';
 import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
 import { stdSort, makeHeap, pushHeap, popHeap } from './stdsort.js';
 import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
@@ -663,7 +663,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         }
         if (decl.arrayElem) (yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth));
         if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
-        if (ownsSmart(type)) { env.dtors.push({ smartVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // スコープの終わりに指す先を手放す（ADR-046）
+        if (ownsDtor(type)) { env.dtors.push({ smartVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // スコープの終わりに指す先を手放す（ADR-046）・要素を壊す（ADR-047）
       }
       yield destroyTemps(rt, d, callDepth);
       return undefined;
@@ -766,6 +766,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       const r = isStruct(fn.returnType) ? copyAggregate(v) : convert(v, decay(node.argument.ctype), fn.returnType, node.loc);
       // すべての return が同じローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
       if (node.nrvo && isStruct(fn.returnType) && isContainer(v) && v.__c.region === 'stack') { v.__c.elided = true; noteHeapWrite(); }
+      else if (node.nrvo && ownsDtor(fn.returnType)) elideSmart(env, node.argument.name);   // vector<C> のローカル変数をそのまま渡す：要素を壊さない（ADR-047）
       // 値で受け取った引数・ほかのローカル変数を返す：中身を返り値へ移す（ADR-019。string・vector・map は空になる）
       if (node.moveOut && isSmart(fn.returnType)) elideSmart(env, node.argument.name);   // return p;：持ち主を返り値へ渡す（g++ は p をそのまま返す。スコープの終わりに手放さない。ADR-046）
       else if (node.moveOut) { moveFrom(v, fn.returnType); noteHeapWrite(); }
@@ -841,11 +842,14 @@ function* _eval(node, env, rt, depth, callDepth) {
           if (old !== v) yield releaseSmart(old, lt, rt, d, callDepth, null, node.loc);
           return v;
         }
-        if (isVector(lt) && ownsSmart(lt)) {   // v = move(w)（ADR-046）：前の要素の先を手放す
-          const old = [...locate(p, lt, node.loc).get()];
+        if (node.dtorAssign) {   // v = w・v = move(w)（ADR-046・ADR-047）：前の中身のうち、本物の代入が壊すものを壊す
+          const old = snapshot(locate(p, lt, node.loc).get(), lt);
           store(p, lt, v, node.loc);
-          yield releaseValue(old, lt, rt, d, callDepth);
-          return locate(p, lt, node.loc).get();
+          const now = locate(p, lt, node.loc).get();
+          if (node.dtorAssign === 'move' && isStruct(lt) && isContainer(v) && v !== now) { moveFrom(v, lt); noteHeapWrite(); }   // 右辺の一時的な値から移す（文の終わりに、移したあとの値を壊す）
+          if (node.dtorAssign === 'move') yield moveAssignLoss(old, now, lt, rt, d, callDepth);
+          else yield copyAssignLoss(old, now, lt, rt, d, callDepth);
+          return now;
         }
         store(p, lt, v, node.loc);
         return isStruct(lt) ? locate(p, lt, node.loc).get() : v;
@@ -1063,6 +1067,10 @@ function* buildVector(vi, vt, env, rt, d, cd) {
     case 'count': {
       const n = Number((yield rv(vi.count, env, rt, d, cd)));
       if (n < 0 || n > 1 << 20) throw new CRuntimeError('uncaught', `vector の要素の数（${n}）が正しくありません`, vi.count.loc, "terminate called after throwing an instance of 'std::length_error'").cpp('std::length_error', 'cannot create std::vector larger than max_size()');
+      if (vi.elemCtor) {   // vector<C> v(n)：要素ごとに引数のないコンストラクタを呼ぶ（ADR-047）
+        for (let i = 0; i < n; i++) { v.push(makeStorage(vt.of, 'zero')); noteHeapWrite(); yield constructElem(v, i, vt.of, vi.elemCtor, vi.count.loc, env, rt, d, cd); }
+        break;
+      }
       const fill = yield valueOf(vi.fill, vt.of, env, rt, d, cd);
       for (let i = 0; i < n; i++) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
       break;
@@ -1083,20 +1091,30 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
   const elemAt = (p) => (place ? (place(p), undefined) : locate(p, vt.of, node.loc).get());
   const kind = vt.deque ? 'deque' : 'vector';
   const arg = (i) => valueOf(node.arguments[i], vt.of, env, rt, d, cd);
+  const ed = classDtor(vt.of) || ownsDtor(vt.of);   // 要素を壊すときに呼ぶものがある（ADR-046・ADR-047）
+  const argIn = (i) => elemArg(node.arguments[i], vt.of, env, rt, d, cd);
   switch (name) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
-    case 'push_back': { const x = (yield arg(0)); vecChange(v, v.length, v.length + 1, node.emplace ? 'emplace_back' : 'push_back'); v.push(x); noteHeapWrite(); return undefined; }
+    case 'push_back': {
+      const x = (yield argIn(0));
+      const old = ed ? [...v] : null;
+      const re = vecChange(v, v.length, v.length + 1, node.emplace ? 'emplace_back' : 'push_back');
+      v.push(x);
+      noteHeapWrite();
+      if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）
+      return undefined;
+    }
     case 'pop_back': {
       if (!v.length) throw new CRuntimeError('out-of-bounds', `空の ${kind} に pop_back しようとしました`, node.loc, `pop_back() called on empty std::${kind}`);
       vecChange(v, v.length - 1, v.length - 1, 'pop_back');
       const x = v.pop();
       noteHeapWrite();
-      if (ownsSmart(vt.of)) yield releaseValue(x, vt.of, rt, d, cd);   // ADR-046
+      if (ed) yield destroyDetached(x, vt.of, rt, d, cd);   // ADR-046・ADR-047
       return undefined;
     }
     case 'push_front': {   // deque（ADR-043）：すべてのイテレーターが使えなくなる。参照は同じ要素を指したまま
-      const x = (yield arg(0));
+      const x = (yield argIn(0));
       dqInvalidate(v, -Infinity, Infinity, node.emplace ? 'emplace_front' : 'push_front');
       dqShift(v, -1);
       v.unshift(x);
@@ -1107,14 +1125,17 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
       if (!v.length) throw new CRuntimeError('out-of-bounds', '空の deque に pop_front しようとしました', node.loc, 'pop_front() called on empty std::deque');
       dqInvalidate(v, dqLo(v), dqLo(v) + 1, 'pop_front');
       dqShift(v, 1);
-      v.shift();
-      noteHeapWrite();
+      {
+        const x = v.shift();
+        noteHeapWrite();
+        if (ed) yield destroyDetached(x, vt.of, rt, d, cd);   // ADR-047
+      }
       return undefined;
     case 'clear': {
       vecChange(v, 0, 0, 'clear');
       const old = v.splice(0);
       noteHeapWrite();
-      if (ownsSmart(vt.of)) for (const x of old) yield releaseValue(x, vt.of, rt, d, cd);   // ADR-046：前から壊す（libstdc++ の _Destroy）
+      if (ed) for (const x of old) yield destroyDetached(x, vt.of, rt, d, cd);   // ADR-046・ADR-047：前から壊す（libstdc++ の _Destroy）
       return undefined;
     }
     case 'front': case 'back':
@@ -1127,16 +1148,33 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
     }
     case 'resize': {
       const n = Number((yield rv(node.arguments[0], env, rt, d, cd)));
-      const fill = node.arguments[1] ? (yield arg(1)) : (yield valueOf(null, vt.of, env, rt, d, cd));
-      if (n !== v.length) vecChange(v, Math.min(n, v.length), n, 'resize');
-      if (ownsSmart(vt.of) && v.length > n) { const old = v.splice(n); noteHeapWrite(); for (const x of old) yield releaseValue(x, vt.of, rt, d, cd); }   // ADR-046
-      while (v.length > n) v.pop();
-      while (v.length < n) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
+      const given = !!node.arguments[1];
+      const fill = given ? (yield arg(1)) : (yield valueOf(null, vt.of, env, rt, d, cd));
+      const len = v.length;
+      const old = ed && n > len ? [...v] : null;
+      const re = n !== len ? vecChange(v, Math.min(n, len), n, 'resize') : false;
+      if (len > n) {   // 減らす：後ろの要素を前から壊す（ADR-046・ADR-047）
+        const gone = v.splice(n);
+        noteHeapWrite();
+        if (ed) for (const x of gone) yield destroyDetached(x, vt.of, rt, d, cd);
+        return undefined;
+      }
+      for (let i = len; i < n; i++) {
+        if (!given && node.elemCtor) { v.push(makeStorage(vt.of, 'zero')); noteHeapWrite(); yield constructElem(v, i, vt.of, node.elemCtor, node.loc, env, rt, d, cd); }   // 引数のないコンストラクタ（ADR-047）
+        else v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
+      }
       noteHeapWrite();
+      if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）
+      else if (given && n > len && !vt.deque) yield destroyDetached(copyValue(fill), vt.of, rt, d, cd);   // 容量に収まる：本物が作った一時的な写し（_M_fill_insert の _Temporary_value）
       return undefined;
     }
     case 'erase': case 'insert': return (yield vectorEdit(node, v, vt, env, rt, d, cd));   // v.erase(it)・v.insert(it, x)（ADR-038）
-    case 'reserve': vecReserve(v, Number((yield rv(node.arguments[0], env, rt, d, cd))), 'reserve'); noteHeapWrite(); return undefined;   // ADR-038
+    case 'reserve': {   // ADR-038
+      const old = ed ? [...v] : null;
+      if (vecReserve(v, Number((yield rv(node.arguments[0], env, rt, d, cd))), 'reserve') && ed) yield relocateOld(old, vt.of, rt, d, cd);   // ADR-047
+      noteHeapWrite();
+      return undefined;
+    }
     case 'capacity': return BigInt(vecCapacity(v));
     case 'begin': case 'cbegin': return makeIter(v, 0, vt.of);   // イテレーター（ADR-038）：ポインタと同じ値（画面の矢印）
     case 'end': case 'cend': return makeIter(v, v.length, vt.of);
@@ -1169,22 +1207,35 @@ function* vectorEdit(node, v, vt, env, rt, d, cd) {
       throw new CRuntimeError('out-of-bounds', 'end() の位置を erase しようとしました（end() は最後の要素の次の位置で、消す要素はありません）', node.loc,
         'attempt to erase from container with a past-the-end iterator.');
     }
-    if (vt.deque) dequeErase(v, i, j);
-    else if (j > i) vecChange(v, i, v.length - (j - i), 'erase');
-    const gone = v.splice(i, j - i);
+    const orig = [...v];
+    const front = vt.deque ? dequeErase(v, i, j) === 'front' : false;
+    if (!vt.deque && j > i) vecChange(v, i, v.length - (j - i), 'erase');
+    v.splice(i, j - i);
     noteHeapWrite();
-    if (ownsSmart(vt.of)) for (const x of gone) yield releaseValue(x, vt.of, rt, d, cd);   // ADR-046
+    if (j > i && (classDtor(vt.of) || ownsDtor(vt.of))) yield eraseLoss(orig, i, j, vt.of, front, rt, d, cd);   // ADR-046・ADR-047
     return makeIter(v, i, vt.of);
   }
   const n = node.arguments.length === 3 ? Number(numeric((yield rv(node.arguments[1], env, rt, d, cd)))) : 1;
-  const x = yield valueOf(node.arguments[node.arguments.length - 1], vt.of, env, rt, d, cd);
+  const xNode = node.arguments[node.arguments.length - 1];
+  const x = yield elemArg(xNode, vt.of, env, rt, d, cd);
+  const ed = classDtor(vt.of) || ownsDtor(vt.of);
+  const len = v.length, old = ed ? [...v] : null;
+  let re = false;
   if (vt.deque) {   // deque（ADR-043）：すべてのイテレーターが使えなくなる。先頭の側に足すか後ろの側に足すかは libstdc++ と同じ
     dqInvalidate(v, -Infinity, Infinity, 'insert');
     // insert(begin()) は push_front、途中は前にある要素の数が半分より少なければ先頭の側（_M_insert_aux・_M_fill_insert）
     if (i === 0 || (i !== v.length && i < Math.floor(v.length / 2))) dqShift(v, -n);
-  } else if (n > 0) vecChange(v, i, v.length + n, 'insert');
+  } else if (n > 0) re = vecChange(v, i, v.length + n, 'insert');
   v.splice(i, 0, ...Array.from({ length: n }, () => copyValue(x)));
   noteHeapWrite();
+  if (ed && n > 0) {   // ADR-047：本物が壊すもの
+    const fillForm = node.arguments.length === 3;
+    if (re) yield relocateOld(old, vt.of, rt, d, cd);   // 領域を取り直した：古い要素
+    else if (vt.deque ? i > 0 && i < len : fillForm || (i < len && xNode.lvalue)) {
+      // 途中に入れる：本物が作った一時的な写し（vector は _Temporary_value、deque は _M_insert_aux の __x_copy）。1 つ入れるなら移したあと
+      yield destroyDetached(fillForm ? copyValue(x) : movedRest(x, vt.of), vt.of, rt, d, cd);
+    }
+  }
   return makeIter(v, i, vt.of);
 }
 
@@ -1194,12 +1245,13 @@ function* vectorEdit(node, v, vt, env, rt, d, cd) {
  * （先頭の側を詰めると、先頭の動かない番号が進む）
  */
 function dequeErase(v, i, j) {
-  if (j === i) return;
+  if (j === i) return null;
   const lo = dqLo(v), n = v.length, k = j - i;
   if (j - i === 1 ? (i === 0 || i === n - 1) : (i === 0 || j === n)) dqInvalidate(v, lo + i, j === n ? Infinity : lo + j, 'erase');   // 後ろまで消すなら end() も（pop_back と同じ）
   else dqInvalidate(v, -Infinity, Infinity, 'erase');
-  if (i === 0 && j === n) return;   // すべてを消す：clear と同じ
-  if (k === 1 ? i < (n >> 1) : i <= Math.floor((n - k) / 2)) dqShift(v, k);
+  if (i === 0 && j === n) return 'back';   // すべてを消す：clear と同じ（前から壊す）
+  if (k === 1 ? i < (n >> 1) : i <= Math.floor((n - k) / 2)) { dqShift(v, k); return 'front'; }   // 先頭の側を詰めた（先頭の [0, k) を壊す。ADR-047）
+  return 'back';
 }
 
 /**
@@ -1500,15 +1552,18 @@ function* adapterCall(node, env, rt, d, cd, place = null) {
       noteHeapWrite();
       return undefined;
     }
-    case 'pop':
+    case 'pop': {
       if (!v.length) throw empty();
-      if (A === 'queue') v.shift();
+      let x;
+      if (A === 'queue') x = v.shift();
       else {
         if (A === 'priority_queue' && v.length > 1) { const ops = pqOps(); popHeap(0, v.length - 1, v.length - 1, ops); }   // std::pop_heap
-        v.pop();
+        x = v.pop();
       }
       noteHeapWrite();
+      if (A !== 'priority_queue' && (classDtor(t.of) || ownsDtor(t.of))) yield destroyDetached(x, t.of, rt, d, cd);   // queue・stack（中は deque。ADR-047）
       return undefined;
+    }
     case 'front': case 'back': case 'top':
       if (!v.length) throw empty();
       return elemAt(name === 'front' || A === 'priority_queue' ? 0 : v.length - 1);   // priority_queue の top は先頭（const。静的な検査が書き換えを止める）
@@ -2495,7 +2550,8 @@ function* forOf(node, env, rt, d, cd) {
         if (isOwningSmart(vt) && isPtr(bound)) { bound.base.__c.useCount++; noteHeapWrite(); }   // for (auto s : v)：shared_ptr を写す（ADR-046）
       }
       const r = yield evaluate(node.body, lenv, rt, d, cd);
-      if (isOwningSmart(vt) && !parts) yield releaseSmart(lenv.bindings.get(name), vt, rt, d, cd, null, node.left.loc);   // 回の終わりに写しを手放す
+      if (!parts && isStruct(vt) && classDtor(vt)) yield destroy(makePtr(lenv.bindings.get(name), 0, vt), vt, rt, d, cd);   // for (C x : v)：回の終わりに写しを壊す（ADR-047）
+      else if (!parts && ownsDtor(vt)) yield releaseValue(lenv.bindings.get(name), vt, rt, d, cd, null, node.left.loc);   // 回の終わりに写しを手放す（shared_ptr。ADR-046）・壊す（vector<C>。ADR-047）
       if (r instanceof BreakSignal) break;
       if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
       // map：次の要素へ進む所（for の行の初め。gdb はそこで、for の行で宣言したループの変数を見せない）では、変数を見せない。
@@ -2579,7 +2635,11 @@ function moveFrom(v, t) {
   else if (isMap(t)) { if (isCppMap(v)) v.items.length = 0; }
   else if (isArray(t)) { if (Array.isArray(v)) for (const x of v) moveFrom(x, t.of); }
   else if (isStruct(t) && v?.fields) {
-    for (const f of t.fields) if (implicitMove(f.owner ?? t)) moveFrom(v.fields[f.name], f.type);
+    for (const f of t.fields) {
+      if (!implicitMove(f.owner ?? t)) continue;
+      if (isSmart(f.type)) v.fields[f.name] = null;   // スマートポインタのフィールドは空になる（ADR-047）
+      else moveFrom(v.fields[f.name], f.type);
+    }
   }
 }
 /**
@@ -2711,12 +2771,138 @@ function* releaseSmart(v, t, rt, d, cd, site = null, loc = null) {
   noteHeapWrite();
 }
 
-/** 型 t の値 v の中のスマートポインタを手放す（スマートポインタ・その配列（後ろから）・vector（前から）） */
+/**
+ * 型 t の値 v の中身を壊す：スマートポインタを手放し（ADR-046）、デストラクタを呼ぶ要素を壊す（ADR-047）。
+ * 配列は後ろから、vector・deque は前から（libstdc++ の _Destroy・_M_destroy_data）
+ */
 function* releaseValue(v, t, rt, d, cd, site = null, loc = null) {
   if (isOwningSmart(t)) return (yield releaseSmart(v, t, rt, d, cd, site, loc));
   if (!Array.isArray(v)) return;
   const idx = [...v.keys()];
-  for (const i of isArray(t) ? idx.reverse() : idx) yield releaseValue(v[i], t.of, rt, d, cd, site, loc);
+  for (const i of isArray(t) ? idx.reverse() : idx) {
+    if (isStruct(t.of)) { if (classDtor(t.of)) yield destroy(isArray(t) ? makePtr(v, i * t.of.size, t.of) : elemPtrOf(v, i, t.of), t.of, rt, d, cd, site ?? 'implicit'); }
+    else yield releaseValue(v[i], t.of, rt, d, cd, site, loc);
+  }
+}
+
+/**
+ * 移したあとに元に残る値（ADR-047）：vector・string・map は空、スマートポインタは空。暗黙のムーブのないクラス
+ * （デストラクタ・写すコンストラクタ・operator= を書いたクラス）は写すので、元の値のまま
+ */
+function movedRest(x, t) {
+  if (isSmart(t)) return null;
+  if (isStringType(t)) return new CppString();
+  if (isVector(t)) { const v = []; v.__c = { ctype: t }; return v; }
+  if (isMap(t)) return makeStorage(t, 'zero');
+  if (isArray(t) && Array.isArray(x)) { const a = x.map(e => movedRest(e, t.of)); a.__c = { ctype: t }; return a; }
+  if (isStruct(t) && x?.fields) {
+    if (!implicitMove(t)) return copyValue(x);
+    const fields = {};
+    for (const f of t.fields) fields[f.name] = implicitMove(f.owner ?? t) ? movedRest(x.fields[f.name], f.type) : copyValue(x.fields[f.name]);
+    return { __type__: 'CStruct', __c: { ctype: t }, fields };
+  }
+  return x;
+}
+
+/** 代入の前の値（ADR-047）：代入で中身が入れ替わる vector の並びと容量を残す（要素の値はそのまま使う） */
+function snapshot(x, t) {
+  if (isVector(t) && Array.isArray(x)) { const a = [...x]; a.__c = { ctype: t, cap: vecCapacity(x) }; return a; }
+  if (isArray(t) && Array.isArray(x)) { const a = x.map(e => snapshot(e, t.of)); a.__c = { ctype: t }; return a; }
+  if (isStruct(t) && x?.fields) {
+    const fields = {};
+    for (const f of t.fields) fields[f.name] = snapshot(x.fields[f.name], f.type);
+    return { __type__: 'CStruct', __c: { ctype: t }, fields };
+  }
+  return x;
+}
+
+/** コンテナから取り出した値（もう並びにない要素・本物が作る一時的な写し）を壊す（ADR-047。ライブラリの中から呼ぶ） */
+function* destroyDetached(x, t, rt, d, cd, site = null) {
+  if (isStruct(t)) {
+    if (!classDtor(t) || !x?.fields) return;
+    x.__c = rt.alloc.meta(t, 'stack', null);   // 壊す間だけの箱（this が指す先）
+    noteHeapWrite();
+    yield destroy(makePtr(x, 0, t), t, rt, d, cd, site ?? 'implicit');
+    return;
+  }
+  if (ownsDtor(t)) yield releaseValue(x, t, rt, d, cd, site);
+}
+
+/** 領域を取り直した vector：古い要素（移したあとの値）を前から壊す（libstdc++ の __relocate_a。ADR-047） */
+function* relocateOld(old, t, rt, d, cd) {
+  for (const x of old) yield destroyDetached(movedRest(x, t), t, rt, d, cd);
+}
+
+/** 移す代入 dst = move(src) で、左辺の前の中身のうち壊すもの（ADR-047）。暗黙のムーブのないクラスは写す代入 */
+function* moveAssignLoss(dst, src, t, rt, d, cd) {
+  if (isOwningSmart(t)) { if (dst !== src) yield releaseSmart(dst, t, rt, d, cd, 'implicit'); return; }
+  if (isVector(t)) { if (ownsDtor(t)) yield releaseValue(dst, t, rt, d, cd); return; }
+  if (isArray(t) && Array.isArray(dst)) { for (let i = 0; i < dst.length; i++) yield moveAssignLoss(dst[i], src[i], t.of, rt, d, cd); return; }
+  if (isStruct(t) && dst?.fields) {
+    if (!implicitMove(t)) return (yield copyAssignLoss(dst, src, t, rt, d, cd));
+    for (const f of t.fields) {
+      if (implicitMove(f.owner ?? t)) yield moveAssignLoss(dst.fields[f.name], src.fields[f.name], f.type, rt, d, cd);
+      else yield copyAssignLoss(dst.fields[f.name], src.fields[f.name], f.type, rt, d, cd);
+    }
+  }
+}
+
+/**
+ * 写す代入 dst = src で、左辺の前の中身のうち壊すもの（ADR-047。libstdc++ の vector::operator=）：右辺の要素の数が
+ * 容量を超えれば前の要素をすべて、そうでなければ余った後ろの要素を壊す（deque は容量がないので、余った後ろだけ）
+ */
+function* copyAssignLoss(dst, src, t, rt, d, cd) {
+  if (isVector(t) && Array.isArray(dst)) {
+    if (!ownsDtor(t)) return;
+    const xlen = src.length;
+    if (!t.deque && xlen > vecCapacity(dst)) { yield releaseValue(dst, t, rt, d, cd); return; }
+    for (let i = 0; i < Math.min(xlen, dst.length); i++) yield copyAssignLoss(dst[i], src[i], t.of, rt, d, cd);
+    for (let i = xlen; i < dst.length; i++) yield destroyDetached(dst[i], t.of, rt, d, cd);
+    return;
+  }
+  if (isArray(t) && Array.isArray(dst)) { for (let i = 0; i < dst.length; i++) yield copyAssignLoss(dst[i], src[i], t.of, rt, d, cd); return; }
+  if (isStruct(t) && dst?.fields) for (const f of t.fields) yield copyAssignLoss(dst.fields[f.name], src.fields[f.name], f.type, rt, d, cd);
+}
+
+/**
+ * vector・deque の [i, j) を消したとき（erase。ADR-047）：残す要素を移す代入で詰め、余った端の要素を壊す（libstdc++ の
+ * vector::_M_erase・deque::_M_erase）。orig は消す前の並び。front：deque が先頭の側を詰めた
+ */
+function* eraseLoss(orig, i, j, t, front, rt, d, cd) {
+  const n = orig.length, k = j - i;
+  if (!front) {   // 後ろを前へ詰める：k 番目は orig[k + (j - i)] を受け取り、[n - k, n) を壊す
+    for (let x = i; x < n - k; x++) yield moveAssignLoss(x < j ? orig[x] : movedRest(orig[x], t), orig[x + k], t, rt, d, cd);
+    for (let x = n - k; x < n; x++) yield destroyDetached(x >= j ? movedRest(orig[x], t) : orig[x], t, rt, d, cd);
+    return;
+  }
+  // 前を後ろへ詰める（move_backward）：x 番目（j - 1 から k まで）は orig[x - k] を受け取り、[0, k) を壊す
+  for (let x = j - 1; x >= k; x--) yield moveAssignLoss(x >= i ? orig[x] : movedRest(orig[x], t), orig[x - k], t, rt, d, cd);
+  for (let x = 0; x < k; x++) yield destroyDetached(x < i ? movedRest(orig[x], t) : orig[x], t, rt, d, cd);
+}
+
+/**
+ * push_back・insert などに渡す要素の値（ADR-047）。一時的なクラスの値（f() の結果など）は、暗黙のムーブがあれば
+ * 本物と同じく中身を移す（あとで文の終わりに壊す一時的な値は、vector・スマートポインタのフィールドが空になる）
+ */
+function* elemArg(n, et, env, rt, d, cd) {
+  if (!n || n.lvalue || n.initList || !isStruct(et) || !implicitMove(et) || !classDtor(et)) return (yield valueOf(n, et, env, rt, d, cd));
+  const raw = yield rv(n, env, rt, d, cd);
+  if (!isContainer(raw)) return raw;
+  const x = copyAggregate(raw);
+  moveFrom(raw, et);
+  noteHeapWrite();
+  return x;
+}
+
+/** vector<C> v(n)・v.resize(n) の i 番目の要素を、引数のないコンストラクタで作る（ADR-047。ライブラリの中から呼ぶ） */
+function* constructElem(v, i, et, info, loc, env, rt, d, cd) {
+  const p = elemPtrOf(v, i, et);
+  if (info.key) {
+    const fn = rt.functions.get(info.key);
+    yield callFunction(fn, (yield argValues([], fn, info.defaults ?? [], env, rt, d, cd)), rt, d, cd, loc, null, p, 'implicit');
+  } else {
+    yield initMembersDefault(locate(p, et, loc).get(), et, rt, d, cd);
+  }
 }
 
 /** p.get()・p.reset(…)・p.release()・s.use_count()・w.lock()・w.expired()（ADR-046） */
@@ -2775,7 +2961,7 @@ function* moveCall(node, env, rt, d, cd) {
 
 /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
 function hasDtor(st) {
-  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type) || hasDtor(arrayClass(f.type)) || ownsSmart(f.type)) || hasDtor(st.base));
+  return classDtor(st);   // vector<C> のフィールドも（ADR-047）
 }
 
 /** クラスの配列の要素のクラス（C items[2] の C。ADR-021）。クラスの配列でなければ null */
@@ -2975,7 +3161,7 @@ function* destroy(p, st, rt, d, cd, site = null) {
 function* destroyMembers(p, st, rt, d, cd, implicit = false) {
   for (const f of [...st.fields].reverse()) {
     if ((f.owner ?? st) !== st) continue;
-    if (ownsSmart(f.type)) { yield releaseValue(locate(makePtr(p.base, p.offset + f.offset, f.type), f.type, null).get(), f.type, rt, d, cd, implicit ? 'implicit' : null); continue; }   // ADR-046
+    if (ownsDtor(f.type)) { yield releaseValue(locate(makePtr(p.base, p.offset + f.offset, f.type), f.type, null).get(), f.type, rt, d, cd, implicit ? 'implicit' : null); continue; }   // ADR-046
     if (hasDtor(f.type)) (yield destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null));
     const et = arrayClass(f.type);
     if (hasDtor(et)) for (let i = arrayCount(f.type) - 1; i >= 0; i--) yield destroy(makePtr(p.base, p.offset + f.offset + i * et.size, et), et, rt, d, cd, implicit ? 'implicit' : null);
@@ -3024,6 +3210,7 @@ function* destroyTemps(rt, d, cd) {
   rt.temps = [];
   for (const box of list.reverse()) {
     if (box.smartTemp) { yield releaseSmart(box.smartTemp, box.type, rt, d, cd, null, box.loc); continue; }   // make_unique<T>(…) の使い捨て（ADR-046）
+    if (isVector(box.__c.ctype)) { yield releaseValue(box, box.__c.ctype, rt, d, cd); continue; }   // 関数が返した vector の使い捨て（ADR-047）
     yield destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd);
   }
 }
@@ -3065,7 +3252,7 @@ function* construct(node, env, rt, d, cd) {
     }
   } else if (node.ctor) {
     const ctor = rt.functions.get(node.ctor);
-    yield callFunction(ctor, (yield argValues(node.args, ctor, node.defaultArgs ?? [], env, rt, d, cd)), rt, d, cd, node.loc, null, makePtr(box, 0, st));
+    yield callFunction(ctor, (yield argValues(node.args, ctor, node.defaultArgs ?? [], env, rt, d, cd)), rt, d, cd, node.loc, null, makePtr(box, 0, st), node.emplaced ? 'implicit' : null);   // emplace_back(…)：ライブラリの中から作る（ADR-047）
   } else (yield initMembersDefault(box, st, rt, d, cd));
   if (node.tempDtor && !node.prvalueConsumed) (rt.temps ??= []).push(box);
   return box;
@@ -3770,7 +3957,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
     if (isStruct(p.ctype) || isVector(p.ctype) || isMap(p.ctype)) assignAggregate(fenv.bindings.get(p.name), args[i]);
     else fenv.bindings.set(p.name, args[i]);
     if (isStruct(p.ctype) && p.ctype.cls && hasDtor(p.ctype)) fenv.dtors.push(fenv.bindings.get(p.name));   // 値渡しのオブジェクト
-    if (ownsSmart(p.ctype)) fenv.dtors.push({ smartVar: p.name, scope: fenv, type: p.ctype, loc: p.loc ?? fn.loc });   // 値で受け取ったスマートポインタ（ADR-046）
+    if (ownsDtor(p.ctype)) fenv.dtors.push({ smartVar: p.name, scope: fenv, type: p.ctype, loc: p.loc ?? fn.loc });   // 値で受け取ったスマートポインタ（ADR-046）・vector（ADR-047）
   });
   if (fn.variadic) varargsBox(fn, args, callNode, fenv, rt);
   rt.callCount += 1;
