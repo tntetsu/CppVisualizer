@@ -8,17 +8,17 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 
 ### 今の状態
 
-- **関数を渡すアルゴリズムと <numeric>（ADR-045。田中さん「すべて案の通りお願いします」）＝ コミット済み・push していない**（確認：coverage は理由のない行 0、test:dom は 61 本・4331 件同じ、mutation は変わった 65 通りすべてを見つけた）。使えるもの：find_if・find_if_not・count_if・all_of・any_of・none_of・for_each・transform・remove_if・fill・copy・remove・unique・accumulate・iota・gcd・lcm（check.js の algo2Func・algoCallable・algoWritable、interpreter.js の algoRange・callAlgoFn・algo2Call、parse.js の numeric と `::` を Unsupported に）。渡した関数は site 'library' で呼ぶ。題材 54（g++・gdb と同じ）、compile-errors 11、ub 8、unsupported 8（algo_find_if.cpp を algo_copy_if.cpp に替えた）・cpp.test に関数へのポインタ、ADR-045 例 1〜3（直す前で落ちることを確かめた）、mutation 13 通り。gdb の道具は vector・deque でも読めないコンテナを飛ばす。ADR-030 例 1・ADR-038 例 4 の「まだ」の関数を stable_sort・copy_if に替えた（ADR の本文にも追記）。library-limits.json を classify で書き直した（関数 31・まだ 5）。同じ日に比較表を直した（agentic-coding-notes の 605be43。push しない）。**次**：比較表の「列の高階の処理」を直す（agentic-coding-notes）→ push・0.1.16 は田中さんに確かめる。その次はスマートポインタ、最後にスレッド（XR-053）
+- **関数を渡すアルゴリズムと <numeric>（ADR-045。田中さん「すべて案の通りお願いします」）＝ コミット 85d0218・push していない**（確認：coverage は理由のない行 0、test:dom は 61 本・4331 件同じ、mutation は変わった 65 通りすべてを見つけた）。使えるもの：find_if・find_if_not・count_if・all_of・any_of・none_of・for_each・transform・remove_if・fill・copy・remove・unique・accumulate・iota・gcd・lcm（check.js の algo2Func・algoCallable・algoWritable、interpreter.js の algoRange・callAlgoFn・algo2Call、parse.js の numeric と `::` を Unsupported に）。渡した関数は site 'library' で呼ぶ。題材 54（g++・gdb と同じ）、compile-errors 11、ub 8、unsupported 8（algo_find_if.cpp を algo_copy_if.cpp に替えた）・cpp.test に関数へのポインタ、ADR-045 例 1〜3（直す前で落ちることを確かめた）、mutation 13 通り。gdb の道具は vector・deque でも読めないコンテナを飛ばす。ADR-030 例 1・ADR-038 例 4 の「まだ」の関数を stable_sort・copy_if に替えた（ADR の本文にも追記）。library-limits.json を classify で書き直した（関数 31・まだ 5）。同じ日に比較表を直した（agentic-coding-notes の 605be43。push しない）。比較表の「列の高階の処理」も直した（agentic-coding-notes の f25ec8f。push しない）。田中さん「おねがいします」で push・0.1.16 の公開と、スマートポインタの実装の許可が出た。**0.1.16 の版上げを作業中（コミットしていない）**：README 日英・library.md 日英（変更の記録の「次の版」→ 0.1.16（2026-12-14）、「次の版から」→「0.1.16 から」）・lib/example.html・src/lib の 3 つを 0.1.16 に書き換えた。3 つの確認を同時に流している（結果は scratchpad の cov.log・dom.log・mut.log）。**次**：確認が通ったら版上げをコミット → 85d0218 と版上げを push → CI → build-lib --release → Release cpp-interpreter-v0.1.16 → 公開の実行 → Pages の確かめ
+- **スマートポインタ（ADR-046 の予定）＝ 田中さん「おねがいします」で案のとおり作る許可。0.1.16 の公開のあとに作り始める（コードはまだ変えていない）**。調べて分かったこと：`std::move` がまだ使えない（「標準ライブラリの関数 move は、まだ対応していません」）ので、`move(x)` も一緒に作る（string・vector など・移す処理を書いていないクラス。`T(T&&)` を書いたクラスはまだ）。前からの抜け：デストラクタを書いたクラスの vector は要素のデストラクタを呼ばない（g++ は 2 回、エンジンは 1 回。直すか「まだ」で止めるかは田中さんに尋ねる）。値の持ち方の案：スマートポインタの値はふつうの CPtr（null）にし、型で所有を決める。shared_ptr の数は HEAP の箱の __c に持ち、言語プロファイルの label に出す（JSVisualizer は変えない）。g++ 13・gdb で確かめたこと：gdb は `p = std::unique_ptr<int> = {get() = 0x…}`、`s = std::shared_ptr<Node> (use count 2, weak count 1) = {get() = 0x…}`、`weak_ptr` も同じ形、`vector<unique_ptr<Node>>` も読める（比べる道具で get() のアドレスを HEAP の箱に対応させれば比べられる）。案の要点：unique_ptr・make_unique・shared_ptr・make_shared・weak_ptr（lock・expired）、`*`・`->`・get・reset・release・move・use_count・`if (p)`・nullptr との比べ、引数・戻り値・vector・クラスのフィールド（連結リスト・木）、基底クラスの unique_ptr。見せ方は今のポインタの矢印で HEAP の箱を指し、自動の解放（デストラクタも本物の順）。空の unique_ptr の参照・同じ生ポインタを 2 つに渡す・get() を delete は止め、コピーは g++ と同じ文面、shared_ptr の循環は解放し忘れとして示す。まだ：`unique_ptr<T[]>`・デリーター・enable_shared_from_this・pointer_cast。shared_ptr の参照の数を画面の部品を変えずに出せるかは最初に確かめる（変えるなら先に相談）
 - **map の pair・構造体のキー（ADR-044）＝ コミット 33360dd（engine）・271b48f（lib 0.1.15）を push、CI run 49190711224 success、Release cpp-interpreter-v0.1.15、公開の run 49191247816 success**（lib/c-・cpp-interpreter-0.1.15.js は 200）。台帳 XR-049 は agentic-coding-notes の cbc54cf、比較表は 605be43（どちらも push しない）
 
 ### 次のセッションの最初にやること
 
-1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる（agentic-coding-notes は cbc54cf・605be43 などが push 前。いつもどおり push しない）。push・公開は田中さんに確認を取ってから
-2. （ADR-045 はコミット済み。番号は git log の先頭）
-3. 比較表（agentic-coding-notes の docs/feature-parity.md）の「列の高階の処理」の C/C++ を ADR-045 に合わせて直し、コミットする（push しない）
-4. ADR-045 の push・0.1.16 の公開を田中さんに確かめる。その次は（田中さんが決めた順で）スマートポインタ、最後にスレッド（台帳 XR-053）
-5. 前から気づいている小さなずれ（直すかは田中さんに尋ねる）：sort の比べ方に引数の数の違う関数へのポインタを渡したときの英語の文面が g++（too few arguments to function）と違い、型の書き方に空白が 2 つ入る（gppTypeName の関数へのポインタ。ADR-045 決定 9）。比べ方の中の未初期化の説明の名前が `[0].y` になる（ADR-044 決定 6）
-6. 台帳の「まだ」の項目：XR-001（学期後のマージ）・XR-009（ハーネスの共有の置き場、学期後）・XR-053（スレッド）
+1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）で、push していないものを確かめる（agentic-coding-notes は cbc54cf・605be43・f25ec8f などが push 前。いつもどおり push しない）。push・公開は田中さんに確認を取ってから
+2. ADR-045 はコミット 85d0218（push していない）。比較表も f25ec8f で直した
+3. 0.1.16 の版上げ（作業中）を確認・コミット・push・公開する（許可は出ている）。そのあとスマートポインタ（ADR-046）を作る。最後にスレッド（台帳 XR-053）
+4. 前から気づいている小さなずれ（直すかは田中さんに尋ねる）：sort の比べ方に引数の数の違う関数へのポインタを渡したときの英語の文面が g++（too few arguments to function）と違い、型の書き方に空白が 2 つ入る（gppTypeName の関数へのポインタ。ADR-045 決定 9）。比べ方の中の未初期化の説明の名前が `[0].y` になる（ADR-044 決定 6）
+5. 台帳の「まだ」の項目：XR-001（学期後のマージ）・XR-009（ハーネスの共有の置き場、学期後）・XR-053（スレッド）
 
 ### 利用者とのやり取りで決まっていること
 
