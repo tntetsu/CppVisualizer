@@ -619,6 +619,9 @@ const MUTATIONS = [
   { name: 'スレッド：detach したスレッドが途中で止まったことを知らせない', file: 'src/engine/c-debugger.js',
     from: "    noteDetached(recorder, rt, noticeLang);", to: '', test: 'tests/adr-examples.test.js' },
 
+  { name: 'スレッド：値で渡す引数を 1 つずらす（gdb とスレッドごとに比べて見つける）', file: 'src/engine/interpreter.js',
+    from: "    if (!isRef(p)) { vals.push(cv); continue; }", to: "    if (!isRef(p)) { vals.push(typeof cv === 'number' ? cv + 1 : cv); continue; }", test: 'tests/line-state.test.js' },
+
   // デストラクタを書いたクラスの vector・deque（ADR-047）
   { name: 'vector の要素：領域を取り直しても古い要素を壊さない', file: 'src/engine/interpreter.js',
     from: '      if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）\n      return undefined;', to: '      return undefined;', test: 'tests/adr-examples.test.js' },

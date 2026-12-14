@@ -231,6 +231,10 @@ def srepr(v, depth=0):
             return 'NULL' if int(ptr) == 0 else '<ptr>'
         except (gdb.error, AttributeError, IndexError, gdb.MemoryError):
             return '?'
+    if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()).startswith('std::atomic<'):   # atomic<int>（ADR-048）：中の値（libstdc++ の _M_i）
+        if is_pattern(v):
+            return '?'
+        return srepr(atomic_value(v), depth)
     if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(basic_)?[io]stream', str(t.unqualified())):   # ostream &os（Phase 7c）
         return '<stream>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない
@@ -274,6 +278,19 @@ def srepr(v, depth=0):
     if code in (gdb.TYPE_CODE_INT, gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_BOOL, gdb.TYPE_CODE_ENUM):
         return str(int(v))
     return str(v)
+
+
+def atomic_value(v):
+    """std::atomic<T> の中の値（__atomic_base<T> の _M_i。atomic<bool> は _M_base の中）"""
+    for f in v.type.strip_typedefs().fields():
+        if f.name == '_M_i':
+            return v['_M_i']
+        if f.is_base_class or f.name == '_M_base':
+            return atomic_value(v[f])
+    raise gdb.error('atomic の値がない')
+
+
+SYNC_TYPES = re.compile(r'std::(thread|mutex|lock_guard<|unique_lock<|vector<std::thread)')
 
 
 def flat_fields(v):
@@ -393,6 +410,9 @@ def visible_vars(frame, line, visited):
                 continue
             # va_list（<stdarg.h>。中身は処理系の作り。エンジンの側も比べない。ADR-031）
             if str(sym.type) == 'va_list':
+                continue
+            # thread・mutex・lock_guard・unique_lock・vector<thread>（中身は処理系の作り。エンジンの側も比べない。ADR-048）
+            if SYNC_TYPES.match(str(sym.type.strip_typedefs().unqualified())):
                 continue
             # 関数の中の static の変数は、そのブロックの中ならいつも見える（宣言の行には命令がなく、プログラムの始まりに初期化済み）
             is_static = sym.is_variable and sym.addr_class == gdb.SYMBOL_LOC_STATIC
@@ -550,8 +570,114 @@ def main():
             break
 
 
+def uses_threads():
+    with open(os.environ['TRACE_SRC']) as fh:
+        return '#include <thread>' in fh.read()
+
+
+def main_threads():
+    """スレッドを使うプログラム（ADR-048）：スレッドごとに、変数の状態の変化の列を取る。
+
+    gdb は本物の順でスレッドを動かすので、エンジン（止まる所だけで切り替える）とは、スレッドをまたいだ順が違う。
+    そこで、変化はスレッドごとに分けて記録し（「T番号|関数名:変数名=値」。番号は gdb の番号で、main が 1、あとは作った順）、
+    スレッドごとの列を比べる。進め方は main() と同じく 1 行ずつ step（scheduler-locking step で、step の間は今のスレッドだけが動く）。
+    ライブラリの中（join・lock・cout など）は finish の代わりに、戻り先にそのスレッドだけの一時的なブレークポイントを置いて
+    continue する（止まっている間にほかのスレッドが動けるように。finish は待つ相手が動けないと返らない）。
+    スレッドの関数・ラムダ式の本体にはブレークポイントがある（value_functions・lambda_body_lines）ので、新しいスレッドはそこで捕まる。
+    """
+    gdb.execute('break main', to_string=True)
+    for name in value_functions():
+        try:
+            gdb.Breakpoint(name, internal=True)
+        except gdb.error:
+            pass
+    for line in lambda_body_lines():
+        try:
+            gdb.Breakpoint(f'{SRC}:{line}', internal=True)
+        except gdb.error:
+            pass
+    gdb.execute(f'run < {STDIN}', to_string=True)
+    gdb.execute('set scheduler-locking step', to_string=True)
+    # 行の情報のない関数（libstdc++ の join・pthread の lock）も、step でまたがずに入口で止まる。またぐと、step の間は
+    # 今のスレッドしか動けないので、待つ相手が終わらず返らない。入口で止まれば、上の continue でほかのスレッドも動ける
+    gdb.execute('set step-mode on', to_string=True)
+    state = {}   # gdb のスレッドの番号 → {'stack': [(名前, callId, 戻り先)], 'prev': {callId: 値}, 'lines': {callId: 行の集合}}
+    call_count = 0
+    resumed = False   # 直前に continue した（戻り先のブレークポイントで、行の途中に止まったかもしれない）
+    for _ in range(200000):
+        if not gdb.selected_inferior().pid:
+            break
+        th = gdb.selected_thread()
+        if th is None:
+            break
+        st = state.setdefault(th.num, {'stack': [], 'prev': {}, 'lines': {}})
+        try:
+            frames = user_frames()
+            newest = gdb.newest_frame()
+        except gdb.error:
+            break
+        if not frames or not is_user(newest):
+            if frames and frames[0].pc() == newest.pc():   # インライン展開された関数（allocator のコンストラクタなど）：戻り先が今の場所なので、step で抜ける
+                try:
+                    gdb.execute('step', to_string=True)
+                except gdb.error:
+                    break
+                resumed = True
+                continue
+            if frames:   # 呼んだ所（いちばん内側のソースのフレーム）へ戻ったら止まる。このスレッドだけ
+                bp = gdb.Breakpoint(f'*{frames[0].pc():#x}', internal=True, temporary=True)
+                bp.thread = th.num
+            try:
+                gdb.execute('continue', to_string=True)
+            except gdb.error:
+                break
+            resumed = True
+            continue
+        if resumed:
+            resumed = False
+            sal = newest.find_sal()
+            if sal.pc != newest.pc():   # 行の途中に戻った：次の行へ進める（その行は「通った行」）
+                depth_now = len(frames)
+                if 0 < depth_now <= len(st['stack']):
+                    st['lines'].setdefault(st['stack'][depth_now - 1][1], set()).add(sal.line)
+                try:
+                    gdb.execute('step', to_string=True)
+                except gdb.error:
+                    break
+                continue
+        stack = st['stack']
+        depth = len(frames)
+        while len(stack) > depth:
+            stack.pop()
+        if len(stack) < depth:
+            while len(stack) < depth:
+                call_count += 1
+                f = frames[depth - 1 - len(stack)]
+                stack.append((fname(f), call_count, ret_addr(f)))
+        elif stack and (stack[-1][0] != fname(frames[0]) or stack[-1][2] != ret_addr(frames[0])):
+            call_count += 1
+            stack[-1] = (fname(frames[0]), call_count, ret_addr(frames[0]))
+        fn, cid = stack[-1][0], stack[-1][1]
+        line = frames[0].find_sal().line
+        seen = st['lines'].setdefault(cid, set())
+        cur = visible_vars(frames[0], line, seen)
+        seen.add(line)
+        old = st['prev'].get(cid, {})
+        for k in sorted(cur):
+            if old.get(k) != cur[k]:
+                changes.append(f'T{th.num}|{fn}:{k}={cur[k]}')
+        st['prev'][cid] = {**old, **cur}
+        try:
+            gdb.execute('step', to_string=True)
+        except gdb.error:
+            break
+
+
 try:
-    main()
+    if uses_threads():
+        main_threads()
+    else:
+        main()
 except Exception as e:  # noqa
     error = f'{type(e).__name__}: {e}'
 

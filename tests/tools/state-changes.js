@@ -47,6 +47,10 @@ export function srepr(v, depth = 0, as = null) {
   return String(v);
 }
 
+/** スレッドの値（ADR-048）：thread・mutex・lock と vector<thread> */
+const SYNC = new Set(['CThread', 'CMutex', 'CLock']);
+const isSync = (v) => (v?.__type__ === 'CRef' ? isSync(v.value) : SYNC.has(v?.__type__) || (Array.isArray(v) && v.__c?.ctype?.of?.kind === 'thread'));   // auto &t : ts の参照も
+
 /** i（呼んだ先から戻った最初のイベント）のあと、同じフレームが別の行へ移る前に、同じ行から次の関数を呼ぶか */
 function callsAgainOnLine(trace, i) {
   const ev = trace[i], depth = ev.callDepth, line = ev.loc.line, id = ev.callStack.at(-1)?.callId;
@@ -60,8 +64,27 @@ function callsAgainOnLine(trace, i) {
   return false;
 }
 
-/** CDebugger のトレースから、変数の状態の変化の列を作る */
-export function stateChanges(trace) {
+/**
+ * スレッド（ADR-048）を使うプログラム：スレッドごとの変化の列（「T番号|関数名:変数名=値」。番号は main が 1、あとは作った順。
+ * gdb の番号と同じ）。エンジンと本物では、スレッドをまたいだ順が違うので、スレッドごとに分けて比べる（trace_states.py の main_threads）
+ */
+export function threadStateChanges(trace) {
+  const byFlow = new Map();
+  for (const ev of trace) {
+    const id = ev.flow ?? 1;
+    if (!byFlow.has(id)) byFlow.set(id, []);
+    byFlow.get(id).push(ev);
+  }
+  const out = {};
+  for (const [id, evs] of [...byFlow].sort((a, b) => a[0] - b[0])) {
+    const root = id === 1 ? 'main' : evs.find(e => e.callStack.length)?.callStack[0].name;
+    out[`T${id}`] = stateChanges(evs, root);
+  }
+  return out;
+}
+
+/** CDebugger のトレースから、変数の状態の変化の列を作る（root は一番外の関数。スレッドの関数のときは、その名前） */
+export function stateChanges(trace, root = 'main') {
   const changes = [];
   const prev = new Map();      // callId → 最後に記録した値
   const lastLine = new Map();  // callId → 直前のイベントの行
@@ -75,8 +98,8 @@ export function stateChanges(trace) {
   for (let i = 0; i < trace.length; i++) {
     const ev = trace[i];
     if (ev.callDepth === 0 || !ev.callStack.length) continue;   // 関数の外（グローバル変数の初期化）
-    if (!started && ev.callStack[0].name !== 'main') continue;
-    if (started && ev.callStack[0].name !== 'main') break;   // main を抜けた（グローバルのオブジェクトのデストラクタ。gdb はここで止まる）
+    if (!started && ev.callStack[0].name !== root) continue;
+    if (started && ev.callStack[0].name !== root) break;   // main を抜けた（グローバルのオブジェクトのデストラクタ。gdb はここで止まる）
     started = true;
     // コンパイラが作るコンストラクタ・デストラクタの中から呼んだもの（gdb はその中に入らない）は比べない
     // 例外が抜けるときのデストラクタ（ライブラリの中から呼ばれ、gdb は止まらない）も比べない
@@ -97,7 +120,7 @@ export function stateChanges(trace) {
     const env = ev.frameEnvs[ev.frameEnvs.length - 1] ?? {};
     const seen = lastSeen.get(key);
     const now = {};
-    for (const k of Object.keys(env)) if (env[k]?.__type__ !== 'CClosure' && k !== '...' && frame.varTypes?.[k] !== 'va_list') now[k] = env[k];
+    for (const k of Object.keys(env)) if (env[k]?.__type__ !== 'CClosure' && k !== '...' && frame.varTypes?.[k] !== 'va_list' && !isSync(env[k])) now[k] = env[k];
     lastSeen.set(key, now);
     // デストラクタを呼ぶ値（vector<C>・C のフィールドの vector を持つクラスなど。ADR-047）も同じ（gdb は } で止まる）
     const ends = (k) => /_ptr</.test(frame.varTypes?.[k] ?? '') || (() => { const t = seen[k]?.__c?.ctype; return !!t && (classDtor(t) || ownsDtor(t)); })();
@@ -127,6 +150,8 @@ export function stateChanges(trace) {
     for (const k of Object.keys(vars)) if (vars[k]?.__type__ === 'CClosure') delete vars[k];
     // 可変長引数（ADR-031）：... の箱（gdb にはない）と va_list（中身は処理系の作り。gdb の側も比べない）は比べない
     for (const k of Object.keys(vars)) if (k === '...' || frame.varTypes?.[k] === 'va_list') delete vars[k];
+    // thread・mutex・lock_guard・unique_lock・vector<thread>（中身は処理系の作り。gdb の側も比べない。ADR-048）
+    for (const k of Object.keys(vars)) if (isSync(vars[k])) delete vars[k];
     const fname = frame.lambda ? 'lambda' : frame.name;   // gdb の main()::{lambda(int, int)#1}::operator() を lambda と読む
     const old = prev.get(key) ?? {};
     const cur = { ...old };

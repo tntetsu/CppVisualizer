@@ -99,7 +99,7 @@ void work() { for (int i = 0; i < 100000; i++) { count++; std::lock_guard<std::m
 - **`std::this_thread` は `<thread>` だけにある**（g++ 13 では `<mutex>`・`<chrono>` だけだと `'std::this_thread' has not been declared`）。`this_thread::yield`・`get_id`・`chrono::minutes`・`hours` はまだ
 - **`lock` したまま壊れる `mutex`**：段階 1 では止めない（本物も多くは何も起きない。段階 2 で考える）
 - **まだのもの（「まだ対応していません」）**：`thread` の `std::move`・メンバー関数を渡す `thread t(&A::run, &a)`（ラムダ式で包めば動く）・`thread::hardware_concurrency`・`this_thread::get_id`・`atomic<double>`・`unique_lock` の 2 つ目の引数（`defer_lock` など）・`scoped_lock`・`recursive_mutex`・`timed_mutex`・`<condition_variable>`（段階 2）
-- **gdb との比べ方**：段階 1 では出力（`tests/cpp-cases` の 58〜60）と TSan（`tests/race.test.js`）だけと比べた。スレッドごとの変数の状態の列を gdb と比べるのは、まだ（次に足す）
+- **gdb との比べ方**（2026-12-14 の追記）：`tests/tools/trace_states.py` に、`#include <thread>` のある題材だけの進め方を足した。`set scheduler-locking step`（step の間は今のスレッドだけが動く）と `set step-mode on`（行の情報のない join・lock をまたがずに入口で止まる）で 1 行ずつ進め、ライブラリの中に入ったら、finish の代わりに、戻り先にそのスレッドだけの一時的なブレークポイントを置いて continue する（待つ相手のスレッドが動けるように。インライン展開された関数は戻り先が今の場所なので step で抜ける）。変化は「T番号|関数名:変数名=値」とスレッドごとに分け（gdb の番号は main が 1、あとは作った順で、エンジンの流れの番号と同じ）、スレッドごとの列を比べる（スレッドをまたいだ順は本物とエンジンで違うので比べない）。thread・mutex・lock と `vector<thread>` は両方とも比べず、`atomic<int>` は中の値で比べる。題材 58〜60・サンプル 45・46 のすべてで同じ（`tests/line-state.test.js`）
 - **Python で作るときに使えること**：記録は共通コアの `FlowRecorder` を土台にすれば、スレッドを使わないプログラムのトレースは変わらない（145 本で確かめた）。スケジューラー（`threads.js`）は、止まる所で `yield* rt.threads.join(…)` のように呼び、`PAUSE` で駆動役に戻るだけで、評価器の形は変えなくてよい。止まる所が入れ子の駆動役（比べ方の関数）の中だと戻れないので、そこだけは「まだ対応していません」にする
 
 ## 利用者に見える例（tests/adr-examples.test.js の ADR-048 例 1〜5）
@@ -150,6 +150,6 @@ int main() {
 - `src/engine/check.js`・`parse.js`：`<thread>`・`<mutex>`・`<atomic>`・`<chrono>` を使える側に、型と誤り（g++ と同じ文面）
 - `src/engine/c-debugger.js`：`FlowRecorder`
 - `src/lang/c.js`：`flowLabel`・`flowStacks`・`messages`
-- テスト：題材（g++。gdb はまだ）、`tests/race.test.js`（TSan）、`tests/threads.test.js`（terminate・デッドロック・二重 lock・流れの記録など、本物と比べられないもの）、compile-errors・unsupported、ADR-048 例 1〜5（直す前で落ちることを確かめた）、わざと壊す確認（mutation）
+- テスト：題材（g++・gdb はスレッドごと）、`tests/race.test.js`（TSan）、`tests/threads.test.js`（terminate・デッドロック・二重 lock・流れの記録など、本物と比べられないもの）、compile-errors・unsupported、ADR-048 例 1〜5（直す前で落ちることを確かめた）、わざと壊す確認（mutation）
 - サンプル：2 つのスレッドの `join`・`mutex` と `atomic` の数え上げ
 - 文書：library.md 日英・README 日英・C++ マニュアル日英・開発計画・反映済みの印

@@ -12,7 +12,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { cpus } from 'node:os';
 import { runC } from '../src/engine/c-debugger.js';
-import { stateChanges } from './tools/state-changes.js';
+import { stateChanges, threadStateChanges } from './tools/state-changes.js';
 import { gdbChanges } from './tools/gdb-states.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -23,9 +23,7 @@ const files = ['samples/c', 'tests/cases']
 
 // C++（ADR-009）：C++ のケース・サンプルも g++ + gdb と比べる
 const cppFiles = ['tests/cpp-cases', 'samples/cpp'].filter(d => existsSync(join(ROOT, d)))
-  .flatMap(d => readdirSync(join(ROOT, d)).map(f => join(d, f))).filter(f => f.endsWith('.cpp'))
-  // スレッド（ADR-048）を使う題材は、まだ比べない（gdb の側をスレッドごとの変化の列に広げるのは次の作業。出力は oracle.test.js、データ競合は race.test.js が本物と比べる）
-  .filter(f => !/#include <thread>/.test(readFileSync(join(ROOT, f), 'utf8'))).sort();
+.flatMap(d => readdirSync(join(ROOT, d)).map(f => join(d, f))).filter(f => f.endsWith('.cpp')).sort();
 const isCpp = (f) => f.endsWith('.cpp');
 
 const stdinFile = (f) => join(ROOT, f.replace(/\.cpp$|\.c$/, '.stdin'));
@@ -46,7 +44,17 @@ for (const f of [...files, ...cppFiles]) {
   test(`変数の状態の変化：${f}`, () => {
     const expected = results.get(f);
     assert.equal(expected.error, null);
-    const { trace } = runC(readFileSync(join(ROOT, f), 'utf8'), { maxSteps: 2_000_000, stdin: stdinOf(f), lang: isCpp(f) ? 'cpp' : 'c' });
-    assert.deepEqual(stateChanges(trace), expected.changes);
+    const src = readFileSync(join(ROOT, f), 'utf8');
+    const { trace } = runC(src, { maxSteps: 2_000_000, stdin: stdinOf(f), lang: isCpp(f) ? 'cpp' : 'c' });
+    if (!/#include <thread>/.test(src)) {
+      assert.deepEqual(stateChanges(trace), expected.changes);
+      return;
+    }
+    // スレッド（ADR-048）：本物とエンジンではスレッドをまたいだ順が違うので、スレッドごとの列を比べる（T1 は main、あとは作った順。gdb の番号と同じ）
+    const real = {};
+    for (const c of expected.changes) { const k = c.indexOf('|'); (real[c.slice(0, k)] ??= []).push(c.slice(k + 1)); }
+    const mine = Object.fromEntries(Object.entries(threadStateChanges(trace)).filter(([, v]) => v.length));
+    const sorted = (o) => Object.fromEntries(Object.keys(o).sort((a, b) => a.slice(1) - b.slice(1)).map(k => [k, o[k]]));
+    assert.deepEqual(sorted(mine), sorted(real));
   });
 }
