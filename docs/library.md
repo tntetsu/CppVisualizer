@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.17.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.18.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.17.js';
+import { run } from './cpp-interpreter-0.1.18.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.17.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.17.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.17.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.18.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.18.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.18.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.17.mjs main.cpp --trace out.json   # トレース�
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.17'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.18'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -133,7 +133,7 @@ node cpp-interpreter-cli-0.1.17.mjs main.cpp --trace out.json   # トレース�
 | `div-zero` | 整数を 0 で割った |
 | `pointer` | 別々の配列を指すポインタどうしの引き算など |
 | `missing-return` | 値を返す関数が `return` せずに終わり、その値を使った |
-| `data-race` | 2 つのスレッドが、`mutex` も `atomic` も使わずに同じ場所を読み書きした（次の版から。本物の ThreadSanitizer と同じ所で止める） |
+| `data-race` | 2 つのスレッドが、`mutex` も `atomic` も使わずに同じ場所を読み書きした（0.1.18 から。本物の ThreadSanitizer と同じ所で止める） |
 | `terminate` | `join` も `detach` もしない `std::thread` が壊れた（本物は `std::terminate` で異常終了する） |
 | `deadlock` | どのスレッドも動けなくなった（本物は止まったまま返らない） |
 | `other` | そのほか（文字列リテラルの書き換え・`printf` の書式と引数の型の違い・`memcpy` の重なり・同じスレッドが同じ `mutex` を 2 度 `lock` する・`lock` していない `unique_lock` で `wait` する・C の `pthread_join` で待ち終えたスレッドをもう一度待つ・持っていない `pthread_mutex_t` の `unlock` など） |
@@ -194,7 +194,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `types` | `traceToJSON` だけ：`env` に出てくる変数の宣言の型（名前 → `'int'`・`'int *'`・`'int [3]'`・`'struct P'`・`'vector<int>'`）。`int` と `double` の違いはここで分かる |
 | `value` | 評価の結果（`exit` のときだけ。値は `toJSON`・`repr` で読む） |
 | `matchIdx` | 対になる `enter`／`exit` の位置 |
-| `flow`・`flows` | スレッド（`std::thread`・C の `pthread_create`）を作ったプログラムだけ（次の版から。[ADR-048](adr/ADR-048-threads.md)）：`flow` はこのイベントを動かしたスレッドの番号、`flows` はすべてのスレッド `[{ id, name, state, wait, loc }]`（`name` は `main`・`thread 1 (t)`、`state` は `'running'`・`'runnable'`・`'waiting'`・`'done'`、`wait` は待っているもの（`'join thread 1 (t)'`・`'lock m (held by main)'`・`'notify cv'`・`'get f (thread 1 (f))'`、C の `'signal cv'`・`'sleep 1 s'`・`'usleep 500 us'` など）、`loc` は止まっている行）。`env`・`callStack` は、そのとき動いているスレッドのもの |
+| `flow`・`flows` | スレッド（`std::thread`・C の `pthread_create`）を作ったプログラムだけ（0.1.18 から。[ADR-048](adr/ADR-048-threads.md)）：`flow` はこのイベントを動かしたスレッドの番号、`flows` はすべてのスレッド `[{ id, name, state, wait, loc }]`（`name` は `main`・`thread 1 (t)`、`state` は `'running'`・`'runnable'`・`'waiting'`・`'done'`、`wait` は待っているもの（`'join thread 1 (t)'`・`'lock m (held by main)'`・`'notify cv'`・`'get f (thread 1 (f))'`、C の `'signal cv'`・`'sleep 1 s'`・`'usleep 500 us'` など）、`loc` は止まっている行）。`env`・`callStack` は、そのとき動いているスレッドのもの |
 
 ほかの欄（`frameEnvs`・`globalBlockVars`・最後のイベントの `leaked`）は画面の都合のもので、約束しない（`traceToJSON` は書かない。解放し忘れは結果の `leaks` で分かる）。
 
@@ -286,7 +286,7 @@ int main(void) {
 | `std::map`（箱） | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}`（キーの順） |
 | イテレーター（`v.begin()`・`m.find(k)` の値。0.1.9 から） | `{"type": "iterator", "class": "vector<int>::iterator", "target": 箱, "index": 0}`。`target` は指すコンテナ（`vector`・`map`・`set` は箱、`string` は `{"type": "string", …}`）、`index` は何番目の要素か（`end()` は要素の数、指していた要素を `erase` で消した `map`・`set` のイテレーターは `null` で `"erased": true`）。`class` はいつも `::iterator`（値からは `const_iterator` と区別できない。宣言の型はイベントの `types`）。`repr` は画面と同じ `→v[1]`・`→m["b"]`・`→s{4}`・`v.end()` |
 | ラムダ式 | `{"type": "lambda", "name": "lambda#1"}` |
-| `std::thread`・`mutex`・`lock_guard`・`unique_lock`（次の版から。[ADR-048](adr/ADR-048-threads.md)） | `{"type": "thread", "state": "thread 1"}`（動いているスレッドの番号。`join`・`detach` したあとと、関数を渡さずに作ったものは `"joined"`・`"detached"`・`"no thread"`）・`{"type": "mutex", "owner": "thread 1 (t)"}`（持っていなければ `null`）・`{"type": "lock", "mutex": ポインタ, "owns": true}`（`scoped_lock lk(a, b);` は 2 つ目からの mutex を `"more": [ポインタ]` に）・`{"type": "condition_variable", "state": "waiting: thread 1 (c)"}`（待つスレッドがなければ `"no waiters"`）・`{"type": "future", "state": "ready"}`（ほかに `"waiting (thread 1)"`・`"deferred"`・`"ready (exception)"`・`"no state"`）・`{"type": "promise", "state": "not set"}`（`"set"`・`"no state"`）。`atomic<int>` は中の型の値、`chrono::milliseconds` などの時間は `int64`。C の `pthread_t`・`pthread_mutex_t`・`pthread_cond_t` は、`thread`・`mutex`・`condition_variable` と同じ形（`pthread_t` は値を入れる前は `{"type": "uninit"}`、大域の変数は `"no thread"`）。`_Atomic int`・`atomic_int` は中の型の値。`(void *)(intptr_t)7` のように数から作ったポインタは `{"type": "pointer", "to": "void", "target": null, "address": "0x7"}` |
+| `std::thread`・`mutex`・`lock_guard`・`unique_lock`（0.1.18 から。[ADR-048](adr/ADR-048-threads.md)） | `{"type": "thread", "state": "thread 1"}`（動いているスレッドの番号。`join`・`detach` したあとと、関数を渡さずに作ったものは `"joined"`・`"detached"`・`"no thread"`）・`{"type": "mutex", "owner": "thread 1 (t)"}`（持っていなければ `null`）・`{"type": "lock", "mutex": ポインタ, "owns": true}`（`scoped_lock lk(a, b);` は 2 つ目からの mutex を `"more": [ポインタ]` に）・`{"type": "condition_variable", "state": "waiting: thread 1 (c)"}`（待つスレッドがなければ `"no waiters"`）・`{"type": "future", "state": "ready"}`（ほかに `"waiting (thread 1)"`・`"deferred"`・`"ready (exception)"`・`"no state"`）・`{"type": "promise", "state": "not set"}`（`"set"`・`"no state"`）。`atomic<int>` は中の型の値、`chrono::milliseconds` などの時間は `int64`。C の `pthread_t`・`pthread_mutex_t`・`pthread_cond_t` は、`thread`・`mutex`・`condition_variable` と同じ形（`pthread_t` は値を入れる前は `{"type": "uninit"}`、大域の変数は `"no thread"`）。`_Atomic int`・`atomic_int` は中の型の値。`(void *)(intptr_t)7` のように数から作ったポインタは `{"type": "pointer", "to": "void", "target": null, "address": "0x7"}` |
 | 例外のオブジェクト | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
 | `cout`・`cin`・`endl` | `{"type": "stream", "name": "cout"}`・`{"type": "manipulator", "name": "endl"}` |
 
@@ -309,7 +309,7 @@ int main(void) {
 | `int n = 3;\n    int a[n];` | C・C++ | 可変長配列 | Unsupported |
 | `struct S { int f : 3; };` | C・C++ | ビットフィールド | Unsupported |
 | `long double x = 1.0L;` | C・C++ | `long double` | Unsupported |
-| `#include <inttypes.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h`・`stdarg.h`・`stdint.h`・`stdatomic.h` の 12 個だけ（`stdarg.h` は 0.1.2 から、`stdint.h` は 0.1.12 から、`stdatomic.h` は次の版から。0.1.1 までは 9 個）。C17 の外では、`pthread.h` と `unistd.h`（`sleep`・`usleep`）が次の版から | Unsupported |
+| `#include <inttypes.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h`・`stdarg.h`・`stdint.h`・`stdatomic.h` の 12 個だけ（`stdarg.h` は 0.1.2 から、`stdint.h` は 0.1.12 から、`stdatomic.h` は0.1.18 から。0.1.1 までは 9 個）。C17 の外では、`pthread.h` と `unistd.h`（`sleep`・`usleep`）が0.1.18 から | Unsupported |
 | `#include <assert.h>` | C | `assert` | Unsupported |
 | `struct A { int f(int n, ...) { return n; } };` | C++ | メンバー関数・ラムダ式・関数テンプレートに `...` を書くこと。`string` などのオブジェクトを `...` に渡すこと。可変長引数の関数と同じ名前の関数を並べること（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)）。ふつうの関数の `...` は、C は 0.1.2、C++ は 0.1.3 から書ける（0.1.2 までは C++ の `...` の関数と `<cstdarg>` は Unsupported、0.1.0 では「引数の数が合いません」と言った） | Unsupported |
 | `#include <stdarg.h>\nvoid f(const char *s, ...) {\n    va_list ap;\n    va_start(ap, s);\n    vprintf(s, ap);\n    va_end(ap);\n}` | C | `va_list` を受け取る関数（`vprintf` などの標準の関数・自分で書く関数）。`va_list` をローカル変数のほかに使うこと・構造体を `...` に渡すこと（ADR-031） | Unsupported |
@@ -324,7 +324,7 @@ int main(void) {
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | `priority_queue`・`set` の比べ方に、関数へのポインタ・フィールドのある比べ方の型を使うことと、比べ方のオブジェクトを渡して作ること（`operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型は使える。[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 までは `Unsupported`。ラムダ式の比べ方 `decltype(cmp)` を `pq(cmp)` で作ることは 0.1.8 から使える。[ADR-037](adr/ADR-037-lambda-comparators.md)） | Unsupported |
 | `map<int, int, greater<int>> m;` | C++ | 比べ方の型を書いた `map<K, V, Cmp>`（`greater<K>` も。0.1.14 までは `wrong number of template arguments` の誤った `CompileError`）。`map` のキーは数・文字列・`pair`・`operator<` を書いた構造体が使える（`pair`・構造体のキーは 0.1.15 から。[ADR-044](adr/ADR-044-map-struct-keys.md)） | Unsupported |
 | `unordered_set<int> s = {1, 2};\n    auto b = s.bucket(1);` | C++ | `unordered_map`・`unordered_set` の `bucket`・`bucket_size`・`max_load_factor`、`unordered_map` の `insert`・`emplace`（`map` と同じ）、自分で書いたハッシュの型（3 つ目の型引数）、`unordered_multimap`・`unordered_multiset`。`unordered_map`・`unordered_set` は 0.1.11 から使える（[ADR-040](adr/ADR-040-unordered-containers.md)。0.1.10 までは `Unsupported`） | Unsupported |
-| `#include <shared_mutex>` | C++ | `shared_mutex`・`recursive_mutex`・`wait_for`・`shared_future`・`packaged_task`・`promise` の `set_exception`・`try_to_lock`、メンバー関数を渡す `thread`・`atomic<double>`（`<thread>`・`<mutex>`・`<atomic>`・`<chrono>`・`<condition_variable>`・`<future>`・`<system_error>` は次の版から使える。[ADR-048](adr/ADR-048-threads.md)） | Unsupported |
+| `#include <shared_mutex>` | C++ | `shared_mutex`・`recursive_mutex`・`wait_for`・`shared_future`・`packaged_task`・`promise` の `set_exception`・`try_to_lock`、メンバー関数を渡す `thread`・`atomic<double>`（`<thread>`・`<mutex>`・`<atomic>`・`<chrono>`・`<condition_variable>`・`<future>`・`<system_error>` は0.1.18 から使える。[ADR-048](adr/ADR-048-threads.md)） | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | `pair` のメンバー関数 `swap`・`get<0>(p)`・`tuple`・`< >` を書かない `pair p(1, 2);`（[ADR-033](adr/ADR-033-pair.md)。`pair`・`make_pair` は 0.1.4 から使える。0.1.3 までは `pair` を単独で使うと `Unsupported`） | Unsupported |
 | `struct P { int x; int y; };\nP p = {1, 2};\nauto [a, b] = p;\nint main() { return a; }` | C++ | 関数の外・`static` の構造化束縛の宣言と、`auto [a, b](p);`・`auto [a, b]{p};`（関数の中の `auto [a, b] = p;`・`auto &[a, b] = p;` は使える。[ADR-035](adr/ADR-035-structured-binding-declarations.md)。0.1.5 までは関数の中でも `Unsupported`。範囲 `for` は [ADR-029](adr/ADR-029-structured-bindings.md)。0.1.0 では範囲 `for` でもエンジンの誤りで落ちる） | Unsupported |
 | `struct Bag { int d[2]; };\nint *begin(Bag &b) { return b.d; }\nint *end(Bag &b) { return b.d + 2; }\nint main() { Bag b{}; for (int x : b) { } return 0; }` | C++ | ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`（メンバー関数の `begin()`・`end()` を書いたクラスは0.1.10 から回せる。[ADR-039](adr/ADR-039-user-iterable.md)） | Unsupported |
@@ -378,7 +378,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | スレッド `std::thread`（`join`・`joinable`・`detach`・`vector<thread>`）・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`）・`mutex`（`lock`・`unlock`・`try_lock`・`lock_guard`・`unique_lock`）・`atomic<int>` などが使える（[ADR-048](adr/ADR-048-threads.md)。0.1.17 までは `Unsupported`）。スレッドは止まる所（`join`・`sleep_for`・取れない `mutex`・スレッドの終わり）でだけ、作った順に切り替わる（いつも同じ順）。`sleep_for` は仮の時計で、本当には待たない。スレッドを作ったプログラムのトレースのイベントに `flow`・`flows` が付く。データ競合は `UndefinedBehavior:data-race`（本物の ThreadSanitizer と同じ所）、`join` も `detach` もしない `thread` が壊れるのは `UndefinedBehavior:terminate`、デッドロックは `UndefinedBehavior:deadlock`。`main` が終わると、`detach` したスレッドは途中でも終わる（注意を出す）。値の JSON に `thread`・`mutex`・`lock` を足した。スレッドの段階 2（ADR-048 の追記）：`condition_variable`（`wait`・`notify_one`・`notify_all`。待ち始めた順に起きる）・`std::async`・`future`・`promise`・`scoped_lock`・`std::lock`・`defer_lock`・`thread` と `future` の `std::move` が使える（値の JSON に `condition_variable`・`future`・`promise` を足した）。`join` できないスレッドの `join`・`unique_lock` の二重の `lock` は、捕まえられない誤りでなく、本物と同じく `std::system_error` を投げる（捕まえなければ `error.type` は `std::system_error`。段階 1 の作りでは `UndefinedBehavior:other`）。`future`・`promise` の誤りは `std::future_error`。受け取らない `async(f);` には g++ と同じ注意（`-Wunused-result`）を出す。`sort` の比べ方に引数の数が合わない関数・`void` を返す関数・ポインタを受け取る関数を渡したときの英語の文面を g++ と同じにした（`too few arguments to function` など）。g++ の文面の関数へのポインタの型を `int (*)(int, int)` と書く（0.1.17 までは空白が 2 つ）。`set`・`map` の `operator<` の中で値を入れていないメンバーを読んだときの説明の名前を、`b.y`（入れようとした変数）・`m[0].first.y`（入っている要素）にした（0.1.17 までは `[0].y`）。スレッドの段階 3（ADR-048 の追記）：C の `<pthread.h>`（`pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t` の `lock`・`unlock`・`trylock`、`pthread_cond_t` の `wait`・`signal`・`broadcast`。属性は `NULL` だけ）・`<unistd.h>` の `sleep`・`usleep`（`usleep` は `#define _DEFAULT_SOURCE` を書いたときだけ。書かなければ gcc と同じ `implicit declaration of function 'usleep'`）・`<stdatomic.h>`（`atomic_int`・`_Atomic int`・`atomic_load`・`atomic_store`・`atomic_fetch_add` など）が使える。数を 8 バイトの整数からポインタに変える `(void *)(intptr_t)1` と、その逆が使える（0.1.17 までは `Unsupported`。指す先を使うと `UndefinedBehavior:other`）。待ち終えたスレッドや `detach` したスレッドをもう一度待つ・持っていない mutex の `unlock`・鍵のかかった mutex や待つスレッドのいる条件変数の `destroy`・初期化していない mutex を使うのは `UndefinedBehavior:other`（本物はエラーの番号を返すことがある）。自分の持つ mutex の `pthread_mutex_trylock` は、POSIX と同じく `16`（`EBUSY`）を返す。`main` が終わったとき、待っていないスレッドがあれば注意を出す |
+| 0.1.18 | 2026-12-14 | スレッド `std::thread`（`join`・`joinable`・`detach`・`vector<thread>`）・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`）・`mutex`（`lock`・`unlock`・`try_lock`・`lock_guard`・`unique_lock`）・`atomic<int>` などが使える（[ADR-048](adr/ADR-048-threads.md)。0.1.17 までは `Unsupported`）。スレッドは止まる所（`join`・`sleep_for`・取れない `mutex`・スレッドの終わり）でだけ、作った順に切り替わる（いつも同じ順）。`sleep_for` は仮の時計で、本当には待たない。スレッドを作ったプログラムのトレースのイベントに `flow`・`flows` が付く。データ競合は `UndefinedBehavior:data-race`（本物の ThreadSanitizer と同じ所）、`join` も `detach` もしない `thread` が壊れるのは `UndefinedBehavior:terminate`、デッドロックは `UndefinedBehavior:deadlock`。`main` が終わると、`detach` したスレッドは途中でも終わる（注意を出す）。値の JSON に `thread`・`mutex`・`lock` を足した。スレッドの段階 2（ADR-048 の追記）：`condition_variable`（`wait`・`notify_one`・`notify_all`。待ち始めた順に起きる）・`std::async`・`future`・`promise`・`scoped_lock`・`std::lock`・`defer_lock`・`thread` と `future` の `std::move` が使える（値の JSON に `condition_variable`・`future`・`promise` を足した）。`join` できないスレッドの `join`・`unique_lock` の二重の `lock` は、捕まえられない誤りでなく、本物と同じく `std::system_error` を投げる（捕まえなければ `error.type` は `std::system_error`。段階 1 の作りでは `UndefinedBehavior:other`）。`future`・`promise` の誤りは `std::future_error`。受け取らない `async(f);` には g++ と同じ注意（`-Wunused-result`）を出す。`sort` の比べ方に引数の数が合わない関数・`void` を返す関数・ポインタを受け取る関数を渡したときの英語の文面を g++ と同じにした（`too few arguments to function` など）。g++ の文面の関数へのポインタの型を `int (*)(int, int)` と書く（0.1.17 までは空白が 2 つ）。`set`・`map` の `operator<` の中で値を入れていないメンバーを読んだときの説明の名前を、`b.y`（入れようとした変数）・`m[0].first.y`（入っている要素）にした（0.1.17 までは `[0].y`）。スレッドの段階 3（ADR-048 の追記）：C の `<pthread.h>`（`pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t` の `lock`・`unlock`・`trylock`、`pthread_cond_t` の `wait`・`signal`・`broadcast`。属性は `NULL` だけ）・`<unistd.h>` の `sleep`・`usleep`（`usleep` は `#define _DEFAULT_SOURCE` を書いたときだけ。書かなければ gcc と同じ `implicit declaration of function 'usleep'`）・`<stdatomic.h>`（`atomic_int`・`_Atomic int`・`atomic_load`・`atomic_store`・`atomic_fetch_add` など）が使える。数を 8 バイトの整数からポインタに変える `(void *)(intptr_t)1` と、その逆が使える（0.1.17 までは `Unsupported`。指す先を使うと `UndefinedBehavior:other`）。待ち終えたスレッドや `detach` したスレッドをもう一度待つ・持っていない mutex の `unlock`・鍵のかかった mutex や待つスレッドのいる条件変数の `destroy`・初期化していない mutex を使うのは `UndefinedBehavior:other`（本物はエラーの番号を返すことがある）。自分の持つ mutex の `pthread_mutex_trylock` は、POSIX と同じく `16`（`EBUSY`）を返す。`main` が終わったとき、待っていないスレッドがあれば注意を出す |
 | 0.1.17 | 2026-12-14 | スマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`<memory>`。`make_unique`・`make_shared`・`get`・`reset`・`release`・`use_count`・`lock`・`expired`）と `std::move` が使える（[ADR-046](adr/ADR-046-smart-pointers.md)。0.1.16 までは `Unsupported`）。値はふつうのポインタ（`{"type": "pointer"}` の形）で、指す HEAP の箱の `label` に `make_unique`・`make_shared` と `(use_count N)` が付く。自動の解放（スコープの終わり・代入・`reset`・`vector` の要素・クラスのフィールド）は本物と同じ時点・同じ順で、デストラクタの呼び出しもトレースに現れる。空のスマートポインタの参照・同じポインタを 2 つに持たせる・スマートポインタが持つ領域の `delete` などは `UndefinedBehavior`、`unique_ptr` を写すなどは g++ と同じ文面の `CompileError`。`shared_ptr` の循環は解放し忘れとして知らせる。`unique_ptr<T[]>`・デリーター・`swap`・`map` などの要素のスマートポインタ・クラスのオブジェクトの `move` は `Unsupported`。`string`・`vector` などを指すポインタの `p->size()` と `new string("ab")` を、誤った `CompileError` にしなくなった。デストラクタを書いたクラスを `vector`・`deque`・`queue`・`stack` に入れると、要素のデストラクタを本物と同じ時点・同じ順に呼ぶ（[ADR-047](adr/ADR-047-container-element-destructors.md)。0.1.16 までは呼ばなかった）。`vector<C> v(n)`・`v.resize(n)` は要素ごとに引数のないコンストラクタを呼び（0.1.16 までは呼ばなかった）、`for (C x : v)` の `x` は回ごとに壊す。デストラクタを書いたクラスを `map` の値にするのは `Unsupported` |
 | 0.1.16 | 2026-12-14 | 関数を渡すアルゴリズム `find_if`・`find_if_not`・`count_if`・`all_of`・`any_of`・`none_of`・`for_each`・`transform`・`remove_if` と、`fill`・`copy`・`remove`・`unique`、`<numeric>` の `accumulate`・`iota`・`gcd`・`lcm` が使える（[ADR-045](adr/ADR-045-algorithms-with-functions.md)。0.1.15 までは `Unsupported`）。渡したラムダ式・関数・関数オブジェクトは libstdc++ と同じ順・同じ回数に呼ぶ（トレースにも同じ呼び出しが現れる）。`remove`・`remove_if`・`unique` で動かした元の `string` は空になる（本物と同じ）。`accumulate` は最初の値の型で足す。重なる範囲の `copy`・`lcm` のあふれなどは `UndefinedBehavior`。名前の前の `::`（`::toupper`）を、誤った `SyntaxError` でなく `Unsupported` にした |
 | 0.1.15 | 2026-12-14 | `map` のキーに `pair` と、`operator<` を書いた構造体が使える（[ADR-044](adr/ADR-044-map-struct-keys.md)。0.1.14 までは `Unsupported`）。`pair` は `first`、等しければ `second` の順。構造体のキーは本物の `std::map` と同じ回数・同じ順に `operator<` を呼ぶ（トレースにも同じ回数の呼び出しが現れる）。`operator<` のない構造体のキーは、使う所で g++ と同じ `CompileError`。キーを `m[{1, 2}]` と `{ }` で書ける（0.1.14 までは `Unsupported`）。値の JSON は `map` と同じ形で、キーは `pair`・構造体の値。`map<K, V, Cmp>` は、誤った `CompileError` でなく `Unsupported` にした |
