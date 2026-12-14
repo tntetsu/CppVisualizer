@@ -77,7 +77,9 @@ export function createEncoder() {
       // スレッド（ADR-048）：thread は動いているスレッドの見出しの名前か joined・detached・no thread、mutex は持っているスレッド、lock は持つ mutex
       case 'CThread': return { type: 'thread', state: v.state };
       case 'CMutex': return { type: 'mutex', owner: v.owner ?? null };
-      case 'CLock': return { type: 'lock', mutex: encode(v.mutex), owns: v.owns };
+      case 'CLock': return { type: 'lock', mutex: encode(v.mutex), owns: v.owns, ...(v.more ? { more: v.more.map(encode) } : {}) };
+      // 段階 2：condition_variable・future・promise は、画面と同じ見せる文字列（state）
+      case 'CSync': return { type: v.kind, state: v.text };
     }
     if (isBox(v)) return box(v);
     return { type: 'unknown' };
@@ -167,7 +169,8 @@ export function reprOf(value, language) {
       case 'CppException': return `${exceptionClass(v.__c?.ctype)}(${JSON.stringify(decodeBytes(v.msg ?? []))})`;
       case 'CThread': return /^thread /.test(v.state) ? v.state : `(${v.state})`;   // 画面と同じ（ADR-048）
       case 'CMutex': return v.owner ? `locked (${v.owner})` : 'unlocked';
-      case 'CLock': return `${v.owns ? 'owns' : 'released'} ${pointerText(v.mutex).replace(/^&/, '')}`;
+      case 'CLock': return `${v.owns ? 'owns' : 'released'} ${[v.mutex, ...(v.more ?? [])].map(p => pointerText(p).replace(/^&/, '')).join(', ')}`;
+      case 'CSync': return v.text;   // 段階 2
     }
     if (isBox(v)) {
       if (seen.has(v)) return '{…}';
@@ -207,6 +210,7 @@ export function typeName(value) {
     case 'CClosure': return 'lambda';
     case 'CThread': return 'thread';   // ADR-048（lock_guard と unique_lock は値では区別できないので null）
     case 'CMutex': return 'mutex';
+    case 'CSync': return value.kind === 'condition_variable' ? 'condition_variable' : null;   // 段階 2（future・promise の型引数は値からは分からない）
   }
   // 型の書き方は宣言の型（types）と同じ（C の構造体は struct P、C++ のクラスは Node）
   if (isBox(value)) return value.__c?.ctype ? engineTypeName(value.__c.ctype) : null;

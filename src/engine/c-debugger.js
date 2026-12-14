@@ -92,6 +92,9 @@ function waitJa(w) {
   let m;
   if ((m = w?.match(/^join (.*)$/))) return `${m[1]} の終わりを待っています`;
   if ((m = w?.match(/^lock (\S+) \(held by (.*)\)$/))) return `mutex ${m[1]} を待っています（持っているのは ${m[2]}）`;
+  if ((m = w?.match(/^notify (.*)$/))) return `${m[1]} の notify を待っています`;   // condition_variable（段階 2）
+  if ((m = w?.match(/^get (\S+) \((.*)\)$/))) return `future ${m[1]} の結果（${m[2]} の終わり）を待っています`;
+  if ((m = w?.match(/^get (\S+)$/))) return `future ${m[1]} の結果（promise の set_value）を待っています`;
   return `${w} を待っています`;
 }
 
@@ -145,7 +148,7 @@ export function runC(source, { maxSteps = 100_000, stdin = '', lang = 'c', notic
       // 捕まえられなかった C++ の例外：g++ のプログラムは terminate で止まる（ADR-009 の追記 5c）
       const tn = e.type?.kind === 'exc' ? `std::${e.type.name}` : e.type ? typeName(e.type).replace(/ \*/g, '*') : '?';
       const what = e.value?.__type__ === 'CppException' ? new TextDecoder().decode(Uint8Array.from(e.value.msg)) : null;
-      err = new CRuntimeError('uncaught', `例外（${tn}）が投げられましたが、どの catch でも捕まえられませんでした${what ? `（what(): ${what}）` : ''}`,
+      err = new CRuntimeError('uncaught', `例外（${tn}）が投げられましたが、どの catch でも捕まえられませんでした${what ? `（what(): ${what}）` : ''}${e.hint ? `。${e.hint}` : ''}`,
         e.loc, `terminate called after throwing an instance of '${tn}'${what ? `\n  what():  ${what}` : ''}`).cpp(tn, what);
     }
     if (e instanceof DeadlockError) err = deadlockError(e, recorder);   // ADR-048

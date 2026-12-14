@@ -2504,3 +2504,35 @@ test('ADR-048 例 5：sort の比べ方の中で mutex を待つのは「まだ�
   assert.match(e.message, /比べ方の関数の中では、まだスレッドを止められません/);
   assert.equal(cppOut(body('for_each(v.begin(), v.end(), [](int x) { lock_guard<mutex> g(m); s += x; });')), '6\n');
 });
+
+// ── ADR-048 の追記：スレッドの段階 2 ─────────────────────────
+const thr2 = (body) => `#include <iostream>\n#include <thread>\n#include <mutex>\n#include <condition_variable>\n#include <future>\n#include <queue>\n#include <stdexcept>\nusing namespace std;\n${body}`;
+
+test('ADR-048 段階 2 例 1：消費者は cv.wait で止まり「cv を待っている」、notify されると鍵を取り直すまで「mutex m を待っている」', () => {
+  const src = thr2('mutex m;\ncondition_variable cv;\nqueue<int> q;\nvoid consumer() {\n    unique_lock<mutex> lk(m);\n    cv.wait(lk, [] { return !q.empty(); });\n    cout << "got " << q.front() << endl;\n}\nint main() {\n    thread c(consumer);\n    this_thread::sleep_for(chrono::milliseconds(5));\n    {\n        lock_guard<mutex> g(m);\n        q.push(7);\n        cv.notify_one();\n        this_thread::sleep_for(chrono::milliseconds(5));\n    }\n    c.join();\n    return 0;\n}\n');
+  const r = runC(src, { lang: 'cpp' });
+  assert.equal(Buffer.from(r.stdout).toString(), 'got 7\n');
+  const waits = r.trace.map(ev => ev.flows?.[1]?.wait).filter(Boolean);
+  assert.ok(waits.includes('notify cv'), waits.join(' / '));
+  assert.ok(waits.includes('lock m (held by main)'), waits.join(' / '));
+  assert.ok(waits.indexOf('notify cv') < waits.indexOf('lock m (held by main)'));
+});
+
+test('ADR-048 段階 2 例 2：auto f = async(sum, 1, 100); で thread 1 (f) ができ、f.get() で結果を受け取る。タスクの中の例外は get で投げ直される', () => {
+  const src = thr2('int sum(int a, int b) {\n    if (a > b) throw runtime_error("empty");\n    int s = 0;\n    for (int i = a; i <= b; i++) s += i;\n    return s;\n}\nint main() {\n    auto f = async(sum, 1, 100);\n    cout << f.get() << endl;\n    auto g = async(sum, 2, 1);\n    try {\n        g.get();\n    } catch (const runtime_error &e) {\n        cout << e.what() << endl;\n    }\n    return 0;\n}\n');
+  const r = runC(src, { lang: 'cpp' });
+  assert.equal(Buffer.from(r.stdout).toString(), '5050\nempty\n');
+  assert.deepEqual(r.trace.at(-1).flows.map(x => x.name), ['main', 'thread 1 (f)', 'thread 2 (g)']);
+});
+
+test('ADR-048 段階 2 例 3：promise<int> p; の future を別のスレッドが待ち、p.set_value(42) で get が返る', () => {
+  const src = thr2('int main() {\n    promise<int> p;\n    auto f = p.get_future();\n    thread t([&f] { cout << f.get() << endl; });\n    p.set_value(42);\n    t.join();\n    return 0;\n}\n');
+  assert.equal(cppOut(src), '42\n');
+});
+
+test('ADR-048 段階 2 例 4：2 つの mutex を逆の順に取る 2 つのスレッドも、scoped_lock ならデッドロックしない', () => {
+  const body = (lk1, lk2) => thr2(`mutex a, b;\nint n = 0;\nvoid f1() { for (int i = 0; i < 3; i++) { ${lk1} this_thread::sleep_for(chrono::milliseconds(1)); n++; } }\nvoid f2() { for (int i = 0; i < 3; i++) { ${lk2} this_thread::sleep_for(chrono::milliseconds(1)); n++; } }\nint main() {\n    thread t1(f1), t2(f2);\n    t1.join();\n    t2.join();\n    cout << n << endl;\n    return 0;\n}\n`);
+  assert.equal(cppOut(body('scoped_lock lk(a, b);', 'scoped_lock lk(b, a);')), '6\n');
+  const e = cppError(body('lock_guard<mutex> x(a); this_thread::sleep_for(chrono::milliseconds(1)); lock_guard<mutex> y(b);', 'lock_guard<mutex> x(b); this_thread::sleep_for(chrono::milliseconds(1)); lock_guard<mutex> y(a);'));
+  assert.equal(e.cause.kind, 'deadlock');
+});

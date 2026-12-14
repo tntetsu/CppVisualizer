@@ -116,6 +116,18 @@ int main() {
     return 0;
 }
 `],
+  // 段階 2（ADR-048 の追記）：async のタスクの書き込みは、get のあとでないと見てはいけない
+  ['async のタスクが書き、main が get の前に読む', `#include <future>\n${HEAD}
+int x = 0;
+
+int main() {
+    auto f = async([] { x = 5; });
+    this_thread::sleep_for(chrono::milliseconds(50));
+    cout << x << endl;
+    f.get();
+    return 0;
+}
+`],
   ['配列の同じ要素', `${HEAD}
 int a[2];
 
@@ -144,7 +156,8 @@ for (const [name, src] of cases) {
   });
 }
 
-for (const f of ['58_threads.cpp', '59_mutex_atomic.cpp', '60_threads_sleep_anyorder.cpp']) {
+for (const f of ['58_threads.cpp', '59_mutex_atomic.cpp', '60_threads_sleep_anyorder.cpp',
+  '61_condvar_queue.cpp', '62_async_future.cpp', '63_promise.cpp', '64_scoped_lock.cpp', '65_notify_all_anyorder.cpp']) {   // 61〜65 は段階 2
   test(`ADR-048：競合のない題材は、TSan もエンジンも何も言わない：${f}`, () => {
     const src = readFileSync(join(ROOT, 'tests/cpp-cases', f), 'utf8');
     assert.equal(tsanReport(src), null);

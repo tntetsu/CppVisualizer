@@ -104,6 +104,9 @@ export function makeStorage(type, fill, meta = null) {
   if (type === T.string) return new CppString();   // std::string は、宣言しただけでも空の文字列（C++ のコンストラクタ）
   if (type.kind === 'smart') return null;   // unique_ptr・shared_ptr・weak_ptr は、宣言しただけでも空（ADR-046）
   if (type.kind === 'mutex') return makeMutex(null);   // クラスのフィールドの mutex（ADR-048。名前は使った式から付ける）
+  if (type.kind === 'condvar') return makeCondVar(null);   // クラスのフィールドの condition_variable（段階 2）
+  if (type.kind === 'future') return makeFutureLike('future', null);   // 空の future（段階 2）
+  if (type.kind === 'promise') return makeFutureLike('promise', newSharedState());
   return fill === 'zero' ? zeroOf(type) : UNINIT;
 }
 
@@ -115,6 +118,56 @@ export function makeMutex(name) {
   const v = { __type__: 'CMutex', owner: null };
   Object.defineProperty(v, 'm', { value: { owner: null, waiters: [], name, view: v }, enumerable: false });
   return v;
+}
+
+/**
+ * 段階 2（ADR-048 の追記）の値：{ __type__: 'CSync', kind, text }。kind は condition_variable・future・promise、text は画面が見せる文字列
+ * （no waiters・waiting: thread 1、ready・waiting (thread 1)・deferred・no state、not set・set）。スケジューラーの情報は列挙しない
+ */
+export function makeCondVar(name) {
+  const v = { __type__: 'CSync', kind: 'condition_variable', text: 'no waiters' };
+  Object.defineProperty(v, 'cv', { value: { waiters: [], name, view: v, onChange: null }, enumerable: false });
+  return v;
+}
+
+/**
+ * future と promise が分け合う状態（共有の状態）。done：結果が入った、value・exc：値か例外（{ value, type }）、
+ * task：結果を作る async のスレッド、deferred：launch::deferred の、まだ動かしていない本体、views：この状態を持つ future・promise の値
+ */
+export function newSharedState() {
+  return { done: false, value: undefined, exc: null, task: null, deferred: null, waiters: [], retrieved: false, views: new Set() };
+}
+
+/** future・promise の見せる文字列 */
+function futureText(kind, s) {
+  if (!s) return 'no state';
+  if (kind === 'promise') return s.done ? 'set' : 'not set';
+  if (s.done) return s.exc ? 'ready (exception)' : 'ready';
+  if (s.deferred) return 'deferred';
+  return s.task ? `waiting (thread ${s.task.num})` : 'waiting';
+}
+
+/** future・promise の値（s は共有の状態。null なら空） */
+export function makeFutureLike(kind, s) {
+  const v = { __type__: 'CSync', kind, text: futureText(kind, s) };
+  Object.defineProperty(v, 's', { value: s, writable: true, enumerable: false });
+  s?.views.add(v);
+  return v;
+}
+
+/** 共有の状態が変わった：持っている future・promise の見せる文字列を直す */
+export function refreshState(s) {
+  for (const v of s.views) {
+    const t = futureText(v.kind, v.s);
+    if (v.text !== t) { v.text = t; noteHeapWrite(); }
+  }
+}
+
+/** future・promise を空にする（get の後・move の元・寿命の終わり） */
+export function detachState(v) {
+  v.s?.views.delete(v);
+  v.s = null;
+  if (v.text !== 'no state') { v.text = 'no state'; noteHeapWrite(); }
 }
 
 /** スカラーの型の 0 の値 */

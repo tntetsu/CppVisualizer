@@ -622,6 +622,26 @@ const MUTATIONS = [
   { name: 'スレッド：値で渡す引数を 1 つずらす（gdb とスレッドごとに比べて見つける）', file: 'src/engine/interpreter.js',
     from: "    if (!isRef(p)) { vals.push(cv); continue; }", to: "    if (!isRef(p)) { vals.push(typeof cv === 'number' ? cv + 1 : cv); continue; }", test: 'tests/line-state.test.js' },
 
+  // スレッドの段階 2（ADR-048 の追記）
+  { name: 'スレッド段階 2：notify_one が、待ち始めた順でなく最後に待ったスレッドを起こす（★7）', file: 'src/engine/threads.js',
+    from: "    const list = all ? cv.waiters.splice(0) : cv.waiters.splice(0, 1);", to: "    const list = all ? cv.waiters.splice(0) : cv.waiters.splice(-1, 1);", test: 'tests/threads.test.js' },
+  { name: 'スレッド段階 2：wait から起きても mutex を取り直さない', file: 'src/engine/threads.js',
+    from: "    yield* this.#block(`notify ${cv.name}`, loc, () => { cv.waiters = cv.waiters.filter(x => x !== me); cv.onChange?.(); });\n    yield* this.lock(m, loc);", to: "    yield* this.#block(`notify ${cv.name}`, loc, () => { cv.waiters = cv.waiters.filter(x => x !== me); cv.onChange?.(); });", test: 'tests/oracle.test.js' },
+  { name: 'スレッド段階 2：get で結果を入れたスレッドの時計を受け取らない（get のあとの読み出しをデータ競合と言う）', file: 'src/engine/threads.js',
+    from: "    this.race.acquire(this.cur, s);\n  }\n\n  /** 共有の状態 s に結果が入った", to: "  }\n\n  /** 共有の状態 s に結果が入った", test: 'tests/threads.test.js' },
+  { name: 'スレッド段階 2：scoped_lock が 2 つ目からの mutex の空きを確かめない', file: 'src/engine/threads.js',
+    from: "      const busy = ms.find(m => m.owner !== null);", to: "      const busy = ms.slice(0, 1).find(m => m.owner !== null);", test: 'tests/threads.test.js' },
+  { name: 'スレッド段階 2：lock していない unique_lock での wait を止めない', file: 'src/engine/interpreter.js',
+    from: "    if (!lk.owns || m.owner !== rt.threads.cur) {", to: "    if (false) {", test: 'tests/threads.test.js' },
+  { name: 'スレッド段階 2：future の寿命の終わりで async のタスクを待たない', file: 'src/engine/interpreter.js',
+    from: "  if (s.task && s.views.size === 1) yield* rt.threads.join(s.task, loc);", to: '', test: 'tests/threads.test.js' },
+  { name: 'スレッド段階 2：launch::deferred もスレッドで動かす（★9）', file: 'src/engine/interpreter.js',
+    from: "  if (info.policy === 'deferred') s.deferred = run;", to: "  if (false) s.deferred = run;", test: 'tests/threads.test.js' },
+  { name: 'スレッド段階 2：async のタスクの例外を get で投げ直さず、そのまま止める', file: 'src/engine/interpreter.js',
+    from: "      s.exc = { value: e.value, type: e.type };   // タスクの中の例外は、get で投げ直す", to: "      throw e;", test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド段階 2：gdb とスレッドごとに比べるとき、ライブラリの中で投げられた例外を catch catch で捕まえない', file: 'tests/tools/trace_states.py',
+    from: "    # 戻らない。main() と同じく、捕まえた所（__cxa_begin_catch）で止まり、そこから catch の本体へ戻る\n    gdb.execute('catch catch', to_string=True)", to: "    # 戻らない。main() と同じく、捕まえた所（__cxa_begin_catch）で止まり、そこから catch の本体へ戻る", test: 'tests/line-state.test.js' },
+
   // デストラクタを書いたクラスの vector・deque（ADR-047）
   { name: 'vector の要素：領域を取り直しても古い要素を壊さない', file: 'src/engine/interpreter.js',
     from: '      if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）\n      return undefined;', to: '      return undefined;', test: 'tests/adr-examples.test.js' },

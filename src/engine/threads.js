@@ -10,6 +10,8 @@
  * - **main が終わったら、ほかのスレッドが途中でも、プログラム全体が終わる**（本物と同じ。Java と違う。★5 案 a）
  * - 誰も動けず目覚ましもなければデッドロック（本物は止まったまま返らない。どのスレッドが何を待っているかの説明で終える）
  *
+ * 段階 2（ADR-048 の追記）：condition_variable の wait・notify、future の get・wait、scoped_lock・std::lock（複数の mutex）。
+ *
  * Java との違い：スレッドの中で捕まえない例外・未定義動作は、プログラム全体を止める（そのまま投げる）。
  * 同じスレッドが同じ mutex をもう一度 lock する・持っていない mutex を unlock するのは未定義動作として止める。
  *
@@ -253,6 +255,79 @@ export class Threads {
     const next = m.waiters.shift();
     m.owner = next ?? null;
     if (next) this.#wake(next);
+    else if (m.freeWaiters?.length) for (const th of m.freeWaiters.splice(0)) this.#wake(th);   // まとめて lock するのを待っているスレッド（段階 2）：空いたので、やり直す
+  }
+
+  /**
+   * cv.wait(lk)（段階 2）：m を手放して cv の列で待ち、notify されたら m を取り直す（取り直すまでは、ふつうの lock の待ち）。
+   * ★7 案 a：待ち始めた順に起きる。★8 案 a：notify がなければ起きない（偽りの目覚めはない）。
+   * cv は { waiters, name, onChange }。m を持っていることは、呼ぶ側が確かめる
+   */
+  *cvWait(cv, m, loc, onUnlock) {
+    const me = this.cur;
+    this.unlock(m, loc);
+    onUnlock?.();   // 手放した mutex の見え方を直す（呼ぶ側の値）
+    cv.waiters.push(me);
+    cv.onChange?.();
+    yield* this.#block(`notify ${cv.name}`, loc, () => { cv.waiters = cv.waiters.filter(x => x !== me); cv.onChange?.(); });
+    yield* this.lock(m, loc);
+  }
+
+  /** cv.notify_one()・notify_all()：待っている列の先頭（all ならすべて）を、動ける列の後ろへ */
+  notify(cv, all) {
+    const list = all ? cv.waiters.splice(0) : cv.waiters.splice(0, 1);
+    for (const th of list) this.#wake(th);
+    cv.onChange?.();
+  }
+
+  /**
+   * f.get()・f.wait()（段階 2）：共有の状態 s に結果が入るまで待つ。結果を入れたスレッドの書き込みは、受け取ったあとに見える
+   * （set_value・タスクの終わり → get を同期として扱う。TSan と同じ）
+   */
+  *futureWait(s, label, loc) {
+    if (!s.done) {
+      const me = this.cur;
+      s.waiters.push(me);
+      yield* this.#block(`get ${label}${s.task ? ` (${s.task.name})` : ''}`, loc, () => { s.waiters = s.waiters.filter(x => x !== me); });
+    }
+    this.race.acquire(this.cur, s);
+  }
+
+  /** 共有の状態 s に結果が入った（set_value・タスクの終わり・壊れた promise）：待っているスレッドをみな起こす */
+  futureSet(s) {
+    s.done = true;
+    this.race.release(this.cur, s);
+    for (const th of s.waiters) this.#wake(th);
+    s.waiters = [];
+  }
+
+  /**
+   * scoped_lock lk(a, b)・std::lock(a, b)（段階 2）：デッドロックを避けて、まとめて lock する。
+   * すべて空いていれば一度に取り、空いていないものがあれば、何も持たずに、それが空くまで待ってからやり直す。
+   * libstdc++ は「1 つを待って取り、残りは try_lock、だめなら手放して取れなかったものから」だが、この mutex は手放すと待っている
+   * スレッドへすぐ渡すので、その手順を写すと、3 つ以上のスレッドが互いに渡し合って終わらないことがある（本物の glibc の mutex は渡さない）。
+   * 外から見える結果（デッドロックしない・どの mutex も 1 つのスレッドだけが持つ）は同じ
+   */
+  *lockAll(ms, loc) {
+    const me = this.cur;
+    if (new Set(ms).size !== ms.length) {
+      const m = ms.find((x, i) => ms.indexOf(x) !== i);
+      throw new CRuntimeError('other', `同じ mutex ${m.name} を、まとめて lock する所に 2 回渡しました（std::mutex は同じスレッドが 2 回 lock できません。未定義動作で、本物では止まったまま返らないことがあります）`, loc,
+        `std::mutex '${m.name}' locked twice by the same thread (resource deadlock would occur)`);
+    }
+    for (;;) {
+      for (const m of ms) if (m.owner === me) this.tryLock(m, loc);   // 自分で持っている mutex：未定義動作として止める
+      const busy = ms.find(m => m.owner !== null);
+      if (!busy) {
+        for (const m of ms) {
+          m.owner = me;
+          this.race.acquire(me, m);
+        }
+        return;
+      }
+      (busy.freeWaiters ??= []).push(me);
+      yield* this.#block(`lock ${busy.name} (held by ${busy.owner.name})`, loc, () => { busy.freeWaiters = busy.freeWaiters.filter(x => x !== me); });
+    }
   }
 
   /** atomic の操作：同期として扱う（置いて、受け取る） */

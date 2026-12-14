@@ -94,13 +94,37 @@ export function atomicType(of) {
   if (!v) atomicCache.set(of, (v = Object.freeze(new CType('atomic', { of, size: of.size, align: of.align }))));
   return v;
 }
+// 段階 2（ADR-048 の追記）：condition_variable・future<T>・promise<T>・scoped_lock<mutex, …>
+T.condvar = Object.freeze(new CType('condvar', { size: 48, align: 8, name: 'condition_variable' }));
+const futureCache = new Map();
+/** future<T>・promise<T>（kind は 'future'・'promise'。void も使える） */
+export function futureType(kind, of) {
+  const key = `${kind}|${typeName(of)}`;
+  let v = futureCache.get(key);
+  if (!v) futureCache.set(key, (v = Object.freeze(new CType(kind, { of, size: 16, align: 8 }))));
+  return v;
+}
+const scopedCache = new Map();
+/** scoped_lock<mutex, …>（n は mutex の数。CTAD の scoped_lock lk(a, b); は n が null の仮の型から、引数の数で決める） */
+export function scopedLockType(n) {
+  let v = scopedCache.get(n);
+  if (!v) scopedCache.set(n, (v = Object.freeze(new CType('lock', { guard: true, scoped: true, n, size: n === 1 ? 8 : 8 * (n ?? 1), align: 8,
+    name: n === null ? 'scoped_lock' : `scoped_lock<${Array(n).fill('mutex').join(', ')}>` }))));
+  return v;
+}
+/** std::launch・std::defer_lock の値の型（launch::async・launch::deferred・defer_lock） */
+T.launch = Object.freeze(new CType('launch', { size: 4, align: 4, name: 'launch' }));
+T.deferLock = Object.freeze(new CType('deferlock', { size: 1, align: 1, name: 'defer_lock_t' }));
 export const isThreadType = (t) => t?.kind === 'thread';
 export const isMutexType = (t) => t?.kind === 'mutex';
 export const isLockType = (t) => t?.kind === 'lock';
 export const isAtomic = (t) => t?.kind === 'atomic';
 export const isDuration = (t) => t?.kind === 'duration';
-/** 写せない・データ競合を数えない、同期の物（thread・mutex・lock・atomic） */
-export const isSyncType = (t) => ['thread', 'mutex', 'lock', 'atomic'].includes(t?.kind);
+/** 写せない・データ競合を数えない、同期の物（thread・mutex・lock・atomic。段階 2 の condition_variable・future・promise） */
+export const isSyncType = (t) => ['thread', 'mutex', 'lock', 'atomic', 'condvar', 'future', 'promise'].includes(t?.kind);
+export const isFutureType = (t) => t?.kind === 'future';
+export const isPromiseType = (t) => t?.kind === 'promise';
+export const isCondVar = (t) => t?.kind === 'condvar';
 const vecCache = new Map();
 /** C++ の std::vector<T>（ADR-009 の追記 5c）。値の型。大きさは libstdc++ と同じ 24 バイト（中身はヒープにあるが、入門では値として見せる） */
 export function vector(of) {
@@ -242,7 +266,9 @@ export const isPair = (t) => t?.kind === 'struct' && !!(t.stdPair || t.mapPair);
 export const EXCEPTIONS = {};
 for (const [name, base] of [['exception', null], ['logic_error', 'exception'], ['runtime_error', 'exception'],
   ['out_of_range', 'logic_error'], ['invalid_argument', 'logic_error'], ['length_error', 'logic_error'], ['domain_error', 'logic_error'],
-  ['overflow_error', 'runtime_error'], ['underflow_error', 'runtime_error'], ['range_error', 'runtime_error']]) {
+  ['overflow_error', 'runtime_error'], ['underflow_error', 'runtime_error'], ['range_error', 'runtime_error'],
+  // スレッドの段階 2（ADR-048 ★10 案 a）：ライブラリが投げる例外。自分で作ることはまだ（作り方が違う：future_errc・error_code）
+  ['system_error', 'runtime_error'], ['future_error', 'logic_error']]) {
   EXCEPTIONS[name] = Object.freeze(new CType('exc', { name, base: base ? EXCEPTIONS[base] : null, size: base ? 16 : 8, align: 8 }));
 }
 export const isExc = (t) => t?.kind === 'exc';
@@ -462,7 +488,8 @@ export function sameType(a, b) {
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
   if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi && !!a.deque === !!b.deque;
   if (a.kind === 'smart') return a.smart === b.smart && sameType(a.of, b.of);   // ADR-046
-  if (a.kind === 'atomic') return sameType(a.of, b.of);   // ADR-048
+  if (a.kind === 'atomic' || a.kind === 'future' || a.kind === 'promise') return sameType(a.of, b.of);   // ADR-048
+  if (a.kind === 'lock' && (a.scoped || b.scoped)) return a.scoped === b.scoped && a.n === b.n;
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val) && !!a.unordered === !!b.unordered;
   if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
@@ -489,6 +516,7 @@ export function typeName(t, name = '') {
     case 'closure': return `lambda${inner(name)}`;
     case 'smart': return `${t.smart}_ptr<${typeName(t.of)}>${inner(name)}`;   // ADR-046
     case 'atomic': return `atomic<${typeName(t.of)}>${inner(name)}`;   // ADR-048
+    case 'future': case 'promise': return `${t.kind}<${typeName(t.of)}>${inner(name)}`;   // ADR-048 段階 2
     case 'map': return `${t.unordered ? 'unordered_map' : 'map'}<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     case 'iter': return `${typeName(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}${inner(name)}`;
     default: return `${t.name}${inner(name)}`;

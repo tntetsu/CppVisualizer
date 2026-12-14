@@ -93,7 +93,7 @@ export function makeValueModel(nullText) {
       if (v.__type__ === 'CClosure') return 'string';   // ラムダ式の値：1 つの値（lambda#1。Phase 6b）
       if (v.__type__ === 'CManip') return 'string';   // endl（式評価の cout << endl。これまで [object Object] と書いていた）
       if (v.__type__ === 'CNodeIter') return 'string';   // map・set のイテレーター：1 つの値（矢印。ADR-038）
-      if (v.__type__ === 'CThread' || v.__type__ === 'CMutex' || v.__type__ === 'CLock') return 'string';   // スレッド・mutex・lock（ADR-048）
+      if (v.__type__ === 'CThread' || v.__type__ === 'CMutex' || v.__type__ === 'CLock' || v.__type__ === 'CSync') return 'string';   // スレッド・mutex・lock・condition_variable・future・promise（ADR-048）
       if (isPtr(v)) return 'string';   // ポインタは 1 つの値（&a[2] と書く。メモリのビューは pointer で矢印にする）
       if (isArr(v)) return 'sequence';
       if (isStructVal(v)) return 'object';
@@ -119,7 +119,9 @@ export function makeValueModel(nullText) {
       // スレッド（ADR-048）：thread 1・(joined)・(detached)・(no thread)、mutex は unlocked・locked (thread 1)、lock は owns m・released m
       if (v.__type__ === 'CThread') return /^thread /.test(v.state) ? v.state : `(${v.state})`;
       if (v.__type__ === 'CMutex') return v.owner ? `locked (${v.owner})` : 'unlocked';
-      if (v.__type__ === 'CLock') return `${v.owns ? 'owns' : 'released'} ${pointerText(v.mutex).replace(/^&/, '')}`;
+      if (v.__type__ === 'CLock') return `${v.owns ? 'owns' : 'released'} ${[v.mutex, ...(v.more ?? [])].map(p => pointerText(p).replace(/^&/, '')).join(', ')}`;
+      // 段階 2：condition_variable は no waiters・waiting: thread 1、future は ready・waiting (thread 1)・deferred・no state、promise は not set・set
+      if (v.__type__ === 'CSync') return v.text;
       const iv = iterView(v, m.literal);   // イテレーター（ADR-038）：→v[1]・→m["b"]・→s{5}・v.end()
       if (iv) return v.paren && iv.text.startsWith('→') ? `(${iv.text})` : iv.text;
       if (isPtr(v)) {

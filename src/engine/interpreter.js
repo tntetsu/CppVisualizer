@@ -17,6 +17,7 @@ import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next,
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
   ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange, makeMutex,
+  makeCondVar, newSharedState, makeFutureLike, refreshState, detachState,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay, ownsSmart, ownsDtor, classDtor } from './check.js';
@@ -272,11 +273,49 @@ function terminateError(name, th, loc, assign = false) {
     + `寿命が終わる前に ${name}.join() で終わりを待つか、${name}.detach() で切り離します`, loc, 'terminate called without an active exception');
 }
 
-/** join・detach できないスレッド（作っていない・join 済み・detach 済み）：本物は std::system_error を投げる（捕まえるのはまだ） */
+/**
+ * join・detach できないスレッド（作っていない・join 済み・detach 済み）：本物と同じく std::system_error を投げる
+ * （★10 案 a：catch で捕まえられる。捕まえなければ terminate。hint は捕まえなかったときの説明に添える）
+ */
 function notJoinableError(name, op, v, loc) {
-  const why = v.state === 'joined' ? 'もう join した' : v.state === 'detached' ? ' detach した' : '動かす関数を渡さずに作った';
-  return new CRuntimeError('other', `${name}.${op}() はできません（${name} は${why}スレッドです。join・detach できるのは、動いているスレッドに 1 回だけです）`, loc,
-    "terminate called after throwing an instance of 'std::system_error'\n  what():  Invalid argument");
+  const why = v.state === 'joined' ? 'もう join した' : v.state === 'detached' ? ' detach した' : v.state === 'no thread' ? '動かす関数を渡さずに作った（か、ほかへ移した）' : '動かす関数を渡さずに作った';
+  return libThrow('system_error', 'Invalid argument', loc, `${name}.${op}() はできません（${name} は${why}スレッドです。join・detach できるのは、動いているスレッドに 1 回だけです）`);
+}
+
+/** future・promise の誤り（std::future_error。★10 案 a）：what() は libstdc++ と同じ */
+function futureError(what, loc, hint) {
+  return libThrow('future_error', `std::future_error: ${what}`, loc, hint);
+}
+
+/** condition_variable の値の、スケジューラーの情報（名前がなければ使った式の名前。待つスレッドが変わったら見せる文字列を直す） */
+function cvOf(v, node) {
+  const cv = v.cv;
+  if (!cv.name) cv.name = exprLabel(node);
+  cv.onChange ??= () => {
+    const t = cv.waiters.length ? `waiting: ${cv.waiters.map(x => x.name).join(', ')}` : 'no waiters';
+    if (cv.view.text !== t) { cv.view.text = t; noteHeapWrite(); }
+  };
+  return cv;
+}
+
+/** future の寿命の終わり（段階 2）：async のタスクを持つ最後の future なら、本物と同じくタスクの終わりを待つ */
+function* releaseFuture(v, rt, loc) {
+  const s = v?.s;
+  if (!s) return;
+  if (s.task && s.views.size === 1) yield* rt.threads.join(s.task, loc);
+  detachState(v);
+}
+
+/** promise の寿命の終わり（段階 2）：値を入れないまま壊れ、future が待っていれば、future_error（Broken promise）を入れる */
+function releasePromise(v, rt) {
+  const s = v?.s;
+  if (!s) return;
+  detachState(v);
+  if (!s.done && [...s.views].some(x => x.kind === 'future')) {
+    s.exc = { value: makeExc('future_error', 'std::future_error: Broken promise'), type: EXCEPTIONS.future_error };
+    rt.threads.futureSet(s);
+    refreshState(s);
+  }
 }
 
 /**
@@ -284,6 +323,43 @@ function notJoinableError(name, op, v, loc) {
  * info は静的な検査が置いた { fn, args }。label は見出しに添える変数の名前
  */
 function* spawnThread(info, node, env, rt, d, cd, label) {
+  const { target, vals } = yield prepareTask(info, env, rt, d, cd);
+  const th = rt.threads.spawn(function* body() {
+    if (target.closure) return (yield callClosure(target.closure, vals, rt, 0, 0, node.loc));
+    return (yield callFunction(target.fn, vals, rt, 0, 0, node.loc));
+  }, node.loc, label);
+  if (rt.threads.race.on) raceWatch = rt.threads;
+  return threadValue(th, th.name.replace(/ \(.*\)$/, ''));
+}
+
+/**
+ * std::async(f, 1)（段階 2）：関数と引数は std::thread と同じく、呼んだスレッドで求めて写す。★9 案 a：launch::deferred でなければ
+ * 新しいスレッドで動かす（見出しの名前は、受け取った変数で付け直す）。結果・例外は共有の状態に入れ、get で受け取る
+ */
+function* asyncCall(node, env, rt, d, cd) {
+  const info = node.asyncCall;
+  const { target, vals } = yield prepareTask(info, env, rt, d, cd);
+  const s = newSharedState();
+  const run = function* (depth, callDepth) {
+    try {
+      s.value = target.closure ? (yield callClosure(target.closure, vals, rt, depth, callDepth, node.loc)) : (yield callFunction(target.fn, vals, rt, depth, callDepth, node.loc));
+    } catch (e) {
+      if (!(e instanceof CppThrow)) throw e;   // 未定義動作などは、プログラム全体を止める
+      s.exc = { value: e.value, type: e.type };   // タスクの中の例外は、get で投げ直す
+    }
+    rt.threads.futureSet(s);
+    refreshState(s);
+  };
+  if (info.policy === 'deferred') s.deferred = run;
+  else {
+    s.task = rt.threads.spawn(function* body() { yield run(0, 0); }, node.loc, null);
+    if (rt.threads.race.on) raceWatch = rt.threads;
+  }
+  return makeFutureLike('future', s);
+}
+
+/** std::thread・std::async の呼ぶ関数と引数を求める（引数は写す。参照の引数は std::ref の先） */
+function* prepareTask(info, env, rt, d, cd) {
   const { fn, args, callable: c } = info;
   let target;
   if (fn.kind === 'function') target = { fn: rt.functions.get(fn.key) };
@@ -307,7 +383,7 @@ function* spawnThread(info, node, env, rt, d, cd, label) {
     }
     const want = isRef(p) ? p.to : p;
     const raw = yield rv(a, env, rt, d, cd);
-    const cv = isContainer(raw) || isCppString(raw) ? copyValue(raw) : convert(raw, decay(a.ctype), want, a.loc);
+    const cv = raw?.__type__ === 'CSync' ? raw : isContainer(raw) || isCppString(raw) ? copyValue(raw) : convert(raw, decay(a.ctype), want, a.loc);
     if (!isRef(p)) { vals.push(cv); continue; }
     // const T &：スレッドが持つ写しに結び付ける（本物も、引数を写してから渡す）
     const hold = new CScope(null, 'block');
@@ -315,12 +391,7 @@ function* spawnThread(info, node, env, rt, d, cd, label) {
     hold.types.set('arg', want);
     vals.push({ __type__: 'CRef', ptr: makePtr(varRef(hold, 'arg', want, rt.alloc), 0, want), to: want });
   }
-  const th = rt.threads.spawn(function* body() {
-    if (target.closure) return (yield callClosure(target.closure, vals, rt, 0, 0, node.loc));
-    return (yield callFunction(target.fn, vals, rt, 0, 0, node.loc));
-  }, node.loc, label);
-  if (rt.threads.race.on) raceWatch = rt.threads;
-  return threadValue(th, th.name.replace(/ \(.*\)$/, ''));
+  return { target, vals };
 }
 
 /** thread・mutex・lock_guard・unique_lock・atomic・chrono の時間の変数の宣言（静的な検査の syncArgs） */
@@ -330,18 +401,42 @@ function* syncDecl(decl, env, rt, d, cd, fill) {
   const a = decl.syncArgs;
   let v;
   switch (t.kind) {
-    case 'thread': v = a ? (yield spawnThread(a, decl, env, rt, d, cd, name)) : threadValue(null, 'no thread'); break;
+    case 'thread':
+      if (decl.syncAdopt) {   // auto t = thread(f);・thread t2 = std::move(t1);（段階 2）
+        v = yield rv(decl.syncAdopt, env, rt, d, cd);
+        if (v.th) { rt.threads.rename(v.th, name); v.state = v.th.name.replace(/ \(.*\)$/, ''); }
+        break;
+      }
+      v = a ? (yield spawnThread(a, decl, env, rt, d, cd, name)) : threadValue(null, 'no thread');
+      break;
     case 'mutex': v = makeMutex(name); break;
+    case 'condvar': v = makeCondVar(name); cvOf(v, decl.id); break;   // 段階 2
+    case 'promise': v = makeFutureLike('promise', newSharedState()); break;
+    case 'future':   // future<int> f = async(g);・auto f = p.get_future();・future<int> f;（空）
+      v = decl.syncAdopt ? (yield rv(decl.syncAdopt, env, rt, d, cd)) : makeFutureLike('future', null);
+      if (v.s?.task) rt.threads.rename(v.s.task, name);
+      break;
     case 'lock': {
-      const mx = a[0];
-      const tok = rt.recorder.enter(mx, env, d, cd);
-      const mp = yield addrOf(mx, env, rt, d, cd);
-      const mv = locate(mp, T.mutex, mx.loc).get();
-      rt.recorder.exit(tok, mv);
-      yield* rt.threads.lock(mutexOf(mv, mx), decl.loc);
-      syncMutexView(mv.m);
-      v = { __type__: 'CLock', mutex: makePtr(mp.base, mp.offset, T.mutex), owns: true };
-      Object.defineProperty(v, 'mx', { value: mv, enumerable: false });
+      // lock_guard・unique_lock は 1 つ、scoped_lock は 1 つ以上の mutex。unique_lock<mutex> lk(m, defer_lock); は lock しない（段階 2）
+      const n = t.scoped ? a.length : 1;
+      const ptrs = [], mvs = [];
+      for (const mx of a.slice(0, n)) {
+        const tok = rt.recorder.enter(mx, env, d, cd);
+        const mp = yield addrOf(mx, env, rt, d, cd);
+        const mv = locate(mp, T.mutex, mx.loc).get();
+        rt.recorder.exit(tok, mv);
+        mutexOf(mv, mx);
+        ptrs.push(makePtr(mp.base, mp.offset, T.mutex));
+        mvs.push(mv);
+      }
+      const defer = !t.scoped && a.length === 2;
+      if (n > 1) yield* rt.threads.lockAll(mvs.map(mv => mv.m), decl.loc);   // scoped_lock lk(a, b);：std::lock と同じ手順
+      else if (!defer) yield* rt.threads.lock(mvs[0].m, decl.loc);
+      for (const mv of mvs) syncMutexView(mv.m);
+      v = { __type__: 'CLock', mutex: ptrs[0], owns: !defer };
+      if (n > 1) v.more = ptrs.slice(1);   // scoped_lock の 2 つ目からの mutex（画面は owns a, b と見せる）
+      Object.defineProperty(v, 'mx', { value: mvs[0], enumerable: false });
+      Object.defineProperty(v, 'mxs', { value: mvs, enumerable: false });
       break;
     }
     case 'atomic':
@@ -351,7 +446,7 @@ function* syncDecl(decl, env, rt, d, cd, fill) {
   }
   declareVar(env, name, t, rt, fill);
   env.bindings.set(name, v);
-  if (t.kind === 'thread' || t.kind === 'lock') { env.dtors.push({ syncVar: name, scope: env, type: t, loc: decl.loc }); noteHeapWrite(); }
+  if (['thread', 'lock', 'future', 'promise'].includes(t.kind)) { env.dtors.push({ syncVar: name, scope: env, type: t, loc: decl.loc }); noteHeapWrite(); }
 }
 
 /** chrono の時間の値（数。単位は型）：数か、別の単位の時間から */
@@ -375,14 +470,67 @@ function* syncRelease(box, rt) {
     if (v?.th) throw terminateError(box.syncVar, v.th, box.loc);
     return;
   }
-  if (box.type.kind === 'vector') {   // vector<thread>：前の要素から壊す（libstdc++ の _Destroy）
-    v.forEach((x, i) => { if (x?.th) throw terminateError(`${box.syncVar}[${i}]`, x.th, box.loc); });
+  if (box.type.kind === 'future') return (yield* releaseFuture(v, rt, box.loc));   // 段階 2：async の結果を待つ
+  if (box.type.kind === 'promise') return releasePromise(v, rt);
+  if (box.type.kind === 'vector') {   // vector<thread>・vector<future<int>>：前の要素から壊す（libstdc++ の _Destroy）
+    for (const [i, x] of v.entries()) {
+      if (x?.th) throw terminateError(`${box.syncVar}[${i}]`, x.th, box.loc);
+      if (x?.s) yield* releaseFuture(x, rt, box.loc);
+    }
     return;
   }
   if (v?.owns) {
-    rt.threads.unlock(v.mx.m, box.loc);
-    syncMutexView(v.mx.m);
+    for (const mv of v.mxs ?? [v.mx]) {   // scoped_lock：持つ mutex を、渡した順に手放す（libstdc++）
+      rt.threads.unlock(mv.m, box.loc);
+      syncMutexView(mv.m);
+    }
   }
+}
+
+/** cv.wait(lk)・cv.wait(lk, 述語)（段階 2）：述語があれば、本物と同じく while (!述語()) wait(lk); */
+function* cvWaitCall(node, v, obj, env, rt, d, cd) {
+  const cv = cvOf(v, obj);
+  const la = node.arguments[0];
+  const tok = rt.recorder.enter(la, env, d, cd);
+  const lp = yield addrOf(la, env, rt, d, cd);
+  const lk = locate(lp, la.ctype, la.loc).get();
+  rt.recorder.exit(tok, lk);
+  const pred = node.cvPred ? (yield rv(node.arguments[1], env, rt, d, cd)) : null;
+  const m = lk.mx.m;
+  for (;;) {
+    if (pred) {
+      const r = node.cvPred === 'closure' ? (yield callClosure(pred, [], rt, d, cd, node.loc, null, 'library'))
+        : (yield callFunction(rt.functions.get(fnTarget(pred, node.loc).key), [], rt, d, cd, node.loc, { discarded: false }, null, 'library'));
+      if (truthy(r, node.loc)) return undefined;
+    }
+    if (!lk.owns || m.owner !== rt.threads.cur) {
+      throw new CRuntimeError('other', `${exprLabel(la)} は mutex を持っていません。lock していない unique_lock で wait を呼ぶのは未定義動作です（本物では止まったまま返らないことがあります。wait の前に lock します）`, node.loc,
+        `std::condition_variable::wait called with unique_lock '${exprLabel(la)}' that does not own its mutex`);
+    }
+    yield* rt.threads.cvWait(cv, m, node.loc, () => syncMutexView(m));
+    syncMutexView(m);
+    if (!pred) return undefined;
+  }
+}
+
+/** std::lock(a, b)（段階 2）：mutex か、まだ持っていない unique_lock を、デッドロックを避ける手順でまとめて lock する */
+function* lockAllCall(node, env, rt, d, cd) {
+  const ms = [], locks = [];
+  for (const a of node.arguments) {
+    const tok = rt.recorder.enter(a, env, d, cd);
+    const p = yield addrOf(a, env, rt, d, cd);
+    const x = locate(p, a.ctype, a.loc).get();
+    rt.recorder.exit(tok, x);
+    if (a.ctype.kind === 'mutex') { ms.push(mutexOf(x, a)); continue; }
+    if (x.owns) throw libThrow('system_error', 'Resource deadlock avoided', node.loc, `${exprLabel(a)} はもう mutex を持っています（std::lock に渡す unique_lock は、defer_lock で作ったものにします）`);
+    ms.push(x.mx.m);
+    locks.push(x);
+  }
+  yield* rt.threads.lockAll(ms, node.loc);
+  for (const m of ms) syncMutexView(m);
+  for (const x of locks) x.owns = true;
+  if (locks.length) noteHeapWrite();
+  return undefined;
 }
 
 /** t.join()・m.lock()・lk.unlock()・c.load()・c.fetch_add(1)・d.count()（ADR-048） */
@@ -394,8 +542,10 @@ function* syncCall(node, env, rt, d, cd) {
   const v = p ? locate(p, t, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   const label = exprLabel(obj);
+  if (t.kind === 'condvar' && name === 'wait') return (yield cvWaitCall(node, v, obj, env, rt, d, cd));   // 段階 2
   const a0 = node.arguments[0];
-  const arg = a0 ? convert((yield rv(a0, env, rt, d, cd)), decay(a0.ctype), t.kind === 'atomic' ? t.of : decay(a0.ctype), a0.loc) : undefined;
+  let arg = a0 ? (yield rv(a0, env, rt, d, cd)) : undefined;
+  if (a0) arg = isContainer(arg) || isCppString(arg) ? copyValue(arg) : convert(arg, decay(a0.ctype), t.kind === 'atomic' || t.kind === 'promise' ? t.of : decay(a0.ctype), a0.loc);
   switch (t.kind) {
     case 'thread':
       if (name === 'joinable') return !!v.th;
@@ -409,13 +559,11 @@ function* syncCall(node, env, rt, d, cd) {
     case 'mutex': case 'lock': {
       const m = t.kind === 'mutex' ? mutexOf(v, obj) : v.mx.m;
       if (name === 'owns_lock') return !!v.owns;
-      if (t.kind === 'lock' && name !== 'unlock' && v.owns) {
-        throw new CRuntimeError('other', `${label} はもう mutex を持っています（unique_lock の lock は、unlock したあとにだけ使えます）`, node.loc,
-          "terminate called after throwing an instance of 'std::system_error'\n  what():  Resource deadlock avoided");
+      if (t.kind === 'lock' && name !== 'unlock' && v.owns) {   // 本物と同じく std::system_error（★10 案 a）
+        throw libThrow('system_error', 'Resource deadlock avoided', node.loc, `${label} はもう mutex を持っています（unique_lock の lock は、unlock したあとにだけ使えます）`);
       }
       if (t.kind === 'lock' && name === 'unlock' && !v.owns) {
-        throw new CRuntimeError('other', `${label} は mutex を持っていないので、unlock できません`, node.loc,
-          "terminate called after throwing an instance of 'std::system_error'\n  what():  Operation not permitted");
+        throw libThrow('system_error', 'Operation not permitted', node.loc, `${label} は mutex を持っていないので、unlock できません`);
       }
       let r;
       if (name === 'lock') yield* rt.threads.lock(m, node.loc);
@@ -433,6 +581,39 @@ function* syncCall(node, env, rt, d, cd) {
       return name === 'store' ? undefined : old;
     }
     case 'duration': return BigInt(v);
+    case 'condvar': {   // 段階 2：notify_one・notify_all（★7 案 a：待ち始めた順に起こす）
+      rt.threads.notify(cvOf(v, obj), name === 'notify_all');
+      return undefined;
+    }
+    case 'future': {   // 段階 2：get・wait・valid
+      if (name === 'valid') return !!v.s;
+      const s = v.s;
+      if (!s) throw futureError('No associated state', node.loc, `${label} には結果がありません（get は 1 回だけ呼べます。async・get_future で受け取っていない future は空です）`);
+      if (s.deferred) {   // launch::deferred：get・wait を呼んだスレッドで、ここで動かす
+        const run = s.deferred;
+        s.deferred = null;
+        refreshState(s);
+        yield run(d, cd);
+      } else yield* rt.threads.futureWait(s, label, node.loc);
+      if (name === 'wait') return undefined;
+      detachState(v);   // get は結果を取り出す（future は空になる）
+      if (s.exc) throw new CppThrow(s.exc.value, s.exc.type, node.loc);   // タスクの中の例外を投げ直す
+      return s.value;
+    }
+    case 'promise': {   // 段階 2：get_future・set_value
+      const s = v.s;
+      if (!s) throw futureError('No associated state', node.loc, `${label} は空の promise です（std::move でほかへ移したあとは使えません）`);
+      if (name === 'get_future') {
+        if (s.retrieved) throw futureError('Future already retrieved', node.loc, `${label}.get_future() は 1 回だけ呼べます`);
+        s.retrieved = true;
+        return makeFutureLike('future', s);
+      }
+      if (s.done) throw futureError('Promise already satisfied', node.loc, `${label} にはもう値を入れました（set_value は 1 回だけ呼べます）`);
+      s.value = arg;
+      rt.threads.futureSet(s);
+      refreshState(s);
+      return undefined;
+    }
   }
   return undefined;
 }
@@ -702,8 +883,10 @@ function makeExc(name, msg) {
 }
 
 /** ライブラリが投げる例外（at の範囲の外など）。what() の文面は libstdc++ と同じ */
-function libThrow(name, msg, loc) {
-  return new CppThrow(makeExc(name, msg), EXCEPTIONS[name], loc);
+function libThrow(name, msg, loc, hint = null) {
+  const e = new CppThrow(makeExc(name, msg), EXCEPTIONS[name], loc);
+  if (hint) e.hint = hint;   // 捕まえなかったときの説明に添える（スレッドの誤り。ADR-048 ★10）
+  return e;
 }
 
 export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
@@ -895,6 +1078,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'EmptyStatement': return undefined;
     case 'ExpressionStatement': {
       const r = yield ev(node.expression);
+      if (r?.__type__ === 'CSync' && r.kind === 'future' && r.s) yield* releaseFuture(r, rt, node.loc);   // async(f);：一時的な future が、文の終わりでタスクを待つ（段階 2）
       yield destroyTemps(rt, d, callDepth);   // 文の終わり：一時的なオブジェクトのデストラクタ（Counter(3).get(); など）
       return r;
     }
@@ -938,7 +1122,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         }
         if (decl.arrayElem) (yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth));
         if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
-        if (isVector(type) && isThreadType(type.of)) { env.dtors.push({ syncVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // vector<thread>（ADR-048）
+        if (isVector(type) && (isThreadType(type.of) || type.of.kind === 'future')) { env.dtors.push({ syncVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // vector<thread>（ADR-048）・vector<future<int>>（段階 2）
         if (ownsDtor(type)) { env.dtors.push({ smartVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // スコープの終わりに指す先を手放す（ADR-046）・要素を壊す（ADR-047）
       }
       yield destroyTemps(rt, d, callDepth);
@@ -1114,7 +1298,9 @@ function* _eval(node, env, rt, depth, callDepth) {
         const slot = locate(p, node.left.ctype, node.loc);
         const old = slot.get();
         if (old?.th) throw terminateError(exprLabel(node.left), old.th, node.loc, true);
+        if (old?.s) yield* releaseFuture(old, rt, node.loc);   // f = async(g);（段階 2）：前の future の async の終わりを待つ
         if (v.th) { rt.threads.rename(v.th, exprLabel(node.left)); v.state = v.th.name.replace(/ \(.*\)$/, ''); }
+        if (v.s?.task) rt.threads.rename(v.s.task, exprLabel(node.left));
         store(p, node.left.ctype, v, node.loc);
         return v;
       }
@@ -1407,6 +1593,7 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
       v.push(x);
       noteHeapWrite();
       if (x?.th && v.__c.name) { rt.threads.rename(x.th, `${v.__c.name}[${v.length - 1}]`); x.state = x.th.name.replace(/ \(.*\)$/, ''); }   // vector<thread>（ADR-048）：見出しに要素の名前
+      if (x?.s?.task && v.__c.name) rt.threads.rename(x.s.task, `${v.__c.name}[${v.length - 1}]`);   // vector<future<int>>（段階 2）
       if (re && ed) yield relocateOld(old, vt.of, rt, d, cd);   // 新しい要素を作ってから、古い要素を壊す（ADR-047）
       return undefined;
     }
@@ -2729,6 +2916,8 @@ function* cppFuncCall(node, env, rt, d, cd) {
   const name = node.callee.cppFunc;
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
   if (name === 'move') return (yield moveCall(node, env, rt, d, cd));   // ADR-046
+  if (name === 'async') return (yield asyncCall(node, env, rt, d, cd));   // ADR-048 段階 2
+  if (name === 'lock') return (yield lockAllCall(node, env, rt, d, cd));
   if (name === 'sleep_for') {   // std::this_thread::sleep_for（ADR-048）：仮の時計で眠る
     const a = node.arguments[0];
     const v = yield rv(a, env, rt, d, cd);
@@ -3275,6 +3464,11 @@ function* moveCall(node, env, rt, d, cd) {
   rt.recorder.exit(tok, v);
   if (v === UNINIT) throw uninitError(null, a.loc);
   if (isSmart(t)) { store(p, t, null, a.loc); noteHeapWrite(); return v; }
+  if (isThreadType(t) || t.kind === 'future' || t.kind === 'promise') {   // thread・future・promise を移す（段階 2）：元は空になる
+    store(p, t, isThreadType(t) ? threadValue(null, 'no thread') : makeFutureLike(t.kind, null), a.loc);
+    noteHeapWrite();
+    return v;
+  }
   if (isStringType(t) || isVector(t) || isMap(t)) {
     const out = isStringType(t) ? v.copy() : isMap(t) ? copyMap(v) : copyAggregate(v);
     moveFrom(v, t);
@@ -4286,6 +4480,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
     else fenv.bindings.set(p.name, args[i]);
     if (isStruct(p.ctype) && p.ctype.cls && hasDtor(p.ctype)) fenv.dtors.push(fenv.bindings.get(p.name));   // 値渡しのオブジェクト
     if (ownsDtor(p.ctype)) fenv.dtors.push({ smartVar: p.name, scope: fenv, type: p.ctype, loc: p.loc ?? fn.loc });   // 値で受け取ったスマートポインタ（ADR-046）・vector（ADR-047）
+    if (p.ctype.kind === 'promise' || p.ctype.kind === 'future') fenv.dtors.push({ syncVar: p.name, scope: fenv, type: p.ctype, loc: p.loc ?? fn.loc });   // 値で受け取った promise（段階 2）
   });
   if (fn.variadic) varargsBox(fn, args, callNode, fenv, rt);
   rt.callCount += 1;

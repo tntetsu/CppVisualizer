@@ -1,6 +1,6 @@
 # ADR-048: スレッド（扱う範囲と見せ方）
 
-- ステータス: 採用（2026-12-14。田中さんが ★1〜★6 を勧める案（案 a）のとおりに決めた。同じ日に段階 1 を作り始めた）
+- ステータス: 採用（2026-12-14。田中さんが ★1〜★6 を勧める案（案 a）のとおりに決めた。同じ日に段階 1 を作った。段階 2 は、追記の ★7〜★10 を同じ日に案 a で決めて、作った）
 - 日付: 2026-12-14
 - 台帳: XR-053（スレッドを Java・Python・C++ にも足すかを決める。Go・Rust・Java は動く）
 
@@ -153,3 +153,91 @@ int main() {
 - テスト：題材（g++・gdb はスレッドごと）、`tests/race.test.js`（TSan）、`tests/threads.test.js`（terminate・デッドロック・二重 lock・流れの記録など、本物と比べられないもの）、compile-errors・unsupported、ADR-048 例 1〜5（直す前で落ちることを確かめた）、わざと壊す確認（mutation）
 - サンプル：2 つのスレッドの `join`・`mutex` と `atomic` の数え上げ
 - 文書：library.md 日英・README 日英・C++ マニュアル日英・開発計画・反映済みの印
+
+## 追記：段階 2 の設計（2026-12-14。田中さんが ★7〜★10 を案 a で決めた）
+
+範囲は ★1 の表の段階 2（`condition_variable`・`std::async`・`future`・`promise`・`scoped_lock`）。しくみは段階 1 のスケジューラー（止まる所だけで切り替え、列は先入れ先出し）にそのまま足す。新しい止まる所は、`cv.wait`・`future::get`・`future::wait`・取れない `scoped_lock`。
+
+### 本物（g++ 13.3・glibc）で確かめたこと
+
+- `std::async(f)`（起動の仕方を書かない）は、libstdc++ では新しいスレッドで動く（`launch::async` と同じ）。`launch::deferred` は、`get()`・`wait()` を呼んだスレッドで、その時に動く
+- `async` が返した `future` は、寿命が終わる所で結果を待つ（`{ auto f = async(…); }` の `}` で待つ）。受け取らない `async(…);` は一時的な値の `future` がその文の終わりで待つので、実は同期になる（g++ は `-Wunused-result` の警告を出す）
+- `get()` を 2 回呼ぶと `std::future_error: No associated state`、値を入れずに `promise` が壊れると `std::future_error: Broken promise`。タスクの中の例外は、`get()` の所で同じ例外として投げ直される（`catch (const runtime_error &e)` で捕まる）
+- `notify_one()` は、5 つのスレッドを順に待たせて 5 回起こすと、5 回の実行のすべてで待ち始めた順に起きた（glibc の作り。規格は順を決めていない）。`notify_all()` の後に鍵を取り直す順は、実行のたびに違った（`1 4 3 2 0`・`0 3 1 4 2`・`0 1 2 3 4` など）
+- `scoped_lock lk(a, b);` と、ほかのスレッドの `scoped_lock lk(b, a);` を 1000 回ずつ繰り返しても、デッドロックしない（`std::lock` のデッドロックを避ける手順）
+- lock していない `unique_lock` で `cv.wait(lk)` を呼ぶと、止まったまま返らない（規格では未定義動作）
+
+### 利用者に見える例（作るときにテストにする）
+
+1. **生産者と消費者**：`cv.wait(lk, [] { return !q.empty(); });` で消費者が止まり、流れのビューの待ちは「`cv` を待っている」。生産者が `q.push(x); cv.notify_one();` すると、消費者は鍵を取り直してから続く（取り直すまでは「mutex `m` を待っている」）
+2. **`async` と `future`**：`auto f = async(sum, 1, 100);` で `thread 1 (f)` ができ、`f.get()` で `main` が止まって結果を受け取る。タスクの中の例外は `get()` の所で投げ直される
+3. **`promise`**：`promise<int> p; auto f = p.get_future();` を別のスレッドに渡し、`p.set_value(42)` で `f.get()` が返る
+4. **`scoped_lock`**：2 つの `mutex` を逆の順に取る 2 つのスレッドも、デッドロックせずに動く
+
+### ★7 `notify_one`・`notify_all` で起きる順（決定：案 a）
+
+- **案 a（勧める）**：待ち始めた順（先入れ先出し。段階 1 の列と同じ規則）。`notify_one` は本物（glibc）でも同じ順だった。`notify_all` の後の本物の順は実行ごとに変わるので、出力の順がそれで決まる題材は名前に `_anyorder` を付けて比べる（Java の ★9 と同じ）
+- 案 b：`notify_all` の後だけ、逆の順など別の決まった順にする（本物も決まった順ではないので、写す相手がない）
+
+### ★8 偽りの目覚め（spurious wakeup）（決定：案 a）
+
+`cv.wait(lk)` は、`notify` がなくても起きることが規格で許されている（本物ではまれ）。だから条件は `wait(lk, 述語)` か `while` で確かめるのが正しい書き方。
+
+- **案 a（勧める）**：起こさない（`notify` されたときだけ起きる。何度動かしても同じ）。正しい書き方は、マニュアルとサンプルで `wait(lk, 述語)` を使って見せる
+- 案 b：起こさないが、述語を渡さない `wait(lk)` を `while` の外で使っていたら注意を出す（g++ は警告しないので、注意の決まり（ADR-007：gcc が警告するものだけ）の例外になる）
+- 案 c：設定で、偽りの目覚めを起こせるようにする（画面に設定が要る）
+
+### ★9 `std::async` の起動の仕方を書かないとき（決定：案 a）
+
+- **案 a（勧める）**：libstdc++ と同じく、新しいスレッドで動かす（見出しは `thread 1 (f)` のように、受け取った変数の名前を添える）。`launch::deferred` は、`get()`・`wait()` を呼んだスレッドの中で、呼び出しとして動く（新しいスレッドを作らない）
+- 案 b：いつも `deferred` として動かす（スレッドを作らない。本物の libstdc++ と違う）
+
+### ★10 `future_error`・`system_error` を `catch` で捕まえられるようにするか（決定：案 a）
+
+段階 1 では、`join` できないスレッドの `join` は、捕まえられない誤りとして止めた（本物は `std::system_error` を投げる）。
+
+- **案 a（勧める）**：本物と同じく例外として投げ、`catch (const future_error &e)`・`catch (const system_error &e)`・`catch (const exception &e)` で捕まえられるようにする。`what()` は本物と同じ（`std::future_error: No associated state` など）。捕まえなければ、今と同じく terminate で止まる（段階 1 の `join` のエラーも、同じ形にそろえる）
+- 案 b：段階 1 と同じく、捕まえられない誤りとして止める
+
+### 案のまま進める所
+
+- **扱う書き方**：`condition_variable` の `wait(lk)`・`wait(lk, 述語)`・`notify_one`・`notify_all`、`std::async`（関数・ラムダ式と引数。`launch::async`・`launch::deferred`）、`future<T>`・`future<void>` の `get`・`wait`・`valid`、`promise<T>` の `get_future`・`set_value`・`set_exception` は扱わない（例外を作る `make_exception_ptr` が要るので、段階 2 のあとで）、`scoped_lock`（`mutex` 1 つ以上。CTAD の `scoped_lock lk(a, b);` も）
+- **段階 1 で「まだ」にしたもののうち、組で使うもの**：`unique_lock` の `defer_lock` と `std::lock(a, b)`（`scoped_lock` の前の書き方で、開発でまだよく見る）、`thread` の `std::move`（`vector<thread>` に入れ直すなど）。`wait_for`・`wait_until`（時間切れ。仮の時計で扱える）は、段階 2 のあとで要るかを決める
+- **未定義動作として止めるもの**：lock していない `unique_lock` での `wait`（本物は止まったまま返らない）、ほかのスレッドが lock した `mutex` を `unique_lock` 越しに `wait` すること
+- **デッドロック**：誰も `notify` しない `wait`（起こす人がいない）は、段階 1 と同じく、誰が何を待っているかの説明で止める（待ちの説明は「`cv` を待っている」）。`promise` が値を入れないまま、ほかのスレッドがみな待っているときも同じ
+- **データ競合**：`notify`→ 起きた `wait`、`set_value` → `get`、タスクの終わり → `get` を、同期として扱う（TSan と同じ）
+- **`async` の寿命**：`future` の寿命の終わり（`}`・一時的な値の文の終わり）で、本物と同じくタスクの終わりを待つ。`async(…);` と結果を捨てた文には、g++ と同じ注意（`ignoring return value`）を出す
+- **見せ方**：画面の部品は変えない。`future` の値は `ready`・`waiting (thread 1)`・`no state` を、`condition_variable` の値は待っているスレッドの名前の並びを書く
+- **本物との比べ方**：段階 1 と同じ（出力・gdb のスレッドごとの変数の状態・TSan）。`notify_all` の後の順で出力が決まる題材は `_anyorder`
+- **サンプル**：生産者と消費者（`condition_variable`）を 1 本、`async` と `future` を 1 本足す
+
+## 段階 2 で決めたこと・分かったこと（2026-12-14、作りながら）
+
+- **使える形**：`condition_variable` の `wait(lk)`・`wait(lk, 述語)`・`notify_one`・`notify_all`、`std::async`（関数・ラムダ式・関数へのポインタと引数。`launch::async`・`launch::deferred`）、`future<T>`・`future<void>` の `get`・`wait`・`valid`、`promise<T>` の `get_future`・`set_value`、`scoped_lock`（`mutex` 1 つ以上。`scoped_lock lk(a, b);` の推論も）、`unique_lock` の `defer_lock` と `std::lock(a, b)`、`thread`・`future` の `std::move`（`thread u = move(t);`・`ts.push_back(move(t));`・`thread t(f, move(p));` の `promise`）、`vector<future<int>>`、クラスのフィールドの `condition_variable`
+- **ヘッダー**（g++ 13 で確かめた）：`<future>` は `thread`・`mutex`・`condition_variable`・`atomic`・`this_thread`・`scoped_lock`・`std::lock` も含み、`<condition_variable>` は `mutex`・`lock_guard`・`unique_lock`・`defer_lock` を含む（`scoped_lock`・`std::lock`・`atomic` は含まない）。`future_error` は `<future>` だけ、`system_error` は `<system_error>`・`<iostream>`・`<future>`（`<thread>`・`<mutex>` だけでは使えない）。エンジンも同じ（ADR-041 の size_t などの表にも 3 つのヘッダーを足した）
+- **★10 の形**：`join` できないスレッドの `join`・`detach` は `std::system_error`（what() は `Invalid argument`）、`unique_lock` の二重の `lock`・持っていない `unlock` は `Resource deadlock avoided`・`Operation not permitted`、`future`・`promise` の誤りは `std::future_error`（`No associated state`・`Future already retrieved`・`Promise already satisfied`・`Broken promise`）。どれも `catch` で捕まえられ、捕まえなければ g++ と同じ terminate の文面で止まる。そのときの日本語の説明には、段階 1 と同じ「なぜできないか」を添える
+- **`scoped_lock`・`std::lock` の手順**：libstdc++ の手順（1 つを待って取り、残りは `try_lock`、だめなら手放して取れなかったものから）をそのまま写すと、3 つのスレッドが互いに渡し合って終わらないことがあった。エンジンの `mutex` は、手放すと待っている次のスレッドへすぐ渡す（本物の glibc の `mutex` は渡さない）ためである。そこで「すべて空いていれば一度に取り、空いていないものがあれば、何も持たずに、それが空くまで待ってからやり直す」にした。外から見える結果（デッドロックしない・どの `mutex` も 1 つのスレッドだけが持つ）は同じ。同じ `mutex` を 2 回渡すのは未定義動作として止める
+- **`async` の見出しと寿命**：見出しは受け取った変数の名前（`thread 1 (f)`・`thread 2 (fs[0])`）。`future` の寿命の終わり（`}`・`f = async(…)` の前の値・`async(f);` の文の終わり・`vector<future<int>>` の要素）で、本物と同じくタスクの終わりを待つ。`launch::deferred` はスレッドを作らず、`get`・`wait` を呼んだスレッドで、その場で動く
+- **受け取らない `async(f);`**：g++ と同じ注意（`-Wunused-result` の `ignoring return value of 'std::future<…> std::async(…)', declared with attribute 'nodiscard'`）。文面は長く引数の型で変わるので、関数の名前・ラムダ式と、数・文字列リテラルの引数の形を g++ と同じにした（`tests/notices.test.js` は、`-Wunused-result` のうち `std::async` の分だけを比べる。`s.at(10);` などの nodiscard はまだ）
+- **待ちの説明**：`cv.wait` は「`cv` の notify を待っています」（英語は `waiting for notify cv`）、`future` は「future `f` の結果（`thread 1 (f)` の終わり）を待っています」か「（promise の set_value）を待っています」
+- **見せ方**：画面の部品は変えない。`condition_variable` は `no waiters`・`waiting: thread 1 (c)`、`future` は `ready`・`ready (exception)`・`waiting (thread 1)`・`deferred`・`no state`、`promise` は `not set`・`set`・`no state`、`scoped_lock` は `owns a, b`。インタープリター単体の JSON は `{ type: 'condition_variable' | 'future' | 'promise', state }`、`scoped_lock` は `more`（2 つ目からの mutex）
+- **未定義動作**：`lock` していない `unique_lock`（`defer_lock` で作って `lock` していないもの・`unlock` したあと）で `wait` を呼ぶと止める
+- **まだのもの（「まだ対応していません」）**：`wait_for`・`wait_until`・`shared_future`・`packaged_task`・`condition_variable_any`・`promise` の `set_exception`（`make_exception_ptr` が要る）・`promise` への代入・`try_to_lock`・`adopt_lock`・`future_error`・`system_error` を自分で作ること・参照を返す関数の `async`
+- **gdb との比べ方**：`<future>`・`<condition_variable>` を含む題材も、スレッドごとに比べる。ライブラリの中で投げられた例外（`join` の `system_error`・`get` の `future_error`）は、戻り先の一時的なブレークポイントに戻らないので、スレッドなしの進め方と同じく `catch catch` で捕まえた所に止まってから `catch` の本体へ戻る。`condition_variable`・`future`・`promise`・`scoped_lock` と `vector<future<…>>` は両方とも比べない。題材 61〜65・サンプル 47・48 で同じ（`tests/line-state.test.js`）
+
+## 利用者に見える例（段階 2。tests/adr-examples.test.js の ADR-048 段階 2 例 1〜4）
+
+1. **生産者と消費者**：消費者が `cv.wait(lk, [] { return !q.empty(); });` で止まると、流れのビューの待ちは「`cv` の notify を待っている」。生産者が `lock_guard` を持ったまま `cv.notify_one();` すると、消費者は起きるが、鍵を取り直すまでは「mutex `m` を待っている（持っているのは main）」と見える。出力は `got 7`
+2. **`async` と `future`**：`auto f = async(sum, 1, 100);` で流れに `thread 1 (f)` が足され、`cout << f.get()` は `5050`。`sum` が投げた `runtime_error("empty")` は、`g.get()` の所で投げ直され、`catch (const runtime_error &e)` で捕まる
+3. **`promise`**：`promise<int> p; auto f = p.get_future();` の `f` を別のスレッドが `get` で待ち、`main` が `p.set_value(42);` すると、そのスレッドが `42` を出す
+4. **`scoped_lock`**：`a`・`b` の順と `b`・`a` の順で取る 2 つのスレッドは、`lock_guard` を 2 つ並べるとデッドロックで止まるが、`scoped_lock lk(a, b);`・`scoped_lock lk(b, a);` なら最後まで動く
+
+## 影響（段階 2）
+
+- `src/engine/threads.js`：`cvWait`・`notify`・`futureWait`・`futureSet`・`lockAll`
+- `src/engine/interpreter.js`：`async`・`future`・`promise`・`condition_variable`・`scoped_lock`・`std::lock`・`defer_lock`・移す（move）・寿命の終わり、段階 1 の誤りを `system_error` に
+- `src/engine/check.js`・`parse.js`・`types.js`：型・ヘッダー・誤り（g++ と同じ文面）・受け取らない `async` の注意
+- `src/engine/memory.js`・`src/lang/c.js`・`src/lib/to-json.js`：値と見せ方
+- テスト：題材 61〜65（g++・gdb はスレッドごと・TSan）、`tests/race.test.js` に 1 件、`tests/threads.test.js` に 15 件、compile-errors 12 本、unsupported（動くようになった 3 本を外し、まだの 7 本を足した）、ADR-048 段階 2 例 1〜4（直す前で落ちることを確かめた）、わざと壊す確認（mutation）
+- サンプル：生産者と消費者（`condition_variable`）・`async` と `future`
+- 文書：library.md 日英・README 日英・C++ マニュアル日英・開発計画・台帳 XR-053

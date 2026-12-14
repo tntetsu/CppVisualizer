@@ -47,9 +47,9 @@ export function srepr(v, depth = 0, as = null) {
   return String(v);
 }
 
-/** スレッドの値（ADR-048）：thread・mutex・lock と vector<thread> */
-const SYNC = new Set(['CThread', 'CMutex', 'CLock']);
-const isSync = (v) => (v?.__type__ === 'CRef' ? isSync(v.value) : SYNC.has(v?.__type__) || (Array.isArray(v) && v.__c?.ctype?.of?.kind === 'thread'));   // auto &t : ts の参照も
+/** スレッドの値（ADR-048）：thread・mutex・lock と vector<thread>。段階 2 の condition_variable・future・promise（CSync）と vector<future<int>> */
+const SYNC = new Set(['CThread', 'CMutex', 'CLock', 'CSync']);
+const isSync = (v) => (v?.__type__ === 'CRef' ? isSync(v.value) : SYNC.has(v?.__type__) || (Array.isArray(v) && ['thread', 'future'].includes(v.__c?.ctype?.of?.kind)));   // auto &t : ts の参照も
 
 /** i（呼んだ先から戻った最初のイベント）のあと、同じフレームが別の行へ移る前に、同じ行から次の関数を呼ぶか */
 function callsAgainOnLine(trace, i) {

@@ -17,7 +17,9 @@ import { runC, CDebugger } from '../src/engine/c-debugger.js';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const IMPLEMENTED = new Set(['parentheses', 'dangling-else', 'misleading-indentation', 'unused-variable', 'unused-but-set-variable',
-  'unused-value', 'sizeof-array-argument', 'return-local-addr', 'return-type', 'format-extra-args', 'address', 'char-subscripts']);
+  'unused-value', 'sizeof-array-argument', 'return-local-addr', 'return-type', 'format-extra-args', 'address', 'char-subscripts', 'unused-result']);
+/** -Wunused-result はエンジンが扱う std::async（ADR-048 段階 2）の分だけ比べる（s.at(10); などの nodiscard はまだ） */
+const handled = (w) => IMPLEMENTED.has(w.flag) && (w.flag !== 'unused-result' || w.message.includes(' std::async('));
 
 const files = ['tests/notices', 'samples/c', 'tests/cases']
   .flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.c')).sort().map(f => `${d}/${f}`));
@@ -25,7 +27,7 @@ const files = ['tests/notices', 'samples/c', 'tests/cases']
 for (const f of files) {
   test(`注意が gcc の警告と同じ：${f}`, () => {
     const src = readFileSync(join(ROOT, f), 'utf8');
-    const gcc = gccCompileWarnings(src).filter(w => IMPLEMENTED.has(w.flag)).map(w => `${w.line} ${w.message}`).sort();
+    const gcc = gccCompileWarnings(src).filter(handled).map(w => `${w.line} ${w.message}`).sort();
     const ours = collectNotices(check(parse(src))).map(n => `${n.line} ${n.en}`).sort();
     assert.deepEqual(ours, gcc);
   });
@@ -37,7 +39,7 @@ const cppFiles = ['tests/cpp-cases', 'samples/cpp'].filter(d => existsSync(join(
 for (const f of cppFiles) {
   test(`注意が g++ の警告と同じ：${f}`, () => {
     const src = readFileSync(join(ROOT, f), 'utf8');
-    const gpp = gccCompileWarnings(src, ['-Wall'], { cpp: true }).filter(w => IMPLEMENTED.has(w.flag)).map(w => `${w.line} ${w.message}`).sort();
+    const gpp = gccCompileWarnings(src, ['-Wall'], { cpp: true }).filter(handled).map(w => `${w.line} ${w.message}`).sort();
     const ours = collectNotices(check(parse(src, { lang: 'cpp' }))).map(n => `${n.line} ${n.en}`).sort();
     assert.deepEqual(ours, gpp);
   });

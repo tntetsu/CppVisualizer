@@ -55,7 +55,8 @@ def is_pattern(v):
 
 
 STD_EXCEPTIONS = {f'std::{n}' for n in ('exception', 'logic_error', 'runtime_error', 'out_of_range', 'invalid_argument', 'length_error',
-                                         'domain_error', 'overflow_error', 'underflow_error', 'range_error')}
+                                         'domain_error', 'overflow_error', 'underflow_error', 'range_error',
+                                         'system_error', 'future_error')}   # 段階 2（ADR-048 の追記）
 
 
 def containers():
@@ -290,7 +291,7 @@ def atomic_value(v):
     raise gdb.error('atomic の値がない')
 
 
-SYNC_TYPES = re.compile(r'std::(thread|mutex|lock_guard<|unique_lock<|vector<std::thread)')
+SYNC_TYPES = re.compile(r'std::(thread|mutex|lock_guard<|unique_lock<|scoped_lock<|condition_variable|future<|promise<|vector<std::thread|vector<std::future<)')
 
 
 def flat_fields(v):
@@ -572,7 +573,8 @@ def main():
 
 def uses_threads():
     with open(os.environ['TRACE_SRC']) as fh:
-        return '#include <thread>' in fh.read()
+        src = fh.read()
+        return any(f'#include <{h}>' in src for h in ('thread', 'future', 'condition_variable'))   # 段階 2 も
 
 
 def main_threads():
@@ -596,6 +598,9 @@ def main_threads():
             gdb.Breakpoint(f'{SRC}:{line}', internal=True)
         except gdb.error:
             pass
+    # C++ の例外（段階 2：join の system_error・get の future_error など）：ライブラリの中で投げられると、戻り先のブレークポイントに
+    # 戻らない。main() と同じく、捕まえた所（__cxa_begin_catch）で止まり、そこから catch の本体へ戻る
+    gdb.execute('catch catch', to_string=True)
     gdb.execute(f'run < {STDIN}', to_string=True)
     gdb.execute('set scheduler-locking step', to_string=True)
     # 行の情報のない関数（libstdc++ の join・pthread の lock）も、step でまたがずに入口で止まる。またぐと、step の間は

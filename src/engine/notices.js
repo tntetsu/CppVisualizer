@@ -7,7 +7,7 @@
  *
  * 扱う警告：-Wparentheses（条件の中の =・a < b < c・比べた結果の ==・&& と || の混在）・-Wdangling-else・
  * -Wmisleading-indentation・-Wunused-variable・-Wunused-but-set-variable・-Wunused-value・-Wsizeof-array-argument・
- * -Wreturn-local-addr・-Wreturn-type・-Wformat-extra-args・-Waddress・-Wchar-subscripts
+ * -Wreturn-local-addr・-Wreturn-type・-Wformat-extra-args・-Waddress・-Wchar-subscripts・-Wunused-result（受け取らない std::async。ADR-048）
  */
 import { T, isArray, isFunc, gccTypeName, typeName } from './types.js';
 import { FORMAT_FUNCS, formatSpecs } from './format-spec.js';
@@ -196,7 +196,7 @@ class NoticeCollector {
       if (et?.cls) continue;   // クラスのオブジェクトとその配列（コンストラクタ・デストラクタが働く。g++ も警告しない。ADR-009 の追記 5b・ADR-021）
       if (nonTrivial(et)) continue;   // string・vector・map（後始末の要る中身。g++ も警告しない。ADR-047 で見つけた）
       // thread・mutex・lock_guard・unique_lock は警告しない。atomic・chrono の時間は、初期化の値を書いたら警告しない（g++ と同じ。ADR-048）
-      if (['thread', 'mutex', 'lock'].includes(et?.kind) || (['atomic', 'duration'].includes(et?.kind) && info.syncInit)) continue;
+      if (['thread', 'mutex', 'lock', 'condvar', 'future', 'promise'].includes(et?.kind) || (['atomic', 'duration'].includes(et?.kind) && info.syncInit)) continue;
       const name = info.name;
       const at = { line: info.loc.line };
       if (u.sets > 0) {
@@ -258,6 +258,10 @@ class NoticeCollector {
   noEffect(s) {
     const e = s.expression;
     if (e.type === 'CastExpression' && e.targetType === T.void) return;
+    if (e.nodiscardText) {   // async(f);（ADR-048 段階 2）：結果の future がその文の終わりで待つので、別のスレッドで動かしたことにならない
+      this.add(notice(e, 'unused-result', e.nodiscardText, 'std::async の結果（future）を受け取っていません。受け取らないと、この文の終わりで終わりを待つので、ほかの処理と並んで動きません（auto f = async(…); と受け取ります）'));
+      return;
+    }
     if (!hasSideEffect(e)) {
       const hint = e.type === 'BinaryExpression' && e.operator === '==' ? '代入のつもりなら = です' : '計算した結果を、どこにも入れていません';
       this.add(notice(e.type === 'BinaryExpression' ? { line: this.lineOf(e.range[0]) } : e, 'unused-value', 'statement with no effect',
