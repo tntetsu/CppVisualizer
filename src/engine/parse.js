@@ -467,6 +467,8 @@ class ExprParser {
   parseUnary() {
     const tk = this.peek();
     if (!tk) throw this.ctx.syntaxError('式がありません', this.endPos, `expected expression${this.endTok ? ` ${this.endDesc()}` : ''}`);
+    // ラベルのアドレス &&名前（GNU の拡張。ADR-049 ★4 案 a）
+    if (tk.t === 'op' && tk.v === '&&' && this.peek(1)?.t === 'id') throw this.ctx.unsupported('ラベルのアドレス（&&名前）', tk.from, 'the address of a label (&&label)');
     if (tk.t === 'op') {
       if (tk.v === '(' && this.typeAhead()) {
         this.next();
@@ -1159,6 +1161,16 @@ function explainSyntaxError(ctx, errNode) {
  * - どちらでもなければ null（誤りのノードの位置から説明を選ぶ）
  */
 function diagnoseStatement(ctx, src, errNode) {
+  // ラベルのすぐ後が宣言か }（again: int y = 1;・done: }。gcc は通す。ADR-049）：lezer はラベルの本体を誤りと読む。
+  // ラベルの : を ; に変えて読み直す（ラベルだけの式の文になる。Converter がラベルの印に戻す）
+  for (let a = errNode; a && a.name !== 'CompoundStatement'; a = a.parent) {
+    if (a.name !== 'LabeledStatement') continue;
+    const id = a.getChild('StatementIdentifier');
+    const colon = id ? src.indexOf(':', id.to) : -1;
+    if (colon < 0 || (ctx.labelMasks ??= new Set()).has(colon)) break;
+    ctx.labelMasks.add(colon);
+    return { src: src.slice(0, colon) + ';' + src.slice(colon + 1) };
+  }
   // 誤りを含む文。先にブロック・制御文に当たったら、文の中の誤りではない（for (…; i++ { など。以前はここで
   // 関数の定義まで上がり、関数の先頭の正しい宣言を読み直して誤りとしていた）
   let st = errNode;
@@ -2458,13 +2470,14 @@ class Converter {
     const body = [];
     for (const k of kids(n)) {
       if (k.name === '{' || k.name === '}') continue;
-      const s = this.statement(k);
-      if (s) body.push(s);
+      const s = this.statement(k, { inList: true });
+      if (Array.isArray(s)) body.push(...s);
+      else if (s) body.push(s);
     }
     return ctx.node('BlockStatement', n.from, n.to, { body });
   }
 
-  statement(n) {
+  statement(n, { inList = false } = {}) {
     const ctx = this.ctx;
     const ks = kids(n);
     const child = (name) => ks.find(k => k.name === name);
@@ -2482,7 +2495,15 @@ class Converter {
       case 'TypeDefinition': this.typedef(n); return null;
       case 'StructSpecifier': case 'EnumSpecifier': this.baseType([n]); return null;
       case 'PrimitiveType': case 'SizedTypeSpecifier': return null;   // int;（変数のない宣言。lezer は型の名前だけを置く）
-      case 'ExpressionStatement': return this.templateDeclStatement(n) ?? this.exprStatementFrom(n.from, n.to);
+      case 'ExpressionStatement': {
+        // 宣言・} の前のラベル（again: int y = 1;・done: }）：lezer が読めないので : を ; に変えて読み直した（diagnoseStatement）。ラベルの印に戻す（ADR-049）
+        const colon = n.to - 1;
+        if (ctx.labelMasks?.has(colon)) {
+          const id = ks[0];
+          return ctx.node('LabeledStatement', n.from, n.to, { label: ctx.node('Identifier', id.from, id.to, { name: text(ctx, id) }), body: null });
+        }
+        return this.templateDeclStatement(n) ?? this.exprStatementFrom(n.from, n.to);
+      }
       case 'IfStatement': {
         const test = parenInner(child('ConditionClause'));
         const stmts = ks.filter(k => k.name !== 'if' && k.name !== 'else' && k.name !== 'ConditionClause');
@@ -2521,8 +2542,21 @@ class Converter {
         const argument = toks.length ? new ExprParser(ctx, toks, n.to, semi).parseAll() : null;
         return ctx.node('ReturnStatement', n.from, n.to, { argument });
       }
-      case 'GotoStatement': throw ctx.unsupported('goto', n.from, 'goto');
-      case 'LabeledStatement': throw ctx.unsupported('ラベル付きの文', n.from, 'labeled statements');
+      case 'GotoStatement': {   // goto 名前;（ADR-049）
+        const id = child('StatementIdentifier');
+        if (!id) throw ctx.unsupported('計算した飛ぶ先への goto（goto *p;）', n.from, 'computed goto (goto *p)');   // GNU の拡張（★4 案 a）
+        return ctx.node('GotoStatement', n.from, n.to, { label: ctx.node('Identifier', id.from, id.to, { name: text(ctx, id) }) });
+      }
+      case 'LabeledStatement': {
+        // 名前: 文（ADR-049）：ラベルだけの印（本体なし）と、続く文に分ける。ブロックの中では 2 つの文として並べ
+        // （制御フローのビューで、続く文も 1 行ずつ見える）、if の本体などでは 2 つを { } に入れる
+        const id = child('StatementIdentifier');
+        const mark = ctx.node('LabeledStatement', n.from, id.to + 1, { label: ctx.node('Identifier', id.from, id.to, { name: text(ctx, id) }), body: null });
+        const bodyNode = ks.find(k => k !== id && k.name !== ':');
+        const rest = bodyNode ? this.statement(bodyNode, { inList }) : null;
+        const list = [mark, ...(Array.isArray(rest) ? rest : rest ? [rest] : [])];
+        return inList ? list : ctx.node('BlockStatement', n.from, n.to, { body: list, labelWrap: true });
+      }
       case 'CaseStatement': throw ctx.syntaxError('switch の外に case があります', n.from, "case label not within a switch statement");
       case 'FunctionDefinition': {
         // P r{};・int k{};（空の { } で初期化する変数の宣言）：@lezer/cpp は中身が空の関数の定義と読む。読み直す
@@ -2709,8 +2743,9 @@ class Converter {
       if (c.name === '{' || c.name === '}') continue;
       if (c.name !== 'CaseStatement') {
         if (!cases.length) throw ctx.unsupported('switch の最初の case より前の文', c.from, 'statements before the first case label');
-        const s = this.statement(c);
-        if (s) cases[cases.length - 1].consequent.push(s);
+        const s = this.statement(c, { inList: true });
+        if (Array.isArray(s)) cases[cases.length - 1].consequent.push(...s);
+        else if (s) cases[cases.length - 1].consequent.push(s);
         continue;
       }
       const cks = kids(c);

@@ -149,6 +149,8 @@ class StructureReader {
       this.next();
       return;
     }
+    // ラベル（name:）：ブロックの中では、続くものを次の項目として読む（宣言・} も来てよい。gcc は -pedantic でなければ通す。ADR-049）
+    if (tk.t === 'id' && this.isOp(':', 1) && !STMT_WORDS.has(tk.v) && !this.declStart()) { this.next(); this.next(); return; }
     if (this.declStart()) { this.declaration(); return; }
     this.statement(false);
   }
@@ -176,6 +178,7 @@ class StructureReader {
       if (this.isOp(':', 1) && !STMT_WORDS.has(tk.v) && !this.declStart()) { this.next(); this.next(); return this.statement(false); }
       if (tk.v === 'goto') {
         this.next();
+        if (this.isOp('*')) throw this.ctx.unsupported('計算した飛ぶ先への goto（goto *p;）', tk.from, 'computed goto (goto *p)');   // GNU の拡張（ADR-049 ★4 案 a）
         if (this.peek()?.t !== 'id') throw new Bail();
         this.next();
         this.expect(';', '文の終わりに「;」がありません');

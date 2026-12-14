@@ -7,7 +7,8 @@
  *
  * 扱う警告：-Wparentheses（条件の中の =・a < b < c・比べた結果の ==・&& と || の混在）・-Wdangling-else・
  * -Wmisleading-indentation・-Wunused-variable・-Wunused-but-set-variable・-Wunused-value・-Wsizeof-array-argument・
- * -Wreturn-local-addr・-Wreturn-type・-Wformat-extra-args・-Waddress・-Wchar-subscripts・-Wunused-result（受け取らない std::async。ADR-048）
+ * -Wreturn-local-addr・-Wreturn-type・-Wformat-extra-args・-Waddress・-Wchar-subscripts・-Wunused-result（受け取らない std::async。ADR-048）・
+ * -Wunused-label（ADR-049）
  */
 import { T, isArray, isFunc, gccTypeName, typeName } from './types.js';
 import { FORMAT_FUNCS, formatSpecs } from './format-spec.js';
@@ -77,9 +78,14 @@ class NoticeCollector {
       if (item.type !== 'FunctionDeclaration') continue;
       this.uses = new Map();
       this.bindGroups = [];
+      this.labelNodes = [];
       this.fnName = item.id.name;
       this.walk(item.body);
       this.unused(item.body);
+      // 使わないラベル（-Wunused-label。ADR-049 ★4 案 a）：どの goto も飛ばないラベル（check.js が used を付ける）
+      for (const l of this.labelNodes) {
+        if (!l.used) this.add(notice(l, 'unused-label', `label '${l.label.name}' defined but not used`, `ラベル ${l.label.name} へ飛ぶ goto がありません（使わないなら消します）`));
+      }
       if (item.id.name !== 'main' && !isVoidRet(item) && this.completes(item.body)) {
         this.add(notice({ line: item.bodyEnd.line }, 'return-type', 'control reaches end of non-void function',
           `関数 ${item.id.name} は、終わりの } まで来ると値を返さずに終わります（どの道を通っても return で値を返すようにします）`));
@@ -123,6 +129,9 @@ class NoticeCollector {
         break;
       case 'BlockStatement':
         this.indentation(node.body);
+        break;
+      case 'LabeledStatement':
+        this.labelNodes?.push(node);
         break;
       case 'SwitchStatement':
         for (const c of node.cases ?? []) this.indentation(c.consequent ?? []);
@@ -339,8 +348,16 @@ class NoticeCollector {
   completes(s) {
     if (!s) return true;
     switch (s.type) {
-      case 'BlockStatement': return s.body.every(x => this.completes(x));
-      case 'ReturnStatement': return false;
+      case 'BlockStatement': {
+        // goto（ADR-049）：goto の後ろへは来ないが、ラベルの所からは、また来られる
+        let reach = true;
+        for (const x of s.body) {
+          if (x.type === 'LabeledStatement') reach = true;
+          else if (reach) reach = this.completes(x);
+        }
+        return reach;
+      }
+      case 'ReturnStatement': case 'GotoStatement': return false;
       case 'ExpressionStatement': {
         const c = s.expression;
         return !(c.type === 'CallExpression' && ['exit', 'abort'].includes(c.callee?.name));

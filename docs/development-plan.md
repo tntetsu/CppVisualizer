@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-048 -->
+<!-- 反映済み: ADR-049 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -122,7 +122,7 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 
 続けて、表の次のスマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`make_unique`・`make_shared`）と `std::move` を動かした（ADR-046。田中さん「おねがいします」）。値はふつうのポインタで、持ち主の種類と `shared_ptr` の持ち主の数は指す HEAP の箱の印に置き、箱の見出しに `(use_count 2)` と出す（画面の部品は変えない）。自動の解放は本物と同じ時点・同じ順で、デストラクタにも入れる。空のスマートポインタの参照・二重に持たせることは未定義動作として止め、`unique_ptr` の写しは g++ と同じ文面で止める。`shared_ptr` の循環は解放し忘れとして知らせる。`unique_ptr<T[]>`・デリーター・`map` などの要素・クラスのオブジェクトの `move` はまだ。続けて、田中さんの確認（「要素のデストラクタが呼ばれない抜けをなおしてください」）を受けて、デストラクタを書いたクラスを `vector`・`deque`・`queue`・`stack` に入れたとき、要素のデストラクタを libstdc++ と同じ時点・同じ順に呼ぶようにした（ADR-047。領域の取り直し・`erase` の詰め方・`insert` の一時的な写しも本物どおり）。`vector<C> v(n)`・`resize(n)` の引数のないコンストラクタ、値で受け取る範囲 `for` の変数を壊すことも直した。`map` の値にするのはまだ。残りはスレッド（台帳 XR-053）
 
-続けて、田中さんが C++ と Python の両方でスレッドを扱うと決めたので（台帳 XR-053。C++ が先）、ADR-048 の段階 1 を作った：`std::thread`（関数・ラムダ式・引数の写しと `std::ref`）・`join`・`joinable`・`detach`・`vector<thread>`・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`。仮の時計）・`mutex`（`lock_guard`・`unique_lock`）・`atomic<int>` など。仕組みは JavaVisualizer の `threads.js`（止まる所だけで切り替えるスケジューラー）と `race.js`（ベクトル時計のデータ競合の検出）を写し、記録を共通コアの `FlowRecorder` に乗せた（スレッドを使わないプログラムのトレースは変わらない）。データ競合は本物の ThreadSanitizer と同じ所で未定義動作として止め、`join` も `detach` もしない `thread` が壊れたら terminate、デッドロックは説明して止める。`main` が終わったら `detach` したスレッドも終わる。続けて、gdb とスレッドごとの変数の状態の列を比べるようにし、段階 2 の ★7〜★10 を田中さんが勧める案で決めたので、段階 2 を作った：`condition_variable`（`wait`・述語つきの `wait`・`notify_one`・`notify_all`。待ち始めた順に起きる。偽りの目覚めはない）・`std::async`（起動の仕方を書かなければ新しいスレッド。`launch::deferred` は `get` の所で動く）・`future`・`promise`・`scoped_lock`・`std::lock`・`defer_lock`・`thread` と `future` の `std::move`。`join` できないスレッドの `join` などは、本物と同じ `system_error`・`future_error` を投げ、`catch` で捕まえられる。続けて、段階 3 の ★11〜★14 を田中さんが勧める案で決めたので、C の段階 3 を作った：`<pthread.h>`（`pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t`、`pthread_cond_t`）・`<unistd.h>` の `sleep`・`usleep`（`usleep` は gcc と同じく `_DEFAULT_SOURCE` を書いたとき）・`<stdatomic.h>`。引数と戻り値の `(void *)(intptr_t)1` も使える。待ち終えたスレッドをもう一度待つ・持っていない mutex の `unlock` などは未定義動作として止め、`main` が終わったときに待っていないスレッドを知らせる。C 版のサンプルに 2 本（mutex・条件変数）を足した
+続けて、田中さんが C++ と Python の両方でスレッドを扱うと決めたので（台帳 XR-053。C++ が先）、ADR-048 の段階 1 を作った：`std::thread`（関数・ラムダ式・引数の写しと `std::ref`）・`join`・`joinable`・`detach`・`vector<thread>`・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`。仮の時計）・`mutex`（`lock_guard`・`unique_lock`）・`atomic<int>` など。仕組みは JavaVisualizer の `threads.js`（止まる所だけで切り替えるスケジューラー）と `race.js`（ベクトル時計のデータ競合の検出）を写し、記録を共通コアの `FlowRecorder` に乗せた（スレッドを使わないプログラムのトレースは変わらない）。データ競合は本物の ThreadSanitizer と同じ所で未定義動作として止め、`join` も `detach` もしない `thread` が壊れたら terminate、デッドロックは説明して止める。`main` が終わったら `detach` したスレッドも終わる。続けて、gdb とスレッドごとの変数の状態の列を比べるようにし、段階 2 の ★7〜★10 を田中さんが勧める案で決めたので、段階 2 を作った：`condition_variable`（`wait`・述語つきの `wait`・`notify_one`・`notify_all`。待ち始めた順に起きる。偽りの目覚めはない）・`std::async`（起動の仕方を書かなければ新しいスレッド。`launch::deferred` は `get` の所で動く）・`future`・`promise`・`scoped_lock`・`std::lock`・`defer_lock`・`thread` と `future` の `std::move`。`join` できないスレッドの `join` などは、本物と同じ `system_error`・`future_error` を投げ、`catch` で捕まえられる。続けて、段階 3 の ★11〜★14 を田中さんが勧める案で決めたので、C の段階 3 を作った：`<pthread.h>`（`pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t`、`pthread_cond_t`）・`<unistd.h>` の `sleep`・`usleep`（`usleep` は gcc と同じく `_DEFAULT_SOURCE` を書いたとき）・`<stdatomic.h>`。引数と戻り値の `(void *)(intptr_t)1` も使える。待ち終えたスレッドをもう一度待つ・持っていない mutex の `unlock` などは未定義動作として止め、`main` が終わったときに待っていないスレッドを知らせる。C 版のサンプルに 2 本（mutex・条件変数）を足した。続けて、順の最後のラベルと `goto` を、田中さんが ★1〜★4 を勧める案で決めて動かした（ADR-049）：飛べるのは `goto` を含むブロックか、その外側のブロックのラベル（入れ子のループを一度に抜ける・後片付けへ飛ぶ・やり直しに戻る）。C は飛び越えた宣言の変数を値のない状態で作り、C++ は初期化を飛び越える `goto` を g++ と同じ誤りにし、後ろへ飛ぶとデストラクタを呼ぶ。使わないラベルは gcc と同じ注意。画面は変えていない（ラベルの行と続く文が、制御フローのビューに 1 行ずつ出る）。これで、決めた順の残りはすべて済んだ
 
 ## 5. C の MVP の範囲（Phase 2）
 
@@ -133,7 +133,7 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 - **関数**：引数（値渡し・ポインタ渡し）、再帰、配列を受け取る関数、関数の宣言（プロトタイプ）
 - **ライブラリ**：`printf`・`scanf`（入力欄から）・`puts`・`putchar`、`malloc`・`calloc`・`free`・`realloc`、`strlen`・`strcpy`・`strcmp`・`strcat`、`abs`・`rand`、`math.h` の主な関数
 - **未定義動作の検出**：配列の範囲外・解放後の使用・二重解放・未初期化の値の読み出し・ヌルポインタの参照・解放し忘れ（プログラムの終わりに知らせる）
-- **対象外（MVP）**：ファイルの読み書き、可変長引数の関数を自分で作ること（2026-12-12 に動かした。ADR-031）、関数ポインタ（Phase 5 の前に検討）、`union`、ビットフィールド、`goto`、複数のファイル
+- **対象外（MVP）**：ファイルの読み書き、可変長引数の関数を自分で作ること（2026-12-12 に動かした。ADR-031）、関数ポインタ（Phase 5 の前に検討）、`union`、ビットフィールド、`goto`（2026-12-14 に動かした。ADR-049）、複数のファイル
 
 ## 6. 本物の処理系との比較
 

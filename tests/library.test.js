@@ -134,7 +134,7 @@ for (const [where, LC, LP] of [['配布物', () => dist.c, () => dist.cpp], ['�
       // 構文エラー・コンパイルエラー・まだ対応していない構文は syntax-error。type で分ける。英語は gcc の文面
       [LC, CP('    int x = 1'), 'syntax-error', [], { type: 'SyntaxError', message: "expected ',' or ';' before 'return'", line: 5, column: 5 }, null],
       [LC, CP('    int x = y;'), 'syntax-error', [], { type: 'CompileError', message: "'y' undeclared (first use in this function)", line: 4, column: 13 }, null],
-      [LC, CP('    goto end;\n    end: ;'), 'syntax-error', [], { type: 'Unsupported', message: 'goto is not supported yet', line: 4, column: 5 }, null],
+      [LC, CP('    void *p = &&end;\n    end: ;'), 'syntax-error', [], { type: 'Unsupported', message: 'the address of a label (&&label) is not supported yet', line: 4, column: 15 }, null],
       // 静的な検査の「まだ対応していません」も Unsupported（CompileError ではない）
       [LC, CP('    char s[] = "a,b";\n    char *t = strtok(s, ",");', '#include <string.h>\n'), 'syntax-error', [], { type: 'Unsupported', line: 6 }, null],
       [LP, CP('    int *a = malloc(sizeof(int));'), 'syntax-error', [], { type: 'CompileError', message: "invalid conversion from 'void*' to 'int*' [-fpermissive]", line: 4, column: 14 }, null],
@@ -399,7 +399,7 @@ test('ADR-028 決定 5：全部の題材・テストのプログラムのトレ�
       const e = L.traceToJSON([ev])[0];
       const s = JSON.stringify(e);
       assert.doesNotMatch(s, /__c|__type__|=>|function\s*\(|\[native code\]/, `${p.name}: ${s.slice(0, 200)}`);
-      if (/^(Break|Continue)Statement$/.test(e.nodeType) && e.phase === 'exit') assert.ok(!('value' in e), `${p.name}: ${e.nodeType}`);
+      if (/^(Break|Continue|Goto)Statement$/.test(e.nodeType) && e.phase === 'exit') assert.ok(!('value' in e), `${p.name}: ${e.nodeType}`);
       walk(e);
     }
   }

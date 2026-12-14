@@ -73,7 +73,7 @@ const MUTATIONS = [
 
   // 関数の中の static の変数（ADR-002 の Phase 2 の追記）
   { name: 'static：呼び出しのたびに宣言を実行し直す', file: 'src/engine/interpreter.js',
-    from: '（gcc も同じ）\n            if (s.localStatic) continue;', to: '（gcc も同じ）', test: 'tests/oracle.test.js' },
+    from: '（gcc も同じ）\n            if (s.localStatic) { i++; continue; }', to: '（gcc も同じ）', test: 'tests/oracle.test.js' },
 
   // C の値の見せ方の仕上げ（ADR-006）
   { name: '見せ方：後置の演算子の左のポインタにかっこを付けない', file: 'src/engine/interpreter.js',
@@ -355,7 +355,7 @@ const MUTATIONS = [
   { name: '構造化束縛の宣言：注意を写しでも unused と書く（set but not used と書かない）', file: 'src/engine/notices.js',
     from: "      if (d.bindRef || d.elemType?.kind === 'array') this.add(", to: '      if (true) this.add(', test: 'tests/adr-examples.test.js' },
   { name: '構造化束縛の宣言：3 重のテンプレートの宣言を読み直さない（式と読んで誤りと言う）', file: 'src/engine/parse.js',
-    from: "      case 'ExpressionStatement': return this.templateDeclStatement(n) ?? this.exprStatementFrom(n.from, n.to);", to: "      case 'ExpressionStatement': return this.exprStatementFrom(n.from, n.to);", test: 'tests/oracle.test.js' },
+    from: "        return this.templateDeclStatement(n) ?? this.exprStatementFrom(n.from, n.to);", to: "        return this.exprStatementFrom(n.from, n.to);", test: 'tests/oracle.test.js' },
   // priority_queue・set の自分で書いた比べ方（ADR-036）
   { name: '比べ方：set の木を組み替えない（赤黒木の形が本物と違い、比べる順がずれる）', file: 'src/engine/rbtree.js',
     from: '  while (x !== tree.root && x.parent.red) {', to: '  while (false) {', test: 'tests/line-state.test.js' },
@@ -661,6 +661,28 @@ const MUTATIONS = [
     from: "    if (e.name === 'usleep' && !this.ast.posixFeatures) {", to: "    if (false) {", test: 'tests/check.test.js' },
   { name: 'スレッド段階 3：gdb と比べるとき、まだ作っていない pthread_t（?）を比べてしまう', file: 'tests/tools/state-changes.js',
     from: "    for (const k of Object.keys(vars)) if (isSync(vars[k]) || /^pthread_(t|mutex_t|cond_t)\\b/.test(frame.varTypes?.[k] ?? '')) delete vars[k];", to: "    for (const k of Object.keys(vars)) if (isSync(vars[k])) delete vars[k];", test: 'tests/line-state.test.js' },
+
+  // ラベルと goto（ADR-049）
+  { name: 'goto：ラベルを持つブロックで続けず、外へ返す（飛べない）', file: 'src/engine/interpreter.js',
+    from: "            if (r instanceof GotoSignal && node.labelIndex?.has(r.label)) {", to: "            if (false) {", test: 'tests/adr-examples.test.js' },
+  { name: 'goto：後ろへ飛ぶとき、ラベルより後に作ったオブジェクトを壊さない', file: 'src/engine/interpreter.js',
+    from: "    yield runDtors(env, rt, d, cd);\n    env.dtors = keep;", to: "    env.dtors = keep.concat(env.dtors);", test: 'tests/oracle.test.js' },
+  { name: 'goto：前へ飛んで宣言を飛び越えた変数を作らない（C）', file: 'src/engine/interpreter.js',
+    from: "    for (const decl of s.declarations) if (decl.id && decl.syncArgs === undefined && !decl.bindNames) declareVar(env, decl.id.name, decl.ctype, rt, 'uninit');", to: '', test: 'tests/goto.test.js' },
+  { name: 'goto：C++ で初期化を飛び越える goto を止めない', file: 'src/engine/check.js',
+    from: "      if (this.ast.lang === 'cpp' && info.index > at.i) {", to: "      if (false) {", test: 'tests/compile-errors.test.js' },
+  { name: 'goto：外から、goto を含まないブロックの中へ飛ぶのを「まだ」と言わない', file: 'src/engine/check.js',
+    from: "      if (!at) throw this.unsupportedError(", to: "      if (false) throw this.unsupportedError(", test: 'tests/check.test.js' },
+  { name: 'goto：同じ名前のラベルを止めない', file: 'src/engine/check.js',
+    from: "        if (this.labels.has(n.label.name)) throw", to: "        if (false) throw", test: 'tests/compile-errors.test.js' },
+  { name: 'goto：使わないラベルの注意を出さない', file: 'src/engine/notices.js',
+    from: "        if (!l.used) this.add(", to: "        if (false) this.add(", test: 'tests/notices.test.js' },
+  { name: 'goto：最後が goto の関数を「値を返さずに終わる」と言う', file: 'src/engine/notices.js',
+    from: "      case 'ReturnStatement': case 'GotoStatement': return false;", to: "      case 'ReturnStatement': return false;", test: 'tests/goto.test.js' },
+  { name: 'goto：ラベルのすぐ後の宣言を読み直さない（lezer の誤りのまま）', file: 'src/engine/parse.js',
+    from: "    if (a.name !== 'LabeledStatement') continue;", to: "    if (true) continue;", test: 'tests/goto.test.js' },
+  { name: 'goto：structure.js がブロックの中のラベルのすぐ後の宣言を誤りとする', file: 'src/engine/structure.js',
+    from: "    if (tk.t === 'id' && this.isOp(':', 1) && !STMT_WORDS.has(tk.v) && !this.declStart()) { this.next(); this.next(); return; }\n", to: '', test: 'tests/goto.test.js' },
 
   // デストラクタを書いたクラスの vector・deque（ADR-047）
   { name: 'vector の要素：領域を取り直しても古い要素を壊さない', file: 'src/engine/interpreter.js',

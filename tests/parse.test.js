@@ -65,7 +65,7 @@ test('マクロ（引数あり・なし）を字句で展開する', () => {
 });
 
 test('まだ対応していない構文は「まだ対応していません」', () => {
-  assert.throws(() => parse('int main(void) { goto x; }'), /goto はまだ対応していません/);
+  assert.throws(() => parse('int main(void) { void *p = &&x; x: return 0; }'), /ラベルのアドレス（&&名前） はまだ対応していません/);   // goto とラベルは ADR-049 で使えるようになった
   assert.throws(() => parse('union U { int a; };'), /共用体（union） はまだ対応していません/);
   // 配列へのポインタはまだ（関数へのポインタは Phase 6a で対応。ADR-010）
   assert.throws(() => parse('int main(void) { int a[3]; int (*p)[3] = &a; }'), /まだ対応していません/);

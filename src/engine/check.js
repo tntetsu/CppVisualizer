@@ -177,14 +177,14 @@ class Checker {
       this.addCapture(ctx, c.name, info, c.byRef);
     }
     const fn = { id: { name: e.lambdaName }, lambda: e, outerFn: owner, returnType: e.returnType, deduceReturn: !e.returnType, params: e.params };
-    const saved = { scopes: this.scopes, fn: this.fn, lambdaCtx: this.lambdaCtx, returns: this.returns };
+    const saved = { scopes: this.scopes, fn: this.fn, lambdaCtx: this.lambdaCtx, returns: this.returns, labels: this.labels, gotos: this.gotos, blockStack: this.blockStack };
     this.returns = null;
     this.scopes = [ctx.captureScope, new Map()];
     this.fn = fn;
     this.lambdaCtx = ctx;
     try {
       for (const p of e.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true }, p);
-      this.block(e.body, true);
+      this.labelledBody(e.body);   // ラムダ式の本体のラベルは、外の関数のラベルと別（ADR-049）
     } finally {
       Object.assign(this, saved);
     }
@@ -862,7 +862,7 @@ class Checker {
     if (fn.isCtor) this.initList(fn);
     this.returns = [];
     if (autoRet(fn.returnType)) fn.autoReturn = fn.returnType;   // ADR-039
-    this.block(fn.body, true);
+    this.labelledBody(fn.body);
     if (fn.autoReturn && !fn.autoDeduced) this.setReturnType(fn, T.void);   // return のない auto の関数は void
     this.returnMoves(fn, this.returns);
     this.returns = null;
@@ -1078,8 +1078,57 @@ class Checker {
 
   block(b, functionBody = false) {
     if (!functionBody) this.scopes.push(new Map());
-    for (const s of b.body) this.stmt(s);
+    const top = { b, i: 0 };
+    this.blockStack?.push(top);
+    for (const [i, s] of b.body.entries()) { top.i = i; this.stmt(s); }
+    this.blockStack?.pop();
     if (!functionBody) this.scopes.pop();
+  }
+
+  /**
+   * 関数（ラムダ式）の本体：ラベルを集めてから検査し、終わりに goto を確かめる（ADR-049）。
+   * 飛べるのは、goto を含むブロックか、その外側のブロックにじかに置いたラベルだけ（★1 案 a）
+   */
+  labelledBody(body) {
+    this.labels = new Map();
+    this.gotos = [];
+    this.blockStack = [];
+    const collect = (n, block, index) => {
+      if (!n || typeof n !== 'object') return;
+      if (n.type === 'LabeledStatement') {
+        if (this.labels.has(n.label.name)) throw this.error(`ラベル ${n.label.name} が 2 つあります（ラベルの名前は、関数の中で 1 つずつにします）`, n, `duplicate label '${n.label.name}'`);
+        this.labels.set(n.label.name, { node: n, block, index });
+        if (block) (block.labelIndex ??= new Map()).set(n.label.name, index);
+        return;
+      }
+      if (n.type === 'BlockStatement') { n.body.forEach((c, i) => collect(c, n, i)); return; }
+      if (n.type === 'SwitchStatement') { for (const c of n.cases) for (const x of c.consequent) collect(x, null, -1); return; }
+      for (const k of ['consequent', 'alternate', 'body', 'block', 'handlers', 'handler', 'finalizer']) {
+        const v = n[k];
+        if (Array.isArray(v)) v.forEach(x => collect(x, null, -1));
+        else if (v && typeof v === 'object' && v.type) collect(v, null, -1);
+      }
+    };
+    collect(body, null, -1);
+    this.block(body, true);
+    for (const g of this.gotos) {
+      const name = g.node.label.name;
+      const info = this.labels.get(name);
+      if (!info) throw this.error(`ラベル ${name} がありません（goto ${name}; で飛ぶ先に「${name}:」を書きます）`, g.node, `label '${name}' used but not defined`);
+      info.node.used = true;
+      const at = g.stack.find(t => t.b === info.block);
+      if (!at) throw this.unsupportedError('goto でブロック（ループの本体など）の中へ飛ぶこと', g.node, 'jumping into a block with goto');
+      // C++：前へ飛んで、初期化つきの宣言を飛び越えるのは誤り（g++ と同じ。C は通し、飛び越えた変数は値を入れていない状態で作る。★2 案 a）
+      if (this.ast.lang === 'cpp' && info.index > at.i) {
+        for (const s of info.block.body.slice(at.i + 1, info.index)) {
+          if (s.type !== 'VariableDeclaration' || s.static) continue;
+          const d = s.declarations.find(d => !trivialDecl(d));
+          if (d) {
+            throw this.error(`goto ${name} が、変数 ${d.id?.name ?? ''} の初期化を飛び越えます（C++ では書けません。宣言を { } で囲むか、goto より前に移します）`, info.node, `jump to label '${name}'`);
+          }
+        }
+      }
+    }
   }
 
   stmt(s) {
@@ -1087,7 +1136,10 @@ class Checker {
       case 'BlockStatement': this.block(s); return;
       case 'VariableDeclaration': this.varDecl(s); return;
       case 'ExpressionStatement': s.expression.discarded = true; this.expr(s.expression); this.sequence(s.expression); return;
-      case 'EmptyStatement': case 'BreakStatement': case 'ContinueStatement': return;
+      case 'EmptyStatement': case 'BreakStatement': case 'ContinueStatement': case 'LabeledStatement': return;
+      case 'GotoStatement':   // ADR-049：飛ぶ先は関数の終わりで確かめる（後ろにあるラベルへも飛べる）
+        this.gotos.push({ node: s, stack: this.blockStack.map(t => ({ b: t.b, i: t.i })) });
+        return;
       case 'ForOfStatement': this.forOf(s); return;
       case 'ThrowStatement':   // throw 式;・throw;（ADR-009 の追記 5c）
         if (s.argument) {
@@ -4276,6 +4328,14 @@ export function ownsDtor(t) {
 }
 
 /** C の <stdatomic.h> の総称の関数と引数の数（ADR-048 段階 3 ★13。memory_order を指定する _explicit の関数はまだ） */
+/** C++ の goto が飛び越えてよい宣言（初期化子もコンストラクタもない、数・ポインタ・C の構造体とその配列。ADR-049） */
+function trivialDecl(d) {
+  if (d.init || d.vecInit || d.mapInit || d.ctor !== undefined || d.syncArgs !== undefined || d.bindNames) return false;
+  let t = d.ctype;
+  while (isArray(t)) t = t.of;
+  return isArith(t) || isPointer(t) || t?.kind === 'enum' || (isStruct(t) && !t.cls && !isPair(t));
+}
+
 const C_ATOMIC_FUNCS = { atomic_load: 1, atomic_store: 2, atomic_init: 2, atomic_exchange: 2, atomic_fetch_add: 2, atomic_fetch_sub: 2,
   atomic_fetch_and: 2, atomic_fetch_or: 2, atomic_fetch_xor: 2 };
 

@@ -2573,3 +2573,43 @@ test('ADR-048 段階 3 例 4：while (!ready) pthread_cond_wait(&cv, &m); で止
   const waits = r.trace.map(ev => ev.flows?.[1]?.wait).filter(Boolean);
   assert.ok(waits.includes('signal cv'), waits.join(' / '));
 });
+
+// ── ADR-049：ラベルと goto ──
+const gotoStops = (src) => {
+  const dbg = new CDebugger(src);
+  const out = [];
+  while (!dbg.humanStep().done) out.push(dbg.getCurrentEvent().loc.line);
+  return out;
+};
+const gotoErr = (src, lang = 'c') => { try { runC(src, { lang }); } catch (e) { return e; } assert.fail('止まらなかった'); };
+
+test('ADR-049 例 1：入れ子のループの中の goto found; のステップ実行は、if の次に found: の後の文で止まる', () => {
+  const src = '#include <stdio.h>\nint main(void) {\n    int a[2][2] = {{1, 2}, {3, 4}};\n    for (int i = 0; i < 2; i++) {\n        for (int j = 0; j < 2; j++) {\n            if (a[i][j] == 3) goto found;\n        }\n    }\n    printf("none\\n");\n    return 1;\nfound:\n    printf("found\\n");\n    return 0;\n}\n';
+  assert.equal(stdout(src), 'found\n');
+  const stops = gotoStops(src);
+  const k = stops.lastIndexOf(6);
+  assert.equal(stops[k + 1], 12, stops.join(' '));
+  assert.ok(!stops.includes(9), stops.join(' '));
+});
+
+test('ADR-049 例 2：if (!p) goto fail; … fail: free(q); で、free(q) の行へ飛ぶ（片付けてから 1 を返す）', () => {
+  const src = '#include <stdio.h>\n#include <stdlib.h>\nint main(void) {\n    int *q = malloc(sizeof(int));\n    int *p = NULL;\n    if (!p) goto fail;\n    printf("ok\\n");\n    free(q);\n    return 0;\nfail:\n    free(q);\n    printf("fail\\n");\n    return 1;\n}\n';
+  const r = runC(src);
+  assert.equal(Buffer.from(r.stdout).toString(), 'fail\n');
+  assert.equal(r.exitCode, 1);
+  assert.equal(r.leaks.length, 0);
+});
+
+test("ADR-049 例 3：C++ の goto skip; int x = 5; skip: … は g++ と同じ jump to label 'skip' で止まる（C は通る）", () => {
+  const body = '    int n = 1;\n    if (n > 0) goto skip;\n    int x = 5;\n    n = x;\nskip:\n    printf("%d\\n", n);\n    return 0;\n';
+  const e = gotoErr(`#include <stdio.h>\nint main() {\n${body}}\n`, 'cpp');
+  assert.equal(e.gcc, "jump to label 'skip'");
+  assert.equal(e.line, 7);
+  assert.equal(stdout(`#include <stdio.h>\nint main(void) {\n${body}}\n`), '1\n');
+});
+
+test("ADR-049 例 4：goto nowhere; は gcc と同じ label 'nowhere' used but not defined で止まる", () => {
+  const e = gotoErr('int main(void) {\n    goto nowhere;\n    return 0;\n}\n');
+  assert.equal(e.gcc, "label 'nowhere' used but not defined");
+  assert.equal(e.line, 2);
+});

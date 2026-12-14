@@ -162,11 +162,15 @@
       "why": "文の位置の、上の case にないノード。lezer の木で見つけたら case を足す（守りの行）"
     },
     {
-      "code": "const s = this.statement(c);",
+      "code": "const s = this.statement(c, { inList: true });",
       "why": "switch の本体で、最初の case より後の CaseStatement でない子。lezer は case のあとの文を CaseStatement の中に入れるので来ない（最初の case より前の文は、上の行で止める。tests/stricter/switch_before_case.c）"
     },
     {
-      "code": "if (s) cases[cases.length - 1].consequent.push(s);",
+      "code": "if (Array.isArray(s)) cases[cases.length - 1].consequent.push(...s);",
+      "why": "同上"
+    },
+    {
+      "code": "else if (s) cases[cases.length - 1].consequent.push(s);",
       "why": "同上"
     },
     {

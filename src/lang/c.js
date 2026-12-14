@@ -259,7 +259,7 @@ export const createCProfile = (samples, { groups, defaultSample } = {}) => ({
   defaultSample: defaultSample ?? Object.keys(samples)[0],
   // switch の当てはまった case（CaseMatch）でも行を作る
   traceRowTypes: {
-    enter: ['ExpressionStatement', 'IfStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement'],
+    enter: ['ExpressionStatement', 'IfStatement', 'SwitchStatement', 'BreakStatement', 'ContinueStatement', 'GotoStatement'],   // goto（ADR-049）
     exit:  ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'CallExpression', 'CaseMatch', 'LoopBinding',
       'CatchBinding', 'ThrowStatement', 'FieldInit'],
   },

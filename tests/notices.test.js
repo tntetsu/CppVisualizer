@@ -17,7 +17,8 @@ import { runC, CDebugger } from '../src/engine/c-debugger.js';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const IMPLEMENTED = new Set(['parentheses', 'dangling-else', 'misleading-indentation', 'unused-variable', 'unused-but-set-variable',
-  'unused-value', 'sizeof-array-argument', 'return-local-addr', 'return-type', 'format-extra-args', 'address', 'char-subscripts', 'unused-result']);
+  'unused-value', 'sizeof-array-argument', 'return-local-addr', 'return-type', 'format-extra-args', 'address', 'char-subscripts', 'unused-result',
+  'unused-label']);   // unused-label は ADR-049
 /** -Wunused-result はエンジンが扱う std::async（ADR-048 段階 2）の分だけ比べる（s.at(10); などの nodiscard はまだ） */
 const handled = (w) => IMPLEMENTED.has(w.flag) && (w.flag !== 'unused-result' || w.message.includes(' std::async('));
 

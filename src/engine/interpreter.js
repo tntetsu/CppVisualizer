@@ -1096,7 +1096,7 @@ export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
     if (e instanceof ExitSignal || e instanceof CppThrow) rec.exit(tok, undefined);
     throw e;
   }
-  rec.exit(tok, v);
+  rec.exit(tok, v instanceof GotoSignal ? undefined : v);   // goto の合図は値として記録しない（画面・ライブラリに出さない。ADR-049）
   return v;
 }
 
@@ -1230,7 +1230,10 @@ function iterPlace(it, t, elemType, loc) {
   return makePtr(p.base, p.offset, elemType);
 }
 
-const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal;
+/** goto 名前;（ADR-049）：ラベルを持つブロックまで、break と同じく合図として返す */
+class GotoSignal { constructor(label) { this.label = label; } }
+
+const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal || r instanceof GotoSignal;
 
 function* _eval(node, env, rt, depth, callDepth) {
   const d = depth + 1;
@@ -1250,11 +1253,16 @@ function* _eval(node, env, rt, depth, callDepth) {
       try {
         let result;
         try {
-          for (const s of node.body) {
+          const marks = [];   // 文ごとの、その文を始めたときのデストラクタの印の数（後ろへの goto で、ラベルより後に作ったものを壊す）
+          for (let i = 0; i < node.body.length;) {
+            const s = node.body[i];
             // 関数の中の static の変数は、プログラムの始まりに作ってある（runProgram）。宣言の行には命令がない（gcc も同じ）
-            if (s.localStatic) continue;
+            if (s.localStatic) { i++; continue; }
+            marks[i] = benv.dtors.length;
             const r = yield ev(s, benv);
+            if (r instanceof GotoSignal && node.labelIndex?.has(r.label)) { i = yield gotoWithin(node, benv, marks, i, node.labelIndex.get(r.label), rt, d, callDepth); continue; }
             if (isSignal(r)) { result = r; break; }
+            i++;
           }
         } catch (e) {
           // 例外がブロックを抜ける：作ったオブジェクトのデストラクタを呼んでから、外へ（C++ の RAII）
@@ -1399,6 +1407,8 @@ function* _eval(node, env, rt, depth, callDepth) {
       return undefined;
     }
 
+    case 'LabeledStatement': return undefined;   // ラベルだけの印（続く文は、ブロックの次の文。ADR-049）
+    case 'GotoStatement': return new GotoSignal(node.label.name);
     case 'BreakStatement': return new BreakSignal();
     case 'ContinueStatement': return new ContinueSignal();
     case 'ReturnStatement': {
@@ -3884,6 +3894,26 @@ function* destroyMembers(p, st, rt, d, cd, implicit = false) {
 }
 
 /** スコープの終わり：作ったオブジェクトを、作った逆の順に壊す（return で写さずに返したものは除く） */
+/**
+ * ブロックの中の goto（ADR-049）：i 番目の文から k 番目（ラベル）へ。返すのは次に動かす文の番号。
+ * 後ろへ：ラベルより後に作ったオブジェクトのデストラクタを、作った逆の順に呼ぶ（C++。g++ と同じ）。宣言はもう一度動く。
+ * 前へ：飛び越えた宣言の変数は、値を入れていない状態で作る（C。C++ は初期化を飛び越える goto を静的な検査で止めている）
+ */
+function* gotoWithin(node, env, marks, i, k, rt, d, cd) {
+  if (k <= i) {
+    const keep = env.dtors.slice(0, marks[k]);
+    env.dtors = env.dtors.slice(marks[k]);
+    yield runDtors(env, rt, d, cd);
+    env.dtors = keep;
+    return k;
+  }
+  for (const s of node.body.slice(i + 1, k)) {
+    if (s.type !== 'VariableDeclaration' || s.localStatic) continue;
+    for (const decl of s.declarations) if (decl.id && decl.syncArgs === undefined && !decl.bindNames) declareVar(env, decl.id.name, decl.ctype, rt, 'uninit');
+  }
+  return k;
+}
+
 function* runDtors(scope, rt, d, cd, site = null) {
   const list = scope.dtors;
   scope.dtors = [];
