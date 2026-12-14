@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.14.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.15.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.14.js';
+import { run } from './cpp-interpreter-0.1.15.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.14.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.14.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.14.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.15.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.15.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.15.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.14'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.15'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -317,7 +317,7 @@ Real gcc (`-std=c17`) and g++ (`-std=gnu++17`) accept the examples below, but th
 | `#include <list>` | C++ | Headers: `<list>`, `<array>`, `<numeric>`, `<sstream>`, `<fstream>`, `<iomanip>`, `<memory>`, `<random>` and others. Supported: `<iostream>`, `<string>`, `<vector>`, `<map>`, `<algorithm>`, `<utility>`, `<stdexcept>`, `<exception>`, `<queue>`, `<stack>`, `<set>`, `<functional>` (these four from 0.1.5), `<iterator>` (from 0.1.9), `<unordered_map>`, `<unordered_set>` (these two from 0.1.11; [ADR-040](adr/ADR-040-unordered-containers.md)), `<deque>` (from 0.1.14; [ADR-043](adr/ADR-043-deque.md)) and the C++ names of the C headers (`<cstdio>` and so on; `<cstdint>` from 0.1.12) | Unsupported |
 | `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `equal_range` and `rbegin` of `set`, the return value of `insert`, and `swap`. `queue`, `stack`, `priority_queue` and `set` work from 0.1.5 ([ADR-034](adr/ADR-034-queue-stack-set.md); `Unsupported` up to 0.1.4). `find`, `begin`, `end`, `lower_bound`, `upper_bound` and `erase(it)` work from 0.1.9 ([ADR-038](adr/ADR-038-iterators.md)) | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | Function pointers and comparison types with fields as the comparison of `priority_queue` and `set`, and constructing them with a comparison object (structs with `operator<` as elements and comparison types with `operator()` work; [ADR-036](adr/ADR-036-user-comparators.md). Up to 0.1.6 they are `Unsupported`. Lambdas as the comparison, `decltype(cmp)` constructed with `pq(cmp)`, work from 0.1.8; [ADR-037](adr/ADR-037-lambda-comparators.md)) | Unsupported |
-| `map<int, int, greater<int>> m;` | C++ | `map<K, V, Cmp>` with a comparison type (`greater<K>` too; a misleading `CompileError` `wrong number of template arguments` up to 0.1.14). Keys of `map` may be numbers, strings, `pair`s and structures with `operator<` (`pair` and structure keys from the next version; [ADR-044](adr/ADR-044-map-struct-keys.md)) | Unsupported |
+| `map<int, int, greater<int>> m;` | C++ | `map<K, V, Cmp>` with a comparison type (`greater<K>` too; a misleading `CompileError` `wrong number of template arguments` up to 0.1.14). Keys of `map` may be numbers, strings, `pair`s and structures with `operator<` (`pair` and structure keys from 0.1.15; [ADR-044](adr/ADR-044-map-struct-keys.md)) | Unsupported |
 | `unordered_set<int> s = {1, 2};\n    auto b = s.bucket(1);` | C++ | `bucket`, `bucket_size` and `max_load_factor` of `unordered_map` and `unordered_set`, `insert` and `emplace` of `unordered_map` (as for `map`), user-defined hash types (the third template argument), `unordered_multimap` and `unordered_multiset`. `unordered_map` and `unordered_set` work from 0.1.11 ([ADR-040](adr/ADR-040-unordered-containers.md); `Unsupported` up to 0.1.10) | Unsupported |
 | `#include <thread>` | C++ | Threads | Unsupported |
 | `pair<int, int> p(1, 2), q(3, 4);\n    p.swap(q);` | C++ | The member function `swap` of `pair`, `get<0>(p)`, `tuple`, and `pair p(1, 2);` without `< >` ([ADR-033](adr/ADR-033-pair.md); `pair` and `make_pair` work from 0.1.4; up to 0.1.3, using `pair` on its own is `Unsupported`) | Unsupported |
@@ -373,7 +373,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next version | — | `pair`s and structures with `operator<` can be keys of `map` ([ADR-044](adr/ADR-044-map-struct-keys.md); `Unsupported` up to 0.1.14). `pair`s compare by `first`, then `second`. For structure keys, `operator<` is called the same number of times and in the same order as the real `std::map` (the trace shows the same calls). A structure key without `operator<` is a `CompileError` matching g++ where it is used. Keys can be written in braces as `m[{1, 2}]` (`Unsupported` up to 0.1.14). The value JSON has the same form as `map`, with `pair` or structure values as keys. `map<K, V, Cmp>` is now `Unsupported` instead of a misleading `CompileError` |
+| 0.1.15 | 2026-12-14 | `pair`s and structures with `operator<` can be keys of `map` ([ADR-044](adr/ADR-044-map-struct-keys.md); `Unsupported` up to 0.1.14). `pair`s compare by `first`, then `second`. For structure keys, `operator<` is called the same number of times and in the same order as the real `std::map` (the trace shows the same calls). A structure key without `operator<` is a `CompileError` matching g++ where it is used. Keys can be written in braces as `m[{1, 2}]` (`Unsupported` up to 0.1.14). The value JSON has the same form as `map`, with `pair` or structure values as keys. `map<K, V, Cmp>` is now `Unsupported` instead of a misleading `CompileError` |
 | 0.1.14 | 2026-12-14 | `deque` works ([ADR-043](adr/ADR-043-deque.md); `Unsupported` up to 0.1.13). Apart from `push_front`, `pop_front` and `emplace_front`, it is used like `vector`. References and pointers taken before adding at the front still refer to the same elements (as in the real library). Using an invalidated iterator or a reference to a removed element is `UndefinedBehavior` (stopped where `-D_GLIBCXX_DEBUG` stops). The JSON of the value has the same shape as `vector`, with `class` such as `deque<int>`. `vector<int> w(v.begin(), v.end())` (construction from an iterator range) now works instead of a wrong `CompileError`. `v == w` (comparing `vector`s) is now `Unsupported` instead of a wrong `CompileError` |
 | 0.1.13 | 2026-12-14 | `multiset` works ([ADR-042](adr/ADR-042-multiset.md); `Unsupported` up to 0.1.12). Equal values are inserted after the existing equal values as in libstdc++ (user comparisons are called in the same order as the real library). `count(x)` gives the number of equal values, `erase(x)` removes all of them, and `insert` returns an iterator to the inserted element. The value JSON has the same form as `set`, with `class` such as `multiset<int>`. Iterators tell equal elements apart (only an iterator to the element removed with `erase(it)` gives `UndefinedBehavior`). `auto r = s.insert(x);` for `set` is now `Unsupported` instead of a misleading `CompileError` |
 | 0.1.12 | 2026-12-14 | `size_t`, `ptrdiff_t` and the `<stdint.h>` types (`<cstdint>` too in C++) such as `int32_t`, `uint8_t` and `int64_t`, with macros such as `INT32_MAX` and `SIZE_MAX`, work ([ADR-041](adr/ADR-041-standard-typedefs.md); up to 0.1.11, `size_t` was a `SyntaxError` `two or more data types in declaration specifiers` and `<stdint.h>` was `Unsupported`). Which header makes which name available matches gcc and g++ (in C++, `<iostream>` alone gives `size_t` and `int32_t`, while `std::int32_t` needs `<cstdint>`). The `type` in the value JSON is the underlying type (`unsigned long` for `size_t`). C++ `string::npos` and `std::string::npos` work too (a misleading `SyntaxError` up to 0.1.11) |
