@@ -161,6 +161,16 @@ const cppCases = [
   ['gcd の引数 INT_MIN の絶対値が int に入らない（ADR-045）', cpp('    int x = gcd(INT_MIN, 2);', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'overflow', 9, /絶対値/],
   ['find_if に値を入れていない配列を渡す（ADR-045）', cpp('    int a[3];\n    auto p = find_if(a, a + 3, [](int x) { return x > 0; });', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'uninit', 10],
   ['見つからなかった find_if の end() の *（ADR-045）', cpp('    vector<int> v = {1};\n    cout << *find_if(v.begin(), v.end(), [](int x) { return x > 5; }) << endl;', '#include <vector>\n#include <algorithm>\n#include <numeric>\n#include <climits>'), 'out-of-bounds', 10, /end\(\)/],
+  // スマートポインタ（ADR-046）
+  ['空の unique_ptr の *（ADR-046）', cpp('    unique_ptr<int> p;\n    cout << *p << endl;', '#include <memory>'), 'null', 7],
+  ['空の unique_ptr の ->（ADR-046）', cpp('    unique_ptr<P> p;\n    p->x = 1;', '#include <memory>\nstruct P { int x; };'), 'null', 8],
+  ['move したあとの unique_ptr の参照（ADR-046）', cpp('    auto p = make_unique<int>(1);\n    auto q = move(p);\n    cout << *p << endl;', '#include <memory>'), 'null', 8],
+  ['同じポインタを 2 つの unique_ptr に持たせる（ADR-046）', cpp('    int *r = new int(1);\n    unique_ptr<int> a(r);\n    unique_ptr<int> b(r);', '#include <memory>'), 'double-free', 8, /もう 1 つの unique_ptr に持たせました/],
+  ['unique_ptr が持つ領域を delete（ADR-046）', cpp('    auto p = make_unique<int>(1);\n    delete p.get();', '#include <memory>'), 'double-free', 7, /unique_ptr が持っている領域を delete しました/],
+  ['変数を指すポインタを unique_ptr に持たせる（ADR-046）', cpp('    int x = 1;\n    unique_ptr<int> p(&x);', '#include <memory>'), 'bad-free', 7],
+  ['new[] の領域を unique_ptr に持たせる（ADR-046）', cpp('    unique_ptr<int> p(new int[3]);', '#include <memory>'), 'bad-free', 6],
+  ['unique_ptr が解放したあとの get() の使用（ADR-046）', cpp('    int *r;\n    {\n        auto p = make_unique<int>(4);\n        r = p.get();\n    }\n    cout << *r << endl;', '#include <memory>'), 'use-after-free', 11, /unique_ptr が解放した領域を読もう/],
+  ['仮想デストラクタのない基底クラスの unique_ptr で派生クラスを解放（ADR-046）', cpp('    unique_ptr<B> p = make_unique<D>();', '#include <memory>\nstruct B {\n    virtual void f() {}\n    ~B() {}\n};\nstruct D : B {\n    ~D() {}\n};'), 'other', 13, /virtual ~B\(\) と書きます/],
 ];
 for (const [name, src, kind, line, message] of cppCases) {
   test(`未定義動作を見つける（C++）：${name}`, () => {

@@ -18,7 +18,7 @@ import { CSyntaxError, CUnsupportedError } from './errors.js';
 import { structureError } from './structure.js';
 import { CChar } from './memory.js';
 import { STD_TYPEDEF_TYPES, STD_TYPEDEF_NAMES, headerTypedefs, STDINT_MACROS } from './std-typedefs.js';
-import { T, CType, ptr, ref, isRef, array, func, vector, dequeType, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
+import { T, CType, smartType, ptr, ref, isRef, array, func, vector, dequeType, mapType, pairType, adapterType, comparatorType, sameType, EXCEPTIONS, struct, defineStruct, defineDerived, isArray, isFunc, isInteger, isWide, isArith, typeName, tparam, tinst, hasTparam, lambdaType, iterType } from './types.js';
 
 /** ソースの位置 → 行・桁 */
 function positionMapper(src) {
@@ -70,6 +70,7 @@ export const CPP_HEADERS = {
   unordered_map: null, unordered_set: null,   // ADR-040
   deque: null,   // ADR-043
   numeric: null,   // accumulate・iota・gcd・lcm（ADR-045）
+  memory: null,   // unique_ptr・shared_ptr・weak_ptr（ADR-046）
   cstdio: 'stdio.h', cstdlib: 'stdlib.h', cstring: 'string.h', cmath: 'math.h', climits: 'limits.h', cstddef: 'stddef.h',
   cctype: 'ctype.h', ctime: 'time.h', cstdarg: 'stdarg.h', cstdint: 'stdint.h',
   'stdio.h': 'stdio.h', 'stdlib.h': 'stdlib.h', 'string.h': 'string.h', 'math.h': 'math.h', 'limits.h': 'limits.h',
@@ -78,7 +79,7 @@ export const CPP_HEADERS = {
 /** C++ の標準ライブラリの名前（std::）。using namespace std; があるか、std:: を付けたときに使える */
 export const STD_NAMES = new Set(['cout', 'cin', 'cerr', 'endl', 'string']);
 /** C++ の標準ライブラリのテンプレート（vector<int>。ADR-009 の追記 5c） */
-const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset', 'deque']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）・deque（ADR-043）
+const TEMPLATES = new Set(['vector', 'map', 'pair', 'queue', 'stack', 'priority_queue', 'set', 'unordered_map', 'unordered_set', 'multiset', 'deque', 'unique_ptr', 'shared_ptr', 'weak_ptr']);   // pair<A, B>（ADR-033）・queue など（ADR-034）・unordered（ADR-040）・multiset（ADR-042）・deque（ADR-043）
 /** 型引数の中だけで使える比べ方の型（priority_queue<int, vector<int>, greater<int>>・set<int, greater<int>>。ADR-034） */
 const CMP_TEMPLATES = new Set(['less', 'greater']);
 
@@ -87,6 +88,9 @@ const CMP_TEMPLATES = new Set(['less', 'greater']);
  * err(日本語, 英語, 対応していないか)：誤りを作る。constFirst：pair<const K, V>（map の要素の型）
  */
 function stdTemplate(name, args, err, constFirst = false) {
+  // スマートポインタを入れられるのは vector だけ（ADR-046。map・set・queue・deque・pair の要素はまだ）
+  const smartIn = (t) => t?.kind === 'smart' || ((t?.kind === 'vector' || t?.kind === 'array') && smartIn(t.of)) || (t?.kind === 'map' && (smartIn(t.key) || smartIn(t.val)));
+  if (name !== 'vector' && !name.endsWith('_ptr') && args.some(smartIn)) throw err(`スマートポインタを ${name} に入れること（vector に入れられます）`, `a smart pointer in std::${name}`, true);
   const count = (want) => {
     if (args.length !== want) throw err(`${name} の < > の中には型を ${want} つ書きます`, `wrong number of template arguments (${args.length}, should be ${want})`);
   };
@@ -128,6 +132,10 @@ function stdTemplate(name, args, err, constFirst = false) {
         throw err(`priority_queue の 2 つ目の型引数 ${typeName(args[1])}（vector<${typeName(args[0])}> が使えます）`, `the container type of std::priority_queue`, true);
       }
       return adapterType('priority_queue', args[0], args[2] ? cmpOf(args[2], 2) : 'less');
+    case 'unique_ptr': case 'shared_ptr': case 'weak_ptr':   // ADR-046：デリーター（2 つ目の型引数）はまだ
+      if (name === 'unique_ptr' && args.length > 1) throw err('unique_ptr の 2 つ目の型引数（解放の仕方の型。デリーター）', 'a custom deleter of std::unique_ptr', true);
+      count(1);
+      return smartType(name.slice(0, -4), args[0]);
     case 'deque':   // ADR-043
       if (args.length > 1) throw err('deque の 2 つ目の型引数', 'the allocator type of std::deque', true);
       count(1);
@@ -544,6 +552,7 @@ class ExprParser {
             this.next();
             const name = this.next();
             if (name?.t !== 'id') throw this.ctx.syntaxError('std:: のあとに名前が必要です', tk.to, "expected unqualified-id before ';' token");
+            if ((name.v === 'make_unique' || name.v === 'make_shared') && this.at('<')) return this.makeSmart(tk, name.v);   // ADR-046
             if (TEMPLATES.has(name.v) && this.at('<')) return this.templateConstruct(tk, name.v);
             if (EXCEPTIONS[name.v] && this.at('(')) return this.excConstruct(tk, name.v);
             if (name.v === 'string' && (this.at('(') || this.at('{'))) return this.stringConstruct(tk);
@@ -563,6 +572,8 @@ class ExprParser {
           }
           // get<0>(p)（<tuple>・<utility> の get。ADR-033）：まだ
           if (tk.v === 'get' && this.ctx.usingStd && this.at('<') && this.peek(1)?.t === 'num') throw this.ctx.unsupported('get<番号>(…)（p.first・p.second と書きます）', tk.from, 'std::get');
+          // make_unique<Node>(1)・make_shared<int>(5)（ADR-046）：new と同じ式にして、スマートポインタの印を付ける
+          if ((tk.v === 'make_unique' || tk.v === 'make_shared') && this.ctx.usingStd && this.at('<')) return this.makeSmart(tk, tk.v);
           // greater<int>()・make_pair<…> など、対応していないテンプレート（< のすぐあとが型の名前）
           if (this.at('<') && this.peek(1)?.t === 'id' && (this.isTypeWord(this.peek(1).v) || this.ctx.isTypeName(this.peek(1).v) || this.peek(1).v === 'string') && !TEMPLATES.has(tk.v)) {
             throw this.ctx.unsupported(`テンプレート ${tk.v}<…>`, tk.from, `the template ${tk.v}<…>`);
@@ -632,6 +643,21 @@ class ExprParser {
     return this.node('ConstructExpression', start.from, end.to, { ctype: type, args, brace: open.v === '{' });
   }
 
+  /** make_unique<T>(引数)・make_shared<T>(引数)（ADR-046）：new T(引数) と同じ式に、作るスマートポインタの種類の印を付ける */
+  makeSmart(start, name) {
+    this.expect('<');
+    const at = this.posHere();
+    const allocType = this.parseTypeName({ noArray: true });
+    if (this.at('[')) throw this.ctx.unsupported(`配列を作る ${name}<${typeName(allocType)}[]>（vector を使います）`, at, `std::${name} of an array`);
+    this.closeAngle();
+    if (!this.at('(')) throw this.ctx.syntaxError(`${name}<…> のあとには ( が必要です`, this.posHere(), `expected '(' before ${this.peek() ? quoteTok(this.peek()) : 'end of input'}`);
+    this.next();
+    const init = [];
+    if (!this.at(')')) do init.push(this.parseExpr(2)); while (this.at(',') && this.next());
+    const end = this.expect(')');
+    return this.node('NewExpression', start.from, end.to, { allocType, count: null, init, smart: name === 'make_unique' ? 'unique' : 'shared' });
+  }
+
   /** runtime_error("メッセージ")：標準の例外を作る式 */
   excConstruct(start, name) {
     this.expect('(');
@@ -656,7 +682,10 @@ class ExprParser {
     const constFirst = name === 'pair' && this.peek()?.v === 'const';   // pair<const string, int>（map の要素の型。ADR-033）
     const at = this.posHere();
     const args = [];
-    do args.push(this.parseTypeName({ noArray: true })); while (this.at(',') && this.next());
+    do {
+      args.push(this.parseTypeName({ noArray: true }));
+      if (name.endsWith('_ptr') && this.at('[')) throw this.ctx.unsupported(`配列を持つ ${name}<${typeName(args.at(-1))}[]>（vector を使います）`, at, `std::${name} of an array`);
+    } while (this.at(',') && this.next());
     this.closeAngle();
     return stdTemplate(name, args, (ja, en, unsupported) => (unsupported ? this.ctx.unsupported(ja, at, en) : this.ctx.syntaxError(ja, at, en)), constFirst);
   }
@@ -1857,6 +1886,8 @@ class Converter {
     }
     if (ctx.lang !== 'cpp' || !(TEMPLATES.has(name) || CMP_TEMPLATES.has(name))) throw ctx.unsupported(`テンプレート ${text(ctx, s)}`, s.from, `the template ${text(ctx, s)}`);
     const tal = ks.find(k => k.name === 'TemplateArgumentList');
+    // unique_ptr<int[]>（配列を持つスマートポインタ）はまだ（ADR-046。vector を使う）
+    if (name.endsWith('_ptr') && kids(tal).some(k => k.name === 'TypeDescriptor' && /\[\s*\]\s*$/.test(text(ctx, k)))) throw ctx.unsupported(`配列を持つ ${text(ctx, s)}（vector を使います）`, s.from, `std::${name} of an array`);
     const args = kids(tal).filter(k => k.name === 'TypeDescriptor').map(td => this.typeDescriptor(td));
     // pair<const string, int> は map の要素の型（first は const。ADR-033）
     const constFirst = name === 'pair' && /^const\b/.test(text(ctx, kids(tal).find(k => k.name === 'TypeDescriptor')));

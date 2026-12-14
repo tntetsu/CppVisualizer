@@ -32,7 +32,7 @@ export const C_NODE_CATEGORIES = Object.freeze({
 /** malloc で確保して free していない領域（プログラムの終わりに知らせる） */
 function leaksOf(rt) {
   return rt.alloc.heapBlocks.filter(b => !b.__c.freed)
-    .map(b => ({ bytes: b.__c.bytes, id: b.__c.id, line: b.__c.allocLine ?? null, type: typeName(b.__c.ctype), how: b.__c.allocKind ?? 'malloc' }));
+    .map(b => ({ bytes: b.__c.bytes, id: b.__c.id, line: b.__c.allocLine ?? null, type: typeName(b.__c.ctype), how: b.__c.allocKind ?? 'malloc', maker: b.__c.owner ? b.__c.maker ?? null : null, shared: b.__c.owner === 'shared' }));   // maker・shared：スマートポインタが持つ箱（ADR-046）
 }
 
 /**
@@ -56,8 +56,10 @@ export function leakNotice(leaks, lang) {
   }
   // C++ の new で確保した領域は delete で解放する（ADR-009 の追記 5a）
   const byNew = leaks.every(l => l.how !== 'malloc'), byMalloc = leaks.every(l => l.how === 'malloc');
-  const items = shown.map(g => `${g.line} 行目の ${leaks.find(l => l.line === g.line && l.type === g.type).how} で確保した ${g.type}${g.count > 1 ? ` × ${g.count}` : ''}`).join('、');
+  const items = shown.map(g => { const l = leaks.find(x => x.line === g.line && x.type === g.type); return `${g.line} 行目の ${l.maker ? `${l.maker} で作った` : `${l.how} で確保した`} ${g.type}${g.count > 1 ? ` × ${g.count}` : ''}`; }).join('、');
   const release = byMalloc ? 'free' : byNew ? 'delete' : 'free・delete';
+  // shared_ptr が持つ箱が残った：持ち主の数が 0 にならなかった（互いを指す shared_ptr。ADR-046）
+  if (leaks.every(l => l.shared)) return `⚠ 解放されなかった領域が ${leaks.length} つあります（合わせて ${total} バイト）：${items}${more ? ' など' : ''}。shared_ptr どうしが互いを指していると、持ち主の数が 0 にならず解放されません（片方を weak_ptr にします）`;
   return `⚠ ${release} していない領域が ${leaks.length} つあります（合わせて ${total} バイト）：${items}${more ? ' など' : ''}。使い終わった領域は ${release} で解放します`;
 }
 

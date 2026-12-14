@@ -102,6 +102,7 @@ export function makeStorage(type, fill, meta = null) {
     return { __type__: 'CStruct', __c: meta ?? { ctype: type }, fields };
   }
   if (type === T.string) return new CppString();   // std::string は、宣言しただけでも空の文字列（C++ のコンストラクタ）
+  if (type.kind === 'smart') return null;   // unique_ptr・shared_ptr・weak_ptr は、宣言しただけでも空（ADR-046）
   return fill === 'zero' ? zeroOf(type) : UNINIT;
 }
 
@@ -232,7 +233,7 @@ function checkAlive(base, loc, writing) {
   }
   const m = base.__c;
   if (m.freed) {
-    throw new CRuntimeError('use-after-free', `free で解放した領域を${writing ? '書き換えよう' : '読もう'}としました（解放したあとは使えません）`, loc,
+    throw new CRuntimeError('use-after-free', `${m.owner ? `${m.owner}_ptr が` : 'free で'}解放した領域を${writing ? '書き換えよう' : '読もう'}としました（解放したあとは使えません）`, loc,
       `heap-use-after-free: ${writing ? 'WRITE' : 'READ'} of freed memory`);
   }
   if (m.dead) {

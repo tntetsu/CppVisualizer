@@ -36,6 +36,8 @@ export const STD_CPP_FUNCTIONS = [
   'stol', 'stoll', 'stoul', 'stoull', 'stof', 'stold', 'to_wstring',
   // <utility>
   'make_pair', 'move', 'forward', 'exchange',
+  // <memory>（make_unique・make_shared は ADR-046 で使える）
+  'dynamic_pointer_cast', 'static_pointer_cast', 'const_pointer_cast', 'allocate_shared',
   // <iterator>
   'advance', 'distance', 'next', 'prev', 'begin', 'end', 'back_inserter',
 ];

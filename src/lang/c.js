@@ -144,8 +144,10 @@ export function makeValueModel(nullText) {
       if (!c) return 'Object';
       const freed = c.freed ? ' (freed)' : c.dead ? ' (dead)' : c.leaked ? ' (not freed)' : '';
       // ヒープの箱は、確保の仕方（malloc・C++ の new・new[]。ADR-009 の追記 5a）
-      const where = c.region === 'heap' ? `${c.allocKind ?? 'malloc'} ` : { rodata: 'string literal ' }[c.region] ?? '';
-      return `${where}${typeName(c.ctype)}${freed}`;
+      // スマートポインタが持つ箱（ADR-046）：作った関数（make_unique・make_shared）と、shared_ptr の持ち主の数
+      const where = c.region === 'heap' ? `${c.owner && c.maker ? c.maker : c.allocKind ?? 'malloc'} ` : { rodata: 'string literal ' }[c.region] ?? '';
+      const owners = c.owner === 'shared' && !c.freed ? ` (use_count ${c.useCount})` : '';
+      return `${where}${typeName(c.ctype)}${owners}${freed}`;
     },
     shortLabel(v) {
       return v.__c ? typeName(v.__c.ctype) : 'Object';

@@ -96,6 +96,10 @@
     {
       "code": "throw new CRuntimeError('internal', `アルゴリズム ${name} がありません`, loc, `internal error: std::${name}`);",
       "why": "algo2Call の switch は ALGOS2 の名前（gcd・lcm は先に扱う）をすべて扱っている（守りの行。ADR-045）"
+    },
+    {
+      "code": "throw new CRuntimeError('unsupported', `${t.smart}_ptr のメソッド ${name} は、まだ対応していません`, node.loc, `std::${t.smart}_ptr::${name} is not supported yet`);",
+      "why": "静的な検査（check.js の smartMethod）が、get・reset・release・use_count・lock・expired のほかを先に止める（守りの行。ADR-046）"
     }
   ],
   "src/engine/memory.js": [

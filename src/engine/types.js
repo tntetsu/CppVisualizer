@@ -95,6 +95,22 @@ export function dequeType(of) {
   return v;
 }
 export const isDeque = (t) => t?.kind === 'vector' && !!t.deque;
+const smartCache = new Map();
+/**
+ * C++ の std::unique_ptr<T>・std::shared_ptr<T>・std::weak_ptr<T>（ADR-046）。値はふつうのポインタの値（箱＋ずれ。空なら null）で、
+ * 持ち主かどうかは型で決める（スコープの終わり・代入・reset で指す箱を解放する）。大きさは libstdc++ と同じ（unique_ptr 8、ほかは 16）
+ */
+export function smartType(smart, of) {
+  const key = `${smart}`;
+  let m = smartCache.get(of);
+  if (!m) smartCache.set(of, (m = new Map()));
+  let v = m.get(key);
+  if (!v) m.set(key, (v = Object.freeze(new CType('smart', { smart, of, size: smart === 'unique' ? 8 : 16, align: 8 }))));
+  return v;
+}
+export const isSmart = (t) => t?.kind === 'smart';
+/** 指す先を持つスマートポインタ（unique_ptr・shared_ptr。weak_ptr は持たない） */
+export const isOwningSmart = (t) => t?.kind === 'smart' && t.smart !== 'weak';
 /**
  * C++ の queue・stack・priority_queue・set（ADR-034）。値の持ち方は vector と同じ（要素の並び。写す・代入する・画面に見せるのは
  * vector の仕組みのまま）で、型に種類（adapter）の印を付ける。使えるメソッド・[ ]・範囲 for は静的な検査が種類で分ける。
@@ -419,6 +435,7 @@ export function sameType(a, b) {
   if (a.kind === 'ptr') return sameType(a.to, b.to);
   if (a.kind === 'array') return sameType(a.of, b.of) && (a.length == null || b.length == null || a.length === b.length);
   if (a.kind === 'vector') return sameType(a.of, b.of) && (a.adapter ?? null) === (b.adapter ?? null) && (a.cmp ?? null) === (b.cmp ?? null) && !!a.multi === !!b.multi && !!a.deque === !!b.deque;
+  if (a.kind === 'smart') return a.smart === b.smart && sameType(a.of, b.of);   // ADR-046
   if (a.kind === 'map') return sameType(a.key, b.key) && sameType(a.val, b.val) && !!a.unordered === !!b.unordered;
   if (a.kind === 'iter') return sameType(a.cont, b.cont) && a.isConst === b.isConst;   // 名前で書いたかは問わない（ADR-038）
   // 関数の型（関数へのポインタの代入・引数。Phase 6a）：戻り値と引数の型が同じ
@@ -443,6 +460,7 @@ export function typeName(t, name = '') {
     case 'ref': return `${t.isConst ? 'const ' : ''}${typeName(t.to)} &${name}`;
     case 'vector': return `${t.adapter ? adapterName(t) : `${t.deque ? 'deque' : 'vector'}<${typeName(t.of)}>`}${inner(name)}`;
     case 'closure': return `lambda${inner(name)}`;
+    case 'smart': return `${t.smart}_ptr<${typeName(t.of)}>${inner(name)}`;   // ADR-046
     case 'map': return `${t.unordered ? 'unordered_map' : 'map'}<${typeName(t.key)}, ${typeName(t.val)}>${inner(name)}`;
     case 'iter': return `${typeName(t.cont)}::${t.isConst ? 'const_iterator' : 'iterator'}${inner(name)}`;
     default: return `${t.name}${inner(name)}`;

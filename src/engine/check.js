@@ -11,7 +11,7 @@
  */
 import { CCompileError } from './errors.js';
 import {
-  T, ptr, func, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
+  T, ptr, func, smartType, isSmart, isOwningSmart, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
   isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, isPlainVector, userOrdered,
 } from './types.js';
@@ -511,6 +511,7 @@ class Checker {
 
   /** 値で写す式：書いた写すコンストラクタを呼ぶ印（ADR-020）。作る式・関数の結果（一時的な値）は写さない（C++17） */
   markCopy(e, t) {
+    if (isStruct(t) && e.lvalue) this.smartFieldCopy(t, e);   // unique_ptr のフィールドのあるクラスは写せない（ADR-046）
     if (isStruct(t) && e.lvalue && needsCopyCall(t)) e.copyCtor = true;
   }
 
@@ -525,7 +526,7 @@ class Checker {
   needsDtor(st) {
     if (!isStruct(st) || !st.cls) return false;
     const elem = (t) => (isArray(t) ? elem(t.of) : t);   // C items[2] のフィールド（ADR-021）
-    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => isStruct(elem(f.type)) && this.needsDtor(elem(f.type))) || this.needsDtor(st.base);
+    return !!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => (isStruct(elem(f.type)) && this.needsDtor(elem(f.type))) || ownsSmart(f.type)) || this.needsDtor(st.base);
   }
 
   /**
@@ -834,9 +835,10 @@ class Checker {
    */
   returnMoves(fn, returns) {
     const ret = fn.returnType;
-    if (!ret || isRef(ret) || !(isStruct(ret) || isStringType(ret) || isVector(ret) || isMap(ret))) return;
+    if (!ret || isRef(ret) || !(isStruct(ret) || isStringType(ret) || isVector(ret) || isMap(ret) || isSmart(ret))) return;
     const auto = (r) => r.info && !r.info.isStatic && !isRef(r.info.type) && sameType(r.info.type, ret) && (r.info.param || r.info.local);
     const named = returns.filter(r => r.s.argument);
+    if (isSmart(ret)) { for (const r of named) if (auto(r)) r.s.moveOut = true; return; }   // return p;：ローカルのスマートポインタは移す（ADR-046）
     const first = named[0]?.info;
     if (first && !first.param && named.every(r => r.info === first) && auto(named[0])) {
       for (const r of named) { r.s.nrvo = true; r.s.argument.copyCtor = false; }   // そのまま渡すので写さない
@@ -896,6 +898,12 @@ class Checker {
         if (d.ctorArgs.length === 1 && !d.brace && !isPair(decay(this.expr(d.ctorArgs[0])))) throw this.pairArgsError(d.ctype, d.ctorArgs, true, d);
         if (d.ctorArgs.length === 1 && !d.brace) d.init = d.ctorArgs[0];
         else d.init = { type: 'ArrayExpression', initList: true, elements: d.ctorArgs, parenArgs: !d.brace, loc: d.loc, range: d.range };
+        d.ctorArgs = null;
+      }
+      if (d.ctorArgs && isSmart(d.ctype)) {   // unique_ptr<int> p(new int(3))・p{}・p(move(q))（ADR-046）：直接の初期化はポインタから作れる
+        if (d.ctorArgs.length > 1) throw this.unsupportedError(`${typeName(d.ctype)} を 2 つ以上の値から作ること（デリーター）`, d, `std::${d.ctype.smart}_ptr with a deleter`);
+        d.init = d.ctorArgs[0] ?? null;
+        if (d.init) d.init.smartDirect = true;
         d.ctorArgs = null;
       }
       if (d.ctorArgs && !(isStruct(d.ctype) && d.ctype.cls)) {
@@ -1174,7 +1182,9 @@ class Checker {
       }
       if (!sameType(vt.to, elem) && !vt.isConst) throw this.error(`${typeName(vt)} の参照は、${typeName(elem)} の要素に結び付けられません`, s.left, `cannot bind non-const lvalue reference of type '${gppTypeName(vt.to)}&' to a value of type '${gppTypeName(elem)}'`);
     } else {
-      this.convertible({ ctype: elem, type: 'Identifier', loc: s.left.loc }, vt, s.left, 'init');
+      this.convertible({ ctype: elem, type: 'Identifier', loc: s.left.loc, lvalue: isSmart(elem), name: s.right.range ? this.sourceOf(s.right) : '…' }, vt, s.left, 'init');   // 要素を写す（unique_ptr は写せない。ADR-046）
+      if (isVector(vt) && ownsSmart(vt)) this.smartVectorCopy(vt, s.left);
+      if (isStruct(vt)) this.smartFieldCopy(vt, s.left);
     }
     s.varType = vt;
     s.elemType = elem;
@@ -1298,6 +1308,8 @@ class Checker {
     if (this.convertClass(e, T.bool, 'context', e)) t = e.ctype;   // if (m)：explicit operator bool も使う（ADR-015）
     this.sequence(e);
     if (isStream(t)) return;   // while (cin >> x)：ストリームが失敗していなければ真（ADR-009）
+    if (isOwningSmart(t)) return;   // if (p)：指す先があれば真（ADR-046）
+    if (isSmart(t)) throw this.error(`weak_ptr はそのまま条件にできません（!${this.sourceOf(e)}.expired() か ${this.sourceOf(e)}.lock() を使います）`, e, `could not convert '${this.sourceOf(e)}' from '${gppTypeName(t)}' to 'bool'`);
     if (!isScalar(t)) throw this.error('条件には数かポインタを書きます', e, 'used struct type value where scalar is required');
   }
 
@@ -1410,6 +1422,8 @@ class Checker {
       return;
     }
     const from = decay(e.ctype);
+    if (e.type === 'CallExpression' && e.callee?.cppFunc === 'move') e.moveConsume = true;   // std::move(x) を値で受け取る：x から移す（ADR-046）
+    if (isSmart(to) || isSmart(from)) return this.smartConvertible(e, from, to, at, what);   // ADR-046
     if (isClosure(to) && to === from) return;   // ラムダ式の値（auto f = [](…){…};・auto g = f;）
     if (isClosure(from)) {
       const err = this.error('ラムダ式の値は、auto の変数に入れるか、sort に渡して使います（関数へのポインタ・ほかの型には、まだ入れられません）', at,
@@ -1433,6 +1447,7 @@ class Checker {
     // std::string（ADR-009 の追記 5a）：string・char *（文字列リテラル）から作れる。string からほかの型へは変換できない
     if (isExc(to) && isExc(from) && (from === to)) return;
     if (isVector(to) || isVector(from) || isMap(to) || isMap(from)) {
+      if (sameType(to, from) && e.lvalue && isVector(to) && !e.moveConsume) this.smartVectorCopy(to, at);   // unique_ptr の vector は写せない（ADR-046）
       if (sameType(to, from)) return;
       throw this.error(`${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません`, at,
         `conversion from '${gppTypeName(from)}' to non-scalar type '${gppTypeName(to)}' requested`);
@@ -1612,7 +1627,8 @@ class Checker {
       }
       arg = { type: 'ConstructExpression', ctype: elem, args: e.arguments, brace: false, emplaced: true, loc: e.loc, range: e.range };
     } else if (e.arguments.length <= 1) {
-      arg = e.arguments[0] ?? { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range };
+      arg = e.arguments[0] ?? { type: 'Literal', value: 0, raw: '0', ctype: T.int, loc: e.loc, range: e.range, isNullptr: isSmart(elem) };
+      if (isSmart(elem)) arg.smartDirect = true;   // v.emplace_back(new T)（ADR-046）：直接の初期化
     } else {
       throw this.error(`${typeName(elem)} の要素を作る値は 1 つです`, e, `expression list treated as compound expression in functional cast [-fpermissive]`);
     }
@@ -2051,6 +2067,7 @@ class Checker {
           st = decay(st).to;
         } else if (e.arrow) {
           st = decay(st);
+          if (isOwningSmart(st)) { e.smartArrow = true; st = ptr(st.of); }   // p->x（ADR-046）：指す先のフィールド
           // it->x（operator->() を書いたクラス。ADR-039）：(it.operator->())->x と読む。返したものがまたクラスなら、その operator-> を続けて呼ぶ（C++ の決まり）
           for (let n = 0; isStruct(st) && st.cls && this.methodOwner(st, 'operator->') && n < 8; n++) {
             const inner = { type: 'UnaryExpression', operator: '->', argument: e.object, loc: e.object.loc, end: e.object.end, range: e.object.range, arrowCall: true };
@@ -2149,11 +2166,18 @@ class Checker {
             if ((e.init ?? []).length > t.fields.length) throw this.error(`${typeName(t)} の初期化子が多すぎます`, e, `too many initializers for '${gppTypeName(t)}'`);
             (e.init ?? []).forEach((a, i) => this.initializer(a, t.fields[i].type, e));
             e.aggregate = true;
-            return ptr(t);
+            return this.newResult(e, t);
           }
           if (e.count) { if (this.ctorsOf(t)) e.ctor = this.resolveCtor(t, [], e); }
           else e.ctor = this.resolveCtor(t, e.init ?? [], e);
-          return ptr(t);
+          return this.newResult(e, t);
+        }
+        if (e.init && (isStringType(t) || isVector(t) || isMap(t))) {   // new string("ab")・make_shared<string>("ab")・make_unique<vector<int>>(v)（ADR-046）
+          if (e.init.length > 1 || (e.init.length === 1 && !isStringType(t) && !sameType(decay(this.rvalue(e.init[0])), t))) {
+            throw this.unsupportedError(`${typeName(t)} を、値を並べて new・make_unique・make_shared で作ること（同じ型の値か、空で作れます）`, e, `new '${gppTypeName(t)}' with constructor arguments`);
+          }
+          if (e.init.length === 1) { this.rvalue(e.init[0]); this.convertible(e.init[0], t, e.init[0], 'init'); }
+          return this.newResult(e, t);
         }
         if (e.init) {
           if (e.init.length > 1 || (e.init.length === 1 && !isArith(t) && !isPointer(t))) {
@@ -2161,7 +2185,7 @@ class Checker {
           }
           if (e.init.length === 1) { this.rvalue(e.init[0]); this.convertible(e.init[0], t, e.init[0], 'init'); }
         }
-        return ptr(t);
+        return this.newResult(e, t);
       }
       case 'DeleteExpression': {
         const t = this.rvalue(e.argument);
@@ -2186,6 +2210,13 @@ class Checker {
           e.lvalue = true;
           e.iterDeref = true;
           return t.to;
+        }
+        if ((op === '*' || op === '!') && isSmart(t)) {   // *p・!p（ADR-046）：指す先・空かどうか。weak_ptr には * も ! もない（lock() で shared_ptr にする）
+          if (t.smart === 'weak') throw this.error(`weak_ptr の先は ${op} で使えません（${this.sourceOf(e.argument)}.lock() で shared_ptr にしてから使います）`, e, `no match for 'operator${op}' (operand type is '${gppTypeName(t)}')`);
+          if (op === '!') return T.int;
+          e.lvalue = true;
+          e.smartDeref = true;
+          return t.of;
         }
         if (op === '*') {
           if (!isPointer(t)) throw this.error(`* はポインタに付けます（${typeName(t)} には付けられません）`, e, `invalid type argument of unary '*' (have '${typeName(t)}')`);
@@ -2229,6 +2260,7 @@ class Checker {
         }
         if (e.operator === '=') {
           this.convertible(e.right, lt, e, 'assign', undefined, this.knownConst(e.left));
+          if (isSmart(lt)) e.smartAssign = true;   // 前に指していた先を手放す（ADR-046）
         } else {
           const op = e.operator.slice(0, -1);
           e.opType = this.binaryType(op, lt, rt, e);
@@ -2236,6 +2268,10 @@ class Checker {
         return lt;
       }
       case 'BinaryExpression': {
+        if ((e.operator === '==' || e.operator === '!=') && this.ast.lang === 'cpp') {   // p == nullptr・p != q（ADR-046）
+          const sa = this.rvalue(e.left), sb = this.rvalue(e.right);
+          if (isSmart(sa) || isSmart(sb)) return this.smartCompare(e, sa, sb);
+        }
         const a = this.rvalue(e.left);
         if (isStream(a) && (e.operator === '<<' || e.operator === '>>')) return this.streamOp(e, a);
         const b = this.rvalue(e.right);
@@ -2485,6 +2521,144 @@ class Checker {
       throw err;
     }
     e.compare = { kind: 'functor', key: ov.key ?? 'operator()', owner: mo, params: ov.type.params };
+  }
+
+  /** new T(…)・make_unique<T>(…)・make_shared<T>(…) の結果の型（ADR-046） */
+  newResult(e, t) {
+    if (!e.smart) return ptr(t);
+    e.smartTemp = true;
+    return smartType(e.smart, t);
+  }
+
+  /**
+   * スマートポインタの型との変換（ADR-046）。to か from がスマートポインタ。unique_ptr は写せず、移すだけ（右辺値から）。
+   * shared_ptr は写せる（持ち主の数が 1 つ増える）。ポインタからは直接の初期化（p(new T)・reset・emplace_back）だけで作れる
+   */
+  smartConvertible(e, from, to, at, what) {
+    const src = e.range ? this.sourceOf(e) : e.name ?? '…';
+    const where = { init: ' in initialization', assign: ' in assignment', return: ' in return', arg: ' in argument passing' }[what] ?? '';
+    const say = (ja, en) => { throw this.error(ja, at, en); };
+    const into = `${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません`;
+    if (!isSmart(to)) {
+      if (what === 'return' || what === 'arg') say(`${typeName(from)} の値を${into}（指す先のポインタは ${src}.get() で取り出します）`, `could not convert '${src}' from '${gppTypeName(from)}' to '${gppTypeName(to)}'`);
+      say(`${typeName(from)} の値を${into}${isPointer(to) ? `（指す先のポインタは ${src}.get() で取り出します）` : to === T.bool ? `（空かどうかは ${src} != nullptr と書きます）` : ''}`,
+        `cannot convert '${gppTypeName(from)}' to '${gppTypeName(to)}'${where}`);
+    }
+    const isNull = e.isNullptr || (e.type === 'Literal' && e.value === 0 && isInteger(from) && !e.isChar);
+    if (isNull && to.smart !== 'weak') return;
+    if (isPointer(from) && to.smart !== 'weak') {
+      const fits = sameType(from.to, to.of) || (isStruct(from.to) && isStruct(to.of) && isBaseOf(to.of, from.to));
+      if (e.smartDirect && fits) { e.smartAdopt = to.smart; return; }
+      if (e.smartDirect) say(`${typeName(from)} の値から ${typeName(to)} は作れません`, `no matching function for call to '${gppFull(to)}::${to.smart}_ptr(${gppTypeName(from)}&)'`);
+      if (what === 'assign') say(`ポインタを ${typeName(to)} に = で入れることはできません（${this.sourceOf(at.left ?? e)}.reset(${src}) と書きます）`, `no match for 'operator=' (operand types are '${gppTypeName(to)}' and '${gppTypeName(from)}')`);
+      if (what === 'return' || what === 'arg') say(`ポインタを ${typeName(to)} に${what === 'return' ? 'して返すこと' : '渡すこと'}はできません（make_${to.smart}<${typeName(to.of)}>(…) で作ります）`, `could not convert '${src}' from '${gppTypeName(from)}' to '${gppTypeName(to)}'`);
+      say(`ポインタを = で ${typeName(to)} に入れることはできません（make_${to.smart}<${typeName(to.of)}>(…) で作るか、${typeName(to)} p(${src}); と書きます）`, `conversion from '${gppTypeName(from)}' to non-scalar type '${gppTypeName(to)}' requested`);
+    }
+    if (!isSmart(from)) say(`${typeName(from)} の値を${into}`, `conversion from '${gppTypeName(from)}' to non-scalar type '${gppTypeName(to)}' requested`);
+    const fits = sameType(from.of, to.of) || (isStruct(from.of) && isStruct(to.of) && isBaseOf(to.of, from.of));
+    const kindOk = to.smart === 'weak' ? from.smart !== 'unique' : to.smart === 'shared' ? true : from.smart === 'unique';
+    if (!fits || !kindOk) {
+      // make_unique<T>(…) の結果の型は、g++ の文面では型引数を省かずに書く（_MakeUniq<T>::__single_object）
+      if (e.type === 'NewExpression' && e.smart === 'unique' && to.smart === 'unique' && what === 'init') say(`${typeName(from)} の値を${into}`, `conversion from 'unique_ptr<${gppTypeName(from.of)},default_delete<${gppTypeName(from.of)}>>' to non-scalar type 'unique_ptr<${gppTypeName(to.of)},default_delete<${gppTypeName(to.of)}>>' requested`);
+      if (what === 'assign') say(`${typeName(from)} の値を${into}`, `no match for 'operator=' (operand types are '${gppTypeName(to)}' and '${gppTypeName(from)}')`);
+      if (what === 'return' || what === 'arg') say(`${typeName(from)} の値を${into}`, `could not convert '${src}' from '${gppTypeName(from)}' to '${gppTypeName(to)}'`);
+      say(`${typeName(from)} の値を${into}`, `conversion from '${gppTypeName(from)}' to non-scalar type '${gppTypeName(to)}' requested`);
+    }
+    // return p;（ローカルの変数・値で受け取った引数）：暗黙に移す（returnMoves が印を付ける）
+    const info = what === 'return' && e.type === 'Identifier' ? this.lookup(e.name) : null;
+    const implicitMove = info && (info.local || info.param) && !info.isStatic && !isRef(info.type);
+    const lvalue = e.lvalue && !implicitMove;
+    if (from.smart === 'unique' && to.smart === 'shared' && lvalue) {   // shared_ptr<T> s = u;：unique_ptr からは移すだけ
+      const fix = `（unique_ptr から shared_ptr を作るときは move(${src}) と書きます）`;
+      if (what === 'assign') say(`unique_ptr の ${src} を shared_ptr に = で写すことはできません${fix}`, `no match for 'operator=' (operand types are '${gppTypeName(to)}' and '${gppTypeName(from)}')`);
+      if (what === 'return' || what === 'arg') say(`unique_ptr の ${src} を shared_ptr に写すことはできません${fix}`, `could not convert '${src}' from '${gppTypeName(from)}' to '${gppTypeName(to)}'`);
+      say(`unique_ptr の ${src} を shared_ptr に写すことはできません${fix}`, `conversion from '${gppTypeName(from)}' to non-scalar type '${gppTypeName(to)}' requested`);
+    }
+    if (from.smart === 'unique' && lvalue) {
+      const o = gppTypeName(from.of);
+      const ctorText = `use of deleted function 'std::unique_ptr<_Tp, _Dp>::unique_ptr(const std::unique_ptr<_Tp, _Dp>&) [with _Tp = ${o}; _Dp = std::default_delete<${o}>]'`;
+      const fix = `（unique_ptr は写せません。持ち主を移すときは move(${src}) と書きます）`;
+      if (what === 'assign') say(`unique_ptr の ${src} を = で写すことはできません${fix}`, `use of deleted function 'std::unique_ptr<_Tp, _Dp>& std::unique_ptr<_Tp, _Dp>::operator=(const std::unique_ptr<_Tp, _Dp>&) [with _Tp = ${o}; _Dp = std::default_delete<${o}>]'`);
+      say(`unique_ptr の ${src} を${what === 'arg' ? '値で渡して' : what === 'return' ? '返して' : ''}写すことはできません${fix}`, ctorText);
+    }
+    if (from.smart === 'shared' && to.smart === 'shared' && lvalue) e.smartCopy = true;   // 持ち主が 1 つ増える
+    if (from.smart === 'unique' && to.smart === 'shared') e.smartToShared = true;
+    e.smartTemp = false;   // 受け取った側が持つ
+  }
+
+  /** p == nullptr・p != q（ADR-046）：同じ種類のスマートポインタどうしか、nullptr と比べる */
+  smartCompare(e, a, b) {
+    const isNull = (x, t) => x.isNullptr || (x.type === 'Literal' && x.value === 0 && isInteger(t) && !x.isChar);
+    const ok = (isOwningSmart(a) && (isNull(e.right, b) || (isSmart(b) && b.smart === a.smart && sameType(a.of, b.of))))
+      || (isOwningSmart(b) && isNull(e.left, a));
+    if (!ok) throw this.error(`${typeName(a)} と ${typeName(b)} は == で比べられません`, e, `no match for 'operator${e.operator}' (operand types are '${gppTypeName(a)}' and '${gppTypeName(b)}')`);
+    e.smartCompare = true;
+    return T.bool;
+  }
+
+  /** p.get()・p.reset()・p.release()・s.use_count()・w.lock()・w.expired()（ADR-046） */
+  smartMethod(e, t) {
+    const name = e.callee.property.name;
+    const args = e.arguments;
+    const obj = e.callee.object;
+    const has = { unique: ['get', 'reset', 'release'], shared: ['get', 'reset', 'use_count'], weak: ['reset', 'use_count', 'lock', 'expired'] }[t.smart];
+    const real = ['swap', 'get_deleter', 'owner_before', 'unique', 'get', 'reset', 'release', 'use_count', 'lock', 'expired'];
+    if (!has.includes(name)) {
+      if (real.includes(name) && !['get', 'release', 'use_count', 'lock', 'expired', 'reset'].includes(name)) throw this.unsupportedError(`${t.smart}_ptr のメソッド ${name}`, e, `std::${t.smart}_ptr::${name}`);
+      throw this.error(`${typeName(t)} には ${name} というメソッドはありません`, e.callee.property, `'class ${gppFull(t)}' has no member named '${name}'`);
+    }
+    const max = name === 'reset' && t.smart !== 'weak' ? 1 : 0;
+    if (args.length > max) throw this.error(`${this.sourceOf(obj)}.${name} の引数の数が合いません`, e, `no matching function for call to '${gppFull(t)}::${name}(${args.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    if ((name === 'reset' || name === 'release') && this.readOnly(obj)) throw this.discardsError(obj, name, e);
+    e.smartMethod = name;
+    if (name === 'reset' && args[0]) {
+      args[0].smartDirect = true;
+      this.rvalue(args[0]);
+      this.convertible(args[0], t, args[0], 'arg');
+    }
+    if (name === 'get' || name === 'release') return ptr(t.of);
+    if (name === 'use_count') return T.long;
+    if (name === 'expired') return T.bool;
+    if (name === 'lock') { e.smartTemp = true; return smartType('shared', t.of); }
+    return T.void;
+  }
+
+  /** std::move(x)（ADR-046）：x を右辺値にする。値で受け取る所（初期化・代入・値の引数・push_back）が x から移す */
+  moveCall(e) {
+    if (e.arguments.length !== 1) throw this.error('move には値を 1 つ渡します', e, `no matching function for call to 'move(${e.arguments.map(a => gppTypeName(decay(this.expr(a)))).join(', ')})'`);
+    const a = e.arguments[0];
+    const t = this.rvalue(a);
+    if (isStruct(t) || isArray(this.expr(a))) throw this.unsupportedError(`${isStruct(t) ? 'クラスのオブジェクト' : '配列'}の std::move（スマートポインタ・string・vector などに使えます）`, e, `std::move of '${gppTypeName(t)}'`);
+    e.callee.cppFunc = 'move';
+    e.callee.ctype = func(t, []);
+    if (!a.lvalue) return t;
+    if (this.readOnly(a)) e.moveConst = true;   // const の変数は移せない（写す。unique_ptr なら写せない誤り）
+    if (e.moveConst && t.smart === 'unique') {
+      const o = gppTypeName(t.of);
+      throw this.error(`const の unique_ptr ${this.sourceOf(a)} は move で移せません`, e, `use of deleted function 'std::unique_ptr<_Tp, _Dp>::unique_ptr(const std::unique_ptr<_Tp, _Dp>&) [with _Tp = ${o}; _Dp = std::default_delete<${o}>]'`);
+    }
+    return t;
+  }
+
+  /** unique_ptr・shared_ptr の vector を写す（ADR-046）：unique_ptr は g++ と同じく写せない、shared_ptr はまだ */
+  smartVectorCopy(t, at) {
+    let et = t;
+    while (isVector(et)) et = et.of;
+    if (isSmart(et) && et.smart === 'unique') throw this.error(`unique_ptr の ${typeName(t)} は写せません（移すときは move を使います）`, at, 'static assertion failed: result type must be constructible from input type');
+    if (isSmart(et) && et.smart === 'shared') throw this.unsupportedError(`shared_ptr の ${typeName(t)} を写すこと`, at, 'copying a vector of std::shared_ptr');
+    if (isStruct(et)) this.smartFieldCopy(et, at);
+  }
+
+  /** unique_ptr を持つクラス（フィールド・その配列・vector）を写す（ADR-046）：g++ と同じく、写すコンストラクタが消されている */
+  smartFieldCopy(st, at) {
+    if (!isStruct(st) || !st.fields || userCopyCtor(st)) return;
+    const uniq = (t) => (isSmart(t) && t.smart === 'unique') || ((isArray(t) || isVector(t)) && uniq(t.of)) || (isStruct(t) && t.fields?.some(f => uniq(f.type)));
+    const shared = (t) => (isSmart(t) && t.smart === 'shared') || ((isArray(t) || isVector(t)) && shared(t.of)) || (isStruct(t) && t.fields?.some(f => shared(f.type)));
+    if (st.fields.some(f => uniq(f.type))) {
+      const n = gppTypeName(st);
+      throw this.error(`${typeName(st)} には unique_ptr のフィールドがあるので、写すことはできません（移すときは move を使います）`, at, `use of deleted function '${n}::${st.tag}(const ${n}&)'`);
+    }
+    if (st.fields.some(f => shared(f.type))) throw this.unsupportedError(`shared_ptr のフィールドのあるクラス（${typeName(st)}）を写すこと`, at, 'copying a class with a std::shared_ptr member');
   }
 
   /**
@@ -2997,6 +3171,7 @@ class Checker {
     const f = CPP_FUNCS[name];
     if (name === 'make_pair' && (e.callee.std || this.ast.usingStd)) return this.makePair(e);
     if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
+    if (name === 'move') return this.moveCall(e);   // ADR-046
     if (f.params[0] === 'range') return this.rangeFunc(e, name);
     if (f.params[0] === 'algo') return this.algoFunc(e, name, f.ret);
     if (f.params[0] === 'iterfn') return this.iterFunc(e, name, f.ret);
@@ -3368,18 +3543,29 @@ class Checker {
   }
 
   call(e) {
+    if (e.callee.type === 'MemberExpression' && !e.callee.computed && e.callee.arrow && this.ast.lang === 'cpp') {
+      // p->size()（string・vector・map を指すポインタ・スマートポインタ。ADR-046）：(*p).size() と読む
+      const pt = decay(this.expr(e.callee.object));
+      const to = isPointer(pt) ? pt.to : isOwningSmart(pt) ? pt.of : null;
+      if (to && (isStringType(to) || isVector(to) || isMap(to))) {
+        const o = e.callee.object;
+        e.callee.object = { type: 'UnaryExpression', operator: '*', argument: o, loc: o.loc, end: o.end, range: o.range };
+        e.callee.arrow = false;
+      }
+    }
     if (e.callee.type === 'MemberExpression' && !e.callee.computed) {
       const ot = this.expr(e.callee.object);
       if (!e.callee.arrow && isStringType(ot)) return this.stringMethod(e);
       if (!e.callee.arrow && isAdapter(ot)) return this.adapterMethod(e, ot);   // queue・stack・priority_queue・set（ADR-034）
       if (!e.callee.arrow && isVector(ot)) return this.vectorMethod(e, ot);
       if (!e.callee.arrow && isMap(ot)) return this.mapMethod(e, ot);
+      if (!e.callee.arrow && isSmart(ot)) return this.smartMethod(e, ot);   // p.get()・p.reset()（ADR-046）
       if (!e.callee.arrow && isExc(ot)) {   // e.what()
         if (e.callee.property.name !== 'what' || e.arguments.length) throw this.error(`例外の ${e.callee.property.name} はまだ対応していません（e.what() でメッセージを取り出します）`, e, `'${ot.name}' has no member named '${e.callee.property.name}'`);
         e.excWhat = true;
         return ptr(T.char);
       }
-      const st = e.callee.arrow ? (isPointer(decay(ot)) ? decay(ot).to : null) : ot;
+      const st = e.callee.arrow ? (isPointer(decay(ot)) ? decay(ot).to : isOwningSmart(decay(ot)) ? decay(ot).of : null) : ot;   // p->f()（スマートポインタも。ADR-046）
       const mo = st && this.methodOwner(st, e.callee.property.name);
       if (mo) return this.methodCall(e, mo, e.callee.object, e.callee.arrow, e.callee.property.name);
     }
@@ -3546,7 +3732,13 @@ const CONST_PARAMS = {
 };
 
 /** C++ の標準ライブラリの関数（std:: の名前。ADR-009 の追記 5a） */
+/** スコープの終わりなどに、指す先を手放す必要のある型（unique_ptr・shared_ptr と、その配列・vector。ADR-046） */
+export function ownsSmart(t) {
+  return isOwningSmart(t) || ((isArray(t) || isVector(t)) && !t.adapter && ownsSmart(t.of));
+}
+
 const CPP_FUNCS = {
+  move: { params: ['move'], ret: null },   // std::move（ADR-046）
   // <algorithm>（ADR-009 の追記 5c）：範囲は v.begin(), v.end() か、配列の a, a + n
   sort: { params: ['range'], ret: T.void },
   reverse: { params: ['range'], ret: T.void },
@@ -3653,6 +3845,7 @@ export function gppTypeName(t) {
   if (t?.kind === 'lambda') return lambdaGpp(t.lambda);   // decltype(cmp)（ADR-037）
   if (isAdapter(t)) return gppAdapter(t, gppTypeName);   // ADR-034
   if (isVector(t)) return `std::${t.deque ? 'deque' : 'vector'}<${gppTypeName(t.of)}>`;
+  if (isSmart(t)) return `std::${t.smart}_ptr<${gppTypeName(t.of)}>`;   // ADR-046
   if (isMap(t)) return `std::${t.unordered ? 'unordered_map' : 'map'}<${gppTypeName(t.key)}, ${gppTypeName(t.val)}>`;
   if (isPair(t)) return `std::pair<${t.mapPair ? 'const ' : ''}${gppTypeName(t.fields[0].type)}, ${gppTypeName(t.fields[1].type)}>`;   // ADR-033（map の要素はキーが const。ADR-040 で見つけた）
   // g++ は int*・const V& と書く。bool は bool（_Bool は C の名前。g++ の文面には出ない。ADR-014 で見つけた）
@@ -3726,6 +3919,7 @@ export function gppFull(t) {
   if (isStringType(t)) return 'std::__cxx11::basic_string<char>';
   if (isAdapter(t)) return gppAdapter(t, gppFull);   // ADR-034
   if (isVector(t)) return close(`std::${t.deque ? 'deque' : 'vector'}<${gppFull(t.of)}`);
+  if (isSmart(t)) return close(`std::${t.smart}_ptr<${gppFull(t.of)}`);   // ADR-046
   if (isMap(t)) return close(`std::${t.unordered ? 'unordered_map' : 'map'}<${gppFull(t.key)}, ${gppFull(t.val)}`);
   if (isPair(t)) return close(`std::pair<${t.mapPair ? 'const ' : ''}${gppFull(t.fields[0].type)}, ${gppFull(t.fields[1].type)}`);
   return gppTypeName(t);

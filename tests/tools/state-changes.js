@@ -70,6 +70,7 @@ export function stateChanges(trace) {
   // 1 回の呼び出しに見える（戻り先も同じ）。同じに数える
   const alias = new Map();
   let lastLeft = null;          // 直前に抜けたフレーム { site, name, key }
+  const lastSeen = new Map();   // callId → 最後のイベントで見えていたスマートポインタの変数の値（ADR-046）
   for (let i = 0; i < trace.length; i++) {
     const ev = trace[i];
     if (ev.callDepth === 0 || !ev.callStack.length) continue;   // 関数の外（グローバル変数の初期化）
@@ -90,6 +91,21 @@ export function stateChanges(trace) {
     // このフレームの最後のイベント（呼び出し元へ戻る、または同じ深さの次の呼び出しへ移る）
     const last = leaving || (next.callDepth === ev.callDepth && next.callStack.at(-1)?.callId !== frame.callId);
     if (last) lastLeft = { site: frame.site, name: frame.name, key };
+    // スマートポインタの変数（ADR-046）：ブロックの終わりにデストラクタを呼ぶので、gdb はブロックの } で止まり、スコープを抜ける前の
+    // 値を見せる（t = move(…) のあとの t=NULL）。スマートポインタの変数が見えなくなったら、その前のイベントで止まったとして記録する
+    const env = ev.frameEnvs[ev.frameEnvs.length - 1] ?? {};
+    const seen = lastSeen.get(key);
+    const now = {};
+    for (const k of Object.keys(env)) if (env[k]?.__type__ !== 'CClosure' && k !== '...' && frame.varTypes?.[k] !== 'va_list') now[k] = env[k];
+    lastSeen.set(key, now);
+    if (seen && prev.has(key) && Object.keys(seen).some(k => !(k in env) && /_ptr</.test(frame.varTypes?.[k] ?? ''))) {
+      const old = prev.get(key);
+      for (const k of Object.keys(seen).sort()) {
+        if ((frame.captureNames ?? []).includes(k)) continue;
+        const v = srepr(seen[k]);
+        if (old[k] !== v) { changes.push(`${frame.lambda ? 'lambda' : frame.name}:${k}=${v}`); old[k] = v; }
+      }
+    }
     const newLine = ev.phase === 'enter' && lastLine.get(key) !== ev.loc.line;
     if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);
     // 呼んだ先から戻った所：gdb は、同じ行の中で次の関数を呼ぶなら止まらずにその中まで進む（(p += q) += q; の 1 つ目の

@@ -8,7 +8,7 @@
 import { Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal, drive } from 'js-interpreter/core';
 import { CRuntimeError, CCompileError, ExitSignal } from './errors.js';
 import {
-  T, VA_SLOT, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
+  T, VA_SLOT, smartType, isSmart, isOwningSmart, ptr, ref, array, isArray, isStruct, isPointer, isInteger, isFloating, isFunc, isVoid, isWide, isCharType, typeName, promote, isRef, isStringType, isVector, isMap, isExc, excDerives, EXCEPTIONS, isBaseOf, isStream, userCopyCtor, needsCopyCall, sameType, gccTypeName,
   isPair, userOrdered, isIter, isRandomIter,
 } from './types.js';
 import { elemPtr as elemPtrOf, dqLo, dqShift, dqInvalidate, makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
@@ -19,7 +19,7 @@ import {
   ptrAddr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
-import { decay } from './check.js';
+import { decay, ownsSmart } from './check.js';
 import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
 import { stdSort, makeHeap, pushHeap, popHeap } from './stdsort.js';
 import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
@@ -222,6 +222,7 @@ export function convert(v, from, to, loc) {
     to.fields.forEach((f, i) => { out.fields[f.name] = convert(v.fields[f.name], from.fields[i].type, f.type, loc); });
     return out;
   }
+  if (isSmart(to)) return smartConvert(v, from, to, loc);   // ADR-046
   if (isVoid(to)) return undefined;
   if (to === T.bool) return truthy(v, loc);
   if (isInteger(to)) {
@@ -386,7 +387,7 @@ function declareVar(env, name, type, rt, fill) {
   } else if (isStringType(type)) {
     env.define(name, new CppString());   // std::string は、宣言しただけでも空の文字列（ADR-009 の追記 5a）
   } else {
-    env.define(name, fill === 'zero' ? zeroOf(type) : UNINIT);
+    env.define(name, fill === 'zero' || isSmart(type) ? zeroOf(type) : UNINIT);   // スマートポインタは宣言しただけでも空（ADR-046）
   }
   env.types.set(name, type);
   // 型の表は書くたびに新しいオブジェクトにする（記録はフレームを浅く写すので、前の記録は宣言の時点の型を持ち続ける。
@@ -440,6 +441,7 @@ export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
   let v;
   try {
     v = yield _eval(node, env, rt, depth, callDepth);
+    if ((node.smartCopy || node.smartTemp) && isPtr(v)) smartAfter(node, v, rt);   // ADR-046
   } catch (e) {
     // exit() と C++ の例外は、このノードの記録を閉じてから投げ直す（トレースの enter と exit の対がそろうように）
     if (e instanceof ExitSignal || e instanceof CppThrow) rec.exit(tok, undefined);
@@ -661,6 +663,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         }
         if (decl.arrayElem) (yield constructArray(env, env.bindings.get(name), decl, rt, d, callDepth));
         if (decl.needsDtor) env.dtors.push(env.bindings.get(name));
+        if (ownsSmart(type)) { env.dtors.push({ smartVar: name, scope: env, type, loc: decl.loc }); noteHeapWrite(); }   // スコープの終わりに指す先を手放す（ADR-046）
       }
       yield destroyTemps(rt, d, callDepth);
       return undefined;
@@ -764,7 +767,8 @@ function* _eval(node, env, rt, depth, callDepth) {
       // すべての return が同じローカルのオブジェクトを返す：g++ は写さずにそのまま呼び出し元へ渡す（NRVO）。ここではデストラクタを呼ばない
       if (node.nrvo && isStruct(fn.returnType) && isContainer(v) && v.__c.region === 'stack') { v.__c.elided = true; noteHeapWrite(); }
       // 値で受け取った引数・ほかのローカル変数を返す：中身を返り値へ移す（ADR-019。string・vector・map は空になる）
-      if (node.moveOut) { moveFrom(v, fn.returnType); noteHeapWrite(); }
+      if (node.moveOut && isSmart(fn.returnType)) elideSmart(env, node.argument.name);   // return p;：持ち主を返り値へ渡す（g++ は p をそのまま返す。スコープの終わりに手放さない。ADR-046）
+      else if (node.moveOut) { moveFrom(v, fn.returnType); noteHeapWrite(); }
       yield destroyTemps(rt, d, callDepth);
       return new ReturnSignal(r);
     }
@@ -805,6 +809,11 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'BinaryExpression':
       if (node.opCall) return refValue(node, (yield callOperator(node, env, rt, d, callDepth)));   // a + b・cout << v（演算子の多重定義。Phase 7c）
       if (node.stream) return (yield streamOp(node, env, rt, d, callDepth));
+      if (node.smartCompare) {   // p == nullptr・p != q（ADR-046）：指す先が同じか
+        const a = (yield val(node.left)), b = (yield val(node.right));
+        const same = (isPtr(a) ? a : null) === null || (isPtr(b) ? b : null) === null ? !isPtr(a) && !isPtr(b) : a.base === b.base && a.offset === b.offset;
+        return (node.operator === '==') === same;
+      }
       if (node.pairCompare) return pairCompare(node.operator, (yield val(node.left)), (yield val(node.right)), decay(node.left.ctype), node.loc) ? 1 : 0;   // ADR-033
       return binary(node, (yield val(node.left)), (yield val(node.right)), node.loc);
 
@@ -826,6 +835,18 @@ function* _eval(node, env, rt, depth, callDepth) {
       const lt = node.left.ctype;
       if (node.operator === '=') {
         const v = convert((yield val(node.right)), decay(node.right.ctype), lt, node.loc);
+        if (node.smartAssign) {   // p = …（ADR-046）：新しい値を入れてから、前に指していた先を手放す
+          const old = locate(p, lt, node.loc).get();
+          store(p, lt, v, node.loc);
+          if (old !== v) yield releaseSmart(old, lt, rt, d, callDepth, null, node.loc);
+          return v;
+        }
+        if (isVector(lt) && ownsSmart(lt)) {   // v = move(w)（ADR-046）：前の要素の先を手放す
+          const old = [...locate(p, lt, node.loc).get()];
+          store(p, lt, v, node.loc);
+          yield releaseValue(old, lt, rt, d, callDepth);
+          return locate(p, lt, node.loc).get();
+        }
         store(p, lt, v, node.loc);
         return isStruct(lt) ? locate(p, lt, node.loc).get() : v;
       }
@@ -867,7 +888,14 @@ function* _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'CallExpression': return refValue(node, node.opCall ? (yield callOperator(node, env, rt, d, callDepth)) : (yield call(node, env, rt, d, callDepth)));   // 関数オブジェクト（ADR-014）
-    case 'NewExpression': return (yield newExpr(node, env, rt, d, callDepth));
+    case 'NewExpression': {
+      const p = yield newExpr(node, env, rt, d, callDepth);
+      if (node.smart) {   // make_unique・make_shared（ADR-046）：作った箱の持ち主
+        Object.assign(p.base.__c, { owner: node.smart, maker: `make_${node.smart}` }, node.smart === 'shared' ? { useCount: 1 } : {});
+        noteHeapWrite();
+      }
+      return p;
+    }
     case 'DeleteExpression': return (yield deleteExpr(node, (yield val(node.argument)), rt, d, callDepth));
   }
   throw new CCompileError(`まだ対応していない構文です（${node.type}）`, node.loc, `unsupported ${node.type}`);
@@ -926,7 +954,8 @@ function* newExpr(node, env, rt, d, cd) {
     const ctor = node.ctor ? rt.functions.get(node.ctor) : null;
     for (let i = 0; i < n; i++) {
       const p = makePtr(block, i * t.size, t);
-      if (ctor) (yield callFunction(ctor, (yield argValues(node.count ? [] : node.init ?? [], ctor, node.defaultArgs ?? [], env, rt, d, cd)), rt, d, cd, node.loc, null, p, node.count ? `new[]:${node.loc.line}:${node.loc.column}` : null));
+      // make_unique・make_shared のコンストラクタはライブラリの中から呼ぶ（site 'implicit'：gdb の道具は止まらない。ADR-046）
+      if (ctor) (yield callFunction(ctor, (yield argValues(node.count ? [] : node.init ?? [], ctor, node.defaultArgs ?? [], env, rt, d, cd)), rt, d, cd, node.loc, null, p, node.count ? `new[]:${node.loc.line}:${node.loc.column}` : node.smart ? 'implicit' : null));
       else (yield initMembersDefault(locate(p, t, node.loc).get(), t, rt, d, cd));
     }
   }
@@ -942,7 +971,10 @@ function* deleteExpr(node, p, rt, d = 0, cd = 0) {
   if (isVarRef(b) || b.__c.region !== 'heap' || p.offset !== 0) {
     throw new CRuntimeError('bad-free', `new で確保した領域の先頭でないものを ${op} しようとしました`, node.loc, 'attempting free on address which was not malloc()-ed');
   }
-  if (b.__c.freed) throw new CRuntimeError('double-free', `同じ領域を 2 回 ${op} しようとしました（二重解放）`, node.loc, 'attempting double-free');
+  if (b.__c.freed) throw new CRuntimeError('double-free', `${b.__c.owner ? `${b.__c.owner}_ptr が解放した領域を ${op} しようとしました（二重解放）` : `同じ領域を 2 回 ${op} しようとしました（二重解放）`}`, node.loc, 'attempting double-free');
+  if (b.__c.owner) {   // p.get() を delete（ADR-046）：スマートポインタもあとで解放する
+    throw new CRuntimeError('double-free', `${b.__c.owner}_ptr が持っている領域を ${op} しました（${b.__c.owner}_ptr もあとで解放するので、二重解放になります。手放すときは reset() を使います）`, node.loc, 'attempting double-free');
+  }
   const kind = b.__c.allocKind ?? 'malloc';
   const want = node.isArray ? 'new[]' : 'new';
   if (kind !== want) {
@@ -1055,12 +1087,14 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
     case 'size': return BigInt(v.length);
     case 'empty': return v.length === 0;
     case 'push_back': { const x = (yield arg(0)); vecChange(v, v.length, v.length + 1, node.emplace ? 'emplace_back' : 'push_back'); v.push(x); noteHeapWrite(); return undefined; }
-    case 'pop_back':
+    case 'pop_back': {
       if (!v.length) throw new CRuntimeError('out-of-bounds', `空の ${kind} に pop_back しようとしました`, node.loc, `pop_back() called on empty std::${kind}`);
       vecChange(v, v.length - 1, v.length - 1, 'pop_back');
-      v.pop();
+      const x = v.pop();
       noteHeapWrite();
+      if (ownsSmart(vt.of)) yield releaseValue(x, vt.of, rt, d, cd);   // ADR-046
       return undefined;
+    }
     case 'push_front': {   // deque（ADR-043）：すべてのイテレーターが使えなくなる。参照は同じ要素を指したまま
       const x = (yield arg(0));
       dqInvalidate(v, -Infinity, Infinity, node.emplace ? 'emplace_front' : 'push_front');
@@ -1076,7 +1110,13 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
       v.shift();
       noteHeapWrite();
       return undefined;
-    case 'clear': vecChange(v, 0, 0, 'clear'); v.length = 0; noteHeapWrite(); return undefined;
+    case 'clear': {
+      vecChange(v, 0, 0, 'clear');
+      const old = v.splice(0);
+      noteHeapWrite();
+      if (ownsSmart(vt.of)) for (const x of old) yield releaseValue(x, vt.of, rt, d, cd);   // ADR-046：前から壊す（libstdc++ の _Destroy）
+      return undefined;
+    }
     case 'front': case 'back':
       if (!v.length) throw new CRuntimeError('out-of-bounds', `空の ${kind} の ${name} を使おうとしました`, node.loc, `${name}() called on empty std::${kind}`);
       return elemAt(elemPtr(name === 'front' ? 0 : v.length - 1));
@@ -1089,6 +1129,7 @@ function* vectorCall(node, env, rt, d, cd, place = null) {
       const n = Number((yield rv(node.arguments[0], env, rt, d, cd)));
       const fill = node.arguments[1] ? (yield arg(1)) : (yield valueOf(null, vt.of, env, rt, d, cd));
       if (n !== v.length) vecChange(v, Math.min(n, v.length), n, 'resize');
+      if (ownsSmart(vt.of) && v.length > n) { const old = v.splice(n); noteHeapWrite(); for (const x of old) yield releaseValue(x, vt.of, rt, d, cd); }   // ADR-046
       while (v.length > n) v.pop();
       while (v.length < n) v.push(isContainer(fill) ? copyAggregate(fill) : isCppString(fill) ? fill.copy() : fill);
       noteHeapWrite();
@@ -1130,8 +1171,9 @@ function* vectorEdit(node, v, vt, env, rt, d, cd) {
     }
     if (vt.deque) dequeErase(v, i, j);
     else if (j > i) vecChange(v, i, v.length - (j - i), 'erase');
-    v.splice(i, j - i);
+    const gone = v.splice(i, j - i);
     noteHeapWrite();
+    if (ownsSmart(vt.of)) for (const x of gone) yield releaseValue(x, vt.of, rt, d, cd);   // ADR-046
     return makeIter(v, i, vt.of);
   }
   const n = node.arguments.length === 3 ? Number(numeric((yield rv(node.arguments[1], env, rt, d, cd)))) : 1;
@@ -2312,6 +2354,7 @@ function* iterFnCall(node, env, rt, d, cd) {
 function* cppFuncCall(node, env, rt, d, cd) {
   const name = node.callee.cppFunc;
   rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
+  if (name === 'move') return (yield moveCall(node, env, rt, d, cd));   // ADR-046
   if (name === 'sort' || name === 'reverse') return (yield rangeOp(node, env, rt, d, cd));
   if (ALGOS.has(name)) return (yield algoCall(node, env, rt, d, cd));   // ADR-038
   if (ALGOS2.has(name)) return (yield algo2Call(node, env, rt, d, cd));   // ADR-045
@@ -2449,8 +2492,10 @@ function* forOf(node, env, rt, d, cd) {
       } else {
         const { shown, bound } = bindingAt(p);
         rt.recorder.record(binding, lenv, d, cd, () => { setVar(name, vt, bound); return shown; });
+        if (isOwningSmart(vt) && isPtr(bound)) { bound.base.__c.useCount++; noteHeapWrite(); }   // for (auto s : v)：shared_ptr を写す（ADR-046）
       }
       const r = yield evaluate(node.body, lenv, rt, d, cd);
+      if (isOwningSmart(vt) && !parts) yield releaseSmart(lenv.bindings.get(name), vt, rt, d, cd, null, node.left.loc);   // 回の終わりに写しを手放す
       if (r instanceof BreakSignal) break;
       if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
       // map：次の要素へ進む所（for の行の初め。gdb はそこで、for の行で宣言したループの変数を見せない）では、変数を見せない。
@@ -2596,9 +2641,141 @@ function thisOf(env) {
   return s.bindings.get('this');
 }
 
+// ── スマートポインタ（ADR-046） ─────────────────────────────────────────────────
+// 値はふつうのポインタの値（箱＋ずれ。空なら null）。持ち主の印は、指す箱の __c に置く：owner（'unique'・'shared'）・
+// useCount（shared_ptr の持ち主の数）・maker（make_unique・make_shared。画面の箱の見出し）
+
+/** return p; で返すスマートポインタの変数：スコープの終わりに手放さない（呼び出し元が持つ） */
+function elideSmart(env, name) {
+  for (let sc = env; sc; sc = sc.parent) {
+    const e = sc.dtors?.find(x => x.smartVar === name && x.scope === sc);
+    if (sc.bindings?.has(name)) { if (e) e.elided = true; return; }
+  }
+}
+
+/** 式の値を求めたあと：shared_ptr を写した（持ち主が 1 つ増える）・使い捨ての値（文の終わりに手放す） */
+function smartAfter(node, v, rt) {
+  if (node.smartCopy) { v.base.__c.useCount++; noteHeapWrite(); }
+  if (node.smartTemp) { (rt.temps ??= []).push({ smartTemp: v, type: node.ctype, loc: node.loc }); }
+}
+
+/** スマートポインタへの変換：nullptr・ポインタ（直接の初期化で持ち主になる）・ほかのスマートポインタ（unique_ptr → shared_ptr、派生 → 基底） */
+function smartConvert(v, from, to, loc) {
+  if (v === null || v === undefined) return null;
+  if (!isPtr(v)) { if (numeric(v) == 0) return null; throw new CRuntimeError('unsupported', '整数をスマートポインタに変換することはできません', loc, 'conversion from integer to a smart pointer'); }
+  if (isPointer(from)) adoptPtr(v, to, loc);
+  else if (isSmart(from) && from.smart === 'unique' && to.smart === 'shared') { Object.assign(v.base.__c, { owner: 'shared', useCount: 1 }); noteHeapWrite(); }
+  return v.to === to.of ? v : makePtr(v.base, v.offset, to.of);
+}
+
+/** ポインタの指す領域を、スマートポインタの持ち物にする（unique_ptr<T> p(new T)・p.reset(new T)）。new で確保した先頭で、まだ誰も持っていないもの */
+function adoptPtr(p, to, loc) {
+  const b = p.base;
+  const kind = to.smart;
+  if (isVarRef(b) || b.__c?.region !== 'heap' || p.offset !== 0) {
+    throw new CRuntimeError('bad-free', `new で確保した領域の先頭でないものを ${kind}_ptr に持たせました（${kind}_ptr は指す先を delete で解放します）`, loc, 'attempting free on address which was not malloc()-ed');
+  }
+  if (b.__c.freed) throw new CRuntimeError('use-after-free', `解放した領域を ${kind}_ptr に持たせました`, loc, 'heap-use-after-free');
+  if (b.__c.owner) {
+    throw new CRuntimeError('double-free', `ほかのスマートポインタが持っている領域を、もう 1 つの ${kind}_ptr に持たせました（どちらも解放するので、二重解放になります。写すときは shared_ptr を写します）`, loc, 'attempting double-free');
+  }
+  if ((b.__c.allocKind ?? 'malloc') !== 'new') {
+    const how = b.__c.allocKind ?? 'malloc';
+    throw new CRuntimeError('bad-free', `${how} で確保した領域を ${kind}_ptr に持たせました（${kind}_ptr は new で確保した 1 つのオブジェクトを delete で解放します）`, loc,
+      `alloc-dealloc-mismatch (${how === 'malloc' ? 'malloc' : `operator ${how}`} vs operator delete)`);
+  }
+  Object.assign(b.__c, { owner: kind }, kind === 'shared' ? { useCount: 1 } : {});
+  noteHeapWrite();
+}
+
+/** スマートポインタの値 v を手放す：unique_ptr は指す先を壊して解放、shared_ptr は持ち主の数を減らし、0 になったら壊して解放 */
+function* releaseSmart(v, t, rt, d, cd, site = null, loc = null) {
+  if (!isPtr(v) || t.smart === 'weak') return;
+  const b = v.base, c = b.__c;
+  if (c.freed) return;
+  if (c.owner === 'shared') {
+    c.useCount--;
+    noteHeapWrite();
+    if (c.useCount > 0) return;
+  }
+  const actual = c.ctype;
+  if (isStruct(actual) && hasDtor(actual)) {
+    // unique_ptr<Base> で派生クラスのオブジェクトを持つ：delete と同じく、デストラクタが virtual でなければ未定義動作（shared_ptr は作った型で壊す）
+    if (c.owner === 'unique' && isStruct(t.of) && actual !== t.of && !t.of.virtualDtor) {
+      throw new CRuntimeError('other', `unique_ptr<${t.of.tag}> で ${actual.tag} のオブジェクトを解放しました。${t.of.tag} のデストラクタが virtual でないので、${actual.tag} の部分が壊されません（virtual ~${t.of.tag}() と書きます）`, loc,
+        `deleting object of polymorphic class type '${t.of.tag}' which has non-virtual destructor might cause undefined behavior`);
+    }
+    yield destroy(makePtr(b, 0, actual), actual, rt, d, cd, site ?? 'implicit');   // ~unique_ptr・~shared_ptr の中から呼ぶ
+  }
+  c.freed = true;
+  noteHeapWrite();
+}
+
+/** 型 t の値 v の中のスマートポインタを手放す（スマートポインタ・その配列（後ろから）・vector（前から）） */
+function* releaseValue(v, t, rt, d, cd, site = null, loc = null) {
+  if (isOwningSmart(t)) return (yield releaseSmart(v, t, rt, d, cd, site, loc));
+  if (!Array.isArray(v)) return;
+  const idx = [...v.keys()];
+  for (const i of isArray(t) ? idx.reverse() : idx) yield releaseValue(v[i], t.of, rt, d, cd, site, loc);
+}
+
+/** p.get()・p.reset(…)・p.release()・s.use_count()・w.lock()・w.expired()（ADR-046） */
+function* smartCall(node, env, rt, d, cd) {
+  const name = node.smartMethod;
+  const obj = node.callee.object;
+  const t = decay(obj.ctype);
+  const p = obj.lvalue ? (yield addrOf(obj, env, rt, d, cd)) : null;
+  const v = p ? locate(p, t, obj.loc).get() : (yield rv(obj, env, rt, d, cd));
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
+  const alive = isPtr(v) && !v.base.__c.freed && (v.base.__c.owner !== 'shared' || v.base.__c.useCount > 0);
+  switch (name) {
+    case 'get': return isPtr(v) ? v : null;
+    case 'use_count': return BigInt(alive && v.base.__c.owner === 'shared' ? v.base.__c.useCount : 0);
+    case 'expired': return !alive;
+    case 'lock':
+      if (!alive) return null;
+      v.base.__c.useCount++;
+      noteHeapWrite();
+      return v;
+    case 'release':
+      store(p, t, null, node.loc);
+      if (isPtr(v)) v.base.__c.owner = null;   // もう誰も持っていない（delete するのは呼んだ側）
+      noteHeapWrite();
+      return isPtr(v) ? v : null;
+    case 'reset': {
+      const nv = node.arguments[0] ? convert((yield rv(node.arguments[0], env, rt, d, cd)), decay(node.arguments[0].ctype), t, node.loc) : null;
+      store(p, t, nv, node.loc);
+      noteHeapWrite();
+      if (v !== nv) yield releaseSmart(v, t, rt, d, cd, null, node.loc);   // 新しい値を入れてから、前の先を手放す（libstdc++ の reset と同じ順）
+      return undefined;
+    }
+  }
+  throw new CRuntimeError('unsupported', `${t.smart}_ptr のメソッド ${name} は、まだ対応していません`, node.loc, `std::${t.smart}_ptr::${name} is not supported yet`);
+}
+
+/** std::move(x)（ADR-046）：値で受け取る所に渡すとき、x から移す（スマートポインタは空、string・vector・map は空になる） */
+function* moveCall(node, env, rt, d, cd) {
+  const a = node.arguments[0];
+  if (!node.moveConsume || !a.lvalue || node.moveConst) return (yield rv(a, env, rt, d, cd));
+  const t = decay(a.ctype);
+  const tok = rt.recorder.enter(a, env, d, cd);
+  const p = yield addrOf(a, env, rt, d, cd);
+  const v = locate(p, t, a.loc).get();
+  rt.recorder.exit(tok, v);
+  if (v === UNINIT) throw uninitError(null, a.loc);
+  if (isSmart(t)) { store(p, t, null, a.loc); noteHeapWrite(); return v; }
+  if (isStringType(t) || isVector(t) || isMap(t)) {
+    const out = isStringType(t) ? v.copy() : isMap(t) ? copyMap(v) : copyAggregate(v);
+    moveFrom(v, t);
+    noteHeapWrite();
+    return out;
+  }
+  return v;
+}
+
 /** デストラクタを呼ぶ必要があるか（クラスかフィールドのクラスにデストラクタがある） */
 function hasDtor(st) {
-  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type) || hasDtor(arrayClass(f.type))) || hasDtor(st.base));
+  return isStruct(st) && !!st.cls && (!!st.cls.ovs.get(`~${st.tag}`) || st.fields.some(f => hasDtor(f.type) || hasDtor(arrayClass(f.type)) || ownsSmart(f.type)) || hasDtor(st.base));
 }
 
 /** クラスの配列の要素のクラス（C items[2] の C。ADR-021）。クラスの配列でなければ null */
@@ -2798,6 +2975,7 @@ function* destroy(p, st, rt, d, cd, site = null) {
 function* destroyMembers(p, st, rt, d, cd, implicit = false) {
   for (const f of [...st.fields].reverse()) {
     if ((f.owner ?? st) !== st) continue;
+    if (ownsSmart(f.type)) { yield releaseValue(locate(makePtr(p.base, p.offset + f.offset, f.type), f.type, null).get(), f.type, rt, d, cd, implicit ? 'implicit' : null); continue; }   // ADR-046
     if (hasDtor(f.type)) (yield destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null));
     const et = arrayClass(f.type);
     if (hasDtor(et)) for (let i = arrayCount(f.type) - 1; i >= 0; i--) yield destroy(makePtr(p.base, p.offset + f.offset + i * et.size, et), et, rt, d, cd, implicit ? 'implicit' : null);
@@ -2811,6 +2989,8 @@ function* runDtors(scope, rt, d, cd, site = null) {
   const list = scope.dtors;
   scope.dtors = [];
   for (const box of list.reverse()) {
+    if (box.smartVar !== undefined && box.elided) continue;
+    if (box.smartVar !== undefined) { yield releaseValue(box.scope.bindings.get(box.smartVar), box.type, rt, d, cd, site, box.loc); continue; }   // スマートポインタの変数（ADR-046）
     if (box.arrayDtor) {   // クラスの配列（ADR-021）：後ろの要素から
       for (let i = box.n - 1; i >= 0; i--) yield destroy(makePtr(box.arr, i * box.et.size, box.et), box.et, rt, d, cd, site ?? box.site);
       continue;
@@ -2842,7 +3022,10 @@ function* destroyTemps(rt, d, cd) {
   if (!rt.temps?.length) return;
   const list = rt.temps;
   rt.temps = [];
-  for (const box of list.reverse()) (yield destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd));
+  for (const box of list.reverse()) {
+    if (box.smartTemp) { yield releaseSmart(box.smartTemp, box.type, rt, d, cd, null, box.loc); continue; }   // make_unique<T>(…) の使い捨て（ADR-046）
+    yield destroy(makePtr(box, 0, box.__c.ctype), box.__c.ctype, rt, d, cd);
+  }
 }
 
 /** Counter(5)・Counter{1, 2}：一時的なオブジェクトを作る */
@@ -3491,6 +3674,7 @@ function* call(node, env, rt, d, cd) {
   if (node.vaOp) return (yield vaCall(node, env, rt, d, cd));   // va_start・va_arg・va_end・va_copy（ADR-031）
   if (node.mapMethod) return (yield mapCall(node, env, rt, d, cd));
   if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
+  if (node.smartMethod) return (yield smartCall(node, env, rt, d, cd));   // ADR-046
   if (node.adapterMethod) return (yield adapterCall(node, env, rt, d, cd));   // ADR-034
   if (node.method) return (yield methodCallRt(node, env, rt, d, cd));
   if (node.stringMethod) return (yield stringCall(node, env, rt, d, cd));
@@ -3586,6 +3770,7 @@ export function* callFunction(fn, args, rt, depth, callDepth, loc, callNode = nu
     if (isStruct(p.ctype) || isVector(p.ctype) || isMap(p.ctype)) assignAggregate(fenv.bindings.get(p.name), args[i]);
     else fenv.bindings.set(p.name, args[i]);
     if (isStruct(p.ctype) && p.ctype.cls && hasDtor(p.ctype)) fenv.dtors.push(fenv.bindings.get(p.name));   // 値渡しのオブジェクト
+    if (ownsSmart(p.ctype)) fenv.dtors.push({ smartVar: p.name, scope: fenv, type: p.ctype, loc: p.loc ?? fn.loc });   // 値で受け取ったスマートポインタ（ADR-046）
   });
   if (fn.variadic) varargsBox(fn, args, callNode, fenv, rt);
   rt.callCount += 1;

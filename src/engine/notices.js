@@ -192,6 +192,7 @@ class NoticeCollector {
       if (info.type?.kind === 'ref' && u.sets > 0) continue;
       let et = info.type;
       while (isArray(et)) et = et.of;
+      if (et?.kind === 'smart') continue;   // スマートポインタ（スコープの終わりに指す先を解放する。g++ も警告しない。ADR-046）
       if (et?.cls) continue;   // クラスのオブジェクトとその配列（コンストラクタ・デストラクタが働く。g++ も警告しない。ADR-009 の追記 5b・ADR-021）
       const name = info.name;
       const at = { line: info.loc.line };

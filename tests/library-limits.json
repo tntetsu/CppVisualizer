@@ -1196,7 +1196,7 @@
     "array": "unsupported",
     "tuple": "unsupported",
     "functional": "supported",
-    "memory": "unsupported",
+    "memory": "supported",
     "sstream": "unsupported",
     "fstream": "unsupported",
     "iomanip": "unsupported",
@@ -1398,11 +1398,10 @@
     },
     "utility": {
      "supported": [
-      "make_pair"
-     ],
-     "unsupported": [
+      "make_pair",
       "move"
      ],
+     "unsupported": [],
      "undeclared": [],
      "internal-error": []
     }

@@ -41,6 +41,7 @@ const CPP_TABLE = {
   algorithm: SI, cstdlib: SI, cmath: SI, 'stdlib.h': SI, 'math.h': SI,
   cstdio: S, cstring: S, ctime: S, 'stdio.h': S, 'string.h': S, 'time.h': S,
   cstdint: STDINT, 'stdint.h': STDINT,
+  memory: [...SP, ...STDINT],   // <memory> は <stdint.h> を含む（std:: の名前は含まない）
 };
 /** C++：ヘッダー → std:: で使える名前（C の名前のヘッダーは、別のヘッダーを含む stdlib.h・math.h だけ） */
 const CPP_STD_TABLE = { 'stdlib.h': SP, 'math.h': SP, cstdint: [...SP, ...STDINT] };

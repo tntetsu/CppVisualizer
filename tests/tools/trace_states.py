@@ -222,6 +222,15 @@ def srepr(v, depth=0):
             return '[' + ', '.join(srepr(x, depth + 1) for _, x in pp.children()) + ']'
         except (gdb.error, AttributeError, gdb.MemoryError):
             return '?'
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(unique|shared|weak)_ptr<', str(t.unqualified())):   # スマートポインタ（ADR-046）：指す先のアドレスを、ポインタと同じく NULL か <ptr>
+        if is_pattern(v):
+            return '?'
+        try:
+            pp = gdb.default_visualizer(v)
+            ptr = [x for _, x in pp.children()][0]
+            return 'NULL' if int(ptr) == 0 else '<ptr>'
+        except (gdb.error, AttributeError, IndexError, gdb.MemoryError):
+            return '?'
     if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(basic_)?[io]stream', str(t.unqualified())):   # ostream &os（Phase 7c）
         return '<stream>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない

@@ -305,3 +305,19 @@ test('ADR-045：関数へのポインタを count_if に渡せる。合わない
   const e3 = err(v('    vector<int> a = {1};\n    cout << count_if(a.begin(), 5, [](int x) { return x > 0; }) << endl;'));
   assert.match(e3.message, /count_if の範囲は、同じ vector・文字列の 2 つのイテレーターか/);
 });
+
+// ADR-046 決定 10：前は誤りと言っていた、string・vector を指すポインタのメソッド（p->size()）と new string("ab")。g++ と同じ出力
+test('ADR-046：string・vector を指すポインタの p->size()・new string("ab") は g++ と同じに動く', () => {
+  const src = '#include <iostream>\n#include <string>\n#include <vector>\nusing namespace std;\nint main() {\n    string s = "ab";\n    string *p = &s;\n    vector<int> v = {1, 2, 3};\n    vector<int> *q = &v;\n    q->push_back(4);\n    string *n = new string("xyz");\n    cout << p->size() << " " << q->size() << " " << *n << " " << n->size() << endl;\n    delete n;\n    return 0;\n}\n';
+  const g = runGpp(src);
+  assert.equal(g.compileError, null);
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), Buffer.from(g.stdout).toString());
+});
+
+// ADR-046 決定 2：数・ポインタの move(x) は写すだけ（x はそのまま）。g++ と同じ出力
+test('ADR-046：数・ポインタの move(x) は写すだけで、元の値は変わらない（g++ と同じ）', () => {
+  const src = '#include <iostream>\n#include <utility>\nusing namespace std;\nint main() {\n    int a = 5;\n    int b = move(a);\n    int *p = &a;\n    int *q = move(p);\n    cout << a << " " << b << " " << (p == q) << endl;\n    return 0;\n}\n';
+  const g = runGpp(src);
+  assert.equal(g.compileError, null);
+  assert.equal(Buffer.from(runC(src, { lang: 'cpp' }).stdout).toString(), Buffer.from(g.stdout).toString());
+});

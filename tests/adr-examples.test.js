@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CDebugger, runC } from '../src/engine/c-debugger.js';
+import { CDebugger, runC, leakNotice } from '../src/engine/c-debugger.js';
 import { cValueModel as vm, createCProfile } from '../src/lang/c.js';
 import { createCppProfile } from '../src/lang/cpp.js';
 
@@ -2348,4 +2348,74 @@ test('ADR-045 例 3：ラムダ式の引数の型が要素と合わない・accu
   assert.match(e2.message, /string\(""\) と書きます/);
   const e3 = cppError('#include <string>\n#include <algorithm>\n#include <cctype>\nusing namespace std;\nint main() {\n    string s = "ab";\n    transform(s.begin(), s.end(), s.begin(), ::toupper);\n    return 0;\n}\n');
   assert.match(e3.message, /名前の前の ::.*はまだ対応していません/);
+});
+
+// ── ADR-046：スマートポインタ（unique_ptr・shared_ptr・weak_ptr）と std::move ──
+const smartEx1 = `#include <iostream>
+#include <memory>
+#include <string>
+using namespace std;
+struct Item {
+    int id;
+    Item(int i) : id(i) {}
+    ~Item() { cout << "free " << id << endl; }
+};
+int main() {
+    auto a = make_unique<Item>(1);
+    auto b = move(a);
+    cout << (a == nullptr) << " " << b->id << endl;
+    shared_ptr<Item> s = make_shared<Item>(2);
+    {
+        shared_ptr<Item> t = s;
+        cout << s.use_count() << endl;
+    }
+    cout << s.use_count() << endl;
+    string x = "abc";
+    string y = move(x);
+    cout << y << " " << x.size() << endl;
+    return 0;
+}
+`;
+
+test('ADR-046 例 1：unique_ptr を move で移し、shared_ptr の持ち主の数はブロックを出ると戻る。string の move は元を空にする。解放の順も g++ と同じ', () => {
+  assert.equal(cppOut(smartEx1), '1 1\n2\n1\nabc 0\nfree 2\nfree 1\n');
+});
+
+test('ADR-046 例 2：メモリのビューの HEAP の箱の見出しは make_shared Item (use_count 2)・make_unique Item。s と t は同じ箱を指す。終わりに解放し忘れを知らせない', () => {
+  const dbg = new CDebugger(smartEx1, { lang: 'cpp' });
+  const ev = dbg.trace.find(e => e.loc?.line === 17 && e.callStack.length === 1 && e.frameEnvs.at(-1)?.t !== undefined);
+  const env = ev.frameEnvs.at(-1);
+  const outer = ev.frameEnvs.at(-2) ?? env;
+  const s = env.s ?? outer.s, t = env.t, b = env.b ?? outer.b;
+  assert.equal(vm.label(vm.pointer(s).target), 'make_shared Item (use_count 2)');
+  assert.equal(vm.pointer(t).target.__c.id, vm.pointer(s).target.__c.id);
+  assert.equal(vm.label(vm.pointer(b).target), 'make_unique Item');
+  assert.deepEqual(runC(smartEx1, { lang: 'cpp' }).leaks, []);
+});
+
+test('ADR-046 例 3：unique_ptr を写す・ポインタを = で入れると g++ と同じ誤り。move(p) と書くよう説明する', () => {
+  const e1 = cppError('#include <memory>\nusing namespace std;\nint main() {\n    unique_ptr<int> p = make_unique<int>(1);\n    unique_ptr<int> q = p;\n    return *q;\n}\n');
+  assert.equal(e1.line, 5);
+  assert.equal(e1.gcc, "use of deleted function 'std::unique_ptr<_Tp, _Dp>::unique_ptr(const std::unique_ptr<_Tp, _Dp>&) [with _Tp = int; _Dp = std::default_delete<int>]'");
+  assert.match(e1.message, /move\(p\) と書きます/);
+  const e2 = cppError('#include <memory>\nusing namespace std;\nint main() {\n    unique_ptr<int> p = new int(3);\n    return *p;\n}\n');
+  assert.equal(e2.gcc, "conversion from 'int*' to non-scalar type 'std::unique_ptr<int>' requested");
+});
+
+test('ADR-046 例 4：互いを指す shared_ptr は解放されず、weak_ptr にすると解放される', () => {
+  const src = (back) => `#include <iostream>\n#include <memory>\nusing namespace std;\nstruct P {\n    shared_ptr<P> next;\n    ${back}<P> back;\n};\nint main() {\n    auto a = make_shared<P>();\n    auto b = make_shared<P>();\n    a->next = b;\n    b->back = a;\n    return 0;\n}\n`;
+  const leaks = runC(src('shared_ptr'), { lang: 'cpp' }).leaks;
+  assert.equal(leaks.length, 2);
+  assert.match(leakNotice(leaks, 'ja'), /解放されなかった領域が 2 つあります.*片方を weak_ptr にします/);
+  assert.deepEqual(runC(src('weak_ptr'), { lang: 'cpp' }).leaks, []);
+});
+
+test('ADR-046 例 5：unique_ptr が解放したあとの get() の値を読むと止まる。map の値・配列の unique_ptr は「まだ」', () => {
+  const e1 = cppError('#include <iostream>\n#include <memory>\nusing namespace std;\nint main() {\n    int *r;\n    {\n        auto p = make_unique<int>(4);\n        r = p.get();\n    }\n    cout << *r << endl;\n    return 0;\n}\n');
+  assert.equal(e1.cause.kind, 'use-after-free');
+  assert.match(e1.message, /unique_ptr が解放した領域を読もうとしました/);
+  const e2 = cppError('#include <memory>\n#include <map>\nusing namespace std;\nint main() {\n    map<int, unique_ptr<int>> m;\n    return 0;\n}\n');
+  assert.match(e2.message, /まだ対応していません/);
+  const e3 = cppError('#include <memory>\nusing namespace std;\nint main() {\n    unique_ptr<int[]> a(new int[3]);\n    return 0;\n}\n');
+  assert.match(e3.message, /まだ対応していません/);
 });
