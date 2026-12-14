@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.16.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.17.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.16.js';
+import { run } from './cpp-interpreter-0.1.17.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.16.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.16.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.16.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.17.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.17.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.17.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.16.mjs main.cpp --trace out.json   # トレース�
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.16'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.17'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -314,7 +314,7 @@ int main(void) {
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など。下の「標準ライブラリの数え上げ」） | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | 使える関数の一覧にない標準の関数（下の「標準ライブラリの数え上げ」。0.1.0 では `isblank` などが「宣言されていません」と言った） | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
-| `#include <list>` | C++ | ヘッダー：`<list>`・`<array>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（この 4 つは 0.1.5 から）・`<iterator>`（0.1.9 から）・`<unordered_map>`・`<unordered_set>`（この 2 つは 0.1.11 から。[ADR-040](adr/ADR-040-unordered-containers.md)）・`<deque>`（0.1.14 から。[ADR-043](adr/ADR-043-deque.md)）・`<numeric>`（0.1.16 から。[ADR-045](adr/ADR-045-algorithms-with-functions.md)）・`<memory>`（次の版から。[ADR-046](adr/ADR-046-smart-pointers.md)） と C のヘッダーの C++ の名前（`<cstdio>` など。`<cstdint>` は 0.1.12 から） | Unsupported |
+| `#include <list>` | C++ | ヘッダー：`<list>`・`<array>`・`<sstream>`・`<fstream>`・`<iomanip>`・`<random>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（この 4 つは 0.1.5 から）・`<iterator>`（0.1.9 から）・`<unordered_map>`・`<unordered_set>`（この 2 つは 0.1.11 から。[ADR-040](adr/ADR-040-unordered-containers.md)）・`<deque>`（0.1.14 から。[ADR-043](adr/ADR-043-deque.md)）・`<numeric>`（0.1.16 から。[ADR-045](adr/ADR-045-algorithms-with-functions.md)）・`<memory>`（0.1.17 から。[ADR-046](adr/ADR-046-smart-pointers.md)） と C のヘッダーの C++ の名前（`<cstdio>` など。`<cstdint>` は 0.1.12 から） | Unsupported |
 | `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `set` の `equal_range`・`rbegin`・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 0.1.5 から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`）。`find`・`begin`・`end`・`lower_bound`・`upper_bound`・`erase(it)` は0.1.9 から（[ADR-038](adr/ADR-038-iterators.md)） | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | `priority_queue`・`set` の比べ方に、関数へのポインタ・フィールドのある比べ方の型を使うことと、比べ方のオブジェクトを渡して作ること（`operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型は使える。[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 までは `Unsupported`。ラムダ式の比べ方 `decltype(cmp)` を `pq(cmp)` で作ることは 0.1.8 から使える。[ADR-037](adr/ADR-037-lambda-comparators.md)） | Unsupported |
 | `map<int, int, greater<int>> m;` | C++ | 比べ方の型を書いた `map<K, V, Cmp>`（`greater<K>` も。0.1.14 までは `wrong number of template arguments` の誤った `CompileError`）。`map` のキーは数・文字列・`pair`・`operator<` を書いた構造体が使える（`pair`・構造体のキーは 0.1.15 から。[ADR-044](adr/ADR-044-map-struct-keys.md)） | Unsupported |
@@ -373,7 +373,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | スマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`<memory>`。`make_unique`・`make_shared`・`get`・`reset`・`release`・`use_count`・`lock`・`expired`）と `std::move` が使える（[ADR-046](adr/ADR-046-smart-pointers.md)。0.1.16 までは `Unsupported`）。値はふつうのポインタ（`{"type": "pointer"}` の形）で、指す HEAP の箱の `label` に `make_unique`・`make_shared` と `(use_count N)` が付く。自動の解放（スコープの終わり・代入・`reset`・`vector` の要素・クラスのフィールド）は本物と同じ時点・同じ順で、デストラクタの呼び出しもトレースに現れる。空のスマートポインタの参照・同じポインタを 2 つに持たせる・スマートポインタが持つ領域の `delete` などは `UndefinedBehavior`、`unique_ptr` を写すなどは g++ と同じ文面の `CompileError`。`shared_ptr` の循環は解放し忘れとして知らせる。`unique_ptr<T[]>`・デリーター・`swap`・`map` などの要素のスマートポインタ・クラスのオブジェクトの `move` は `Unsupported`。`string`・`vector` などを指すポインタの `p->size()` と `new string("ab")` を、誤った `CompileError` にしなくなった。デストラクタを書いたクラスを `vector`・`deque`・`queue`・`stack` に入れると、要素のデストラクタを本物と同じ時点・同じ順に呼ぶ（[ADR-047](adr/ADR-047-container-element-destructors.md)。0.1.16 までは呼ばなかった）。`vector<C> v(n)`・`v.resize(n)` は要素ごとに引数のないコンストラクタを呼び（0.1.16 までは呼ばなかった）、`for (C x : v)` の `x` は回ごとに壊す。デストラクタを書いたクラスを `map` の値にするのは `Unsupported` |
+| 0.1.17 | 2026-12-14 | スマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`<memory>`。`make_unique`・`make_shared`・`get`・`reset`・`release`・`use_count`・`lock`・`expired`）と `std::move` が使える（[ADR-046](adr/ADR-046-smart-pointers.md)。0.1.16 までは `Unsupported`）。値はふつうのポインタ（`{"type": "pointer"}` の形）で、指す HEAP の箱の `label` に `make_unique`・`make_shared` と `(use_count N)` が付く。自動の解放（スコープの終わり・代入・`reset`・`vector` の要素・クラスのフィールド）は本物と同じ時点・同じ順で、デストラクタの呼び出しもトレースに現れる。空のスマートポインタの参照・同じポインタを 2 つに持たせる・スマートポインタが持つ領域の `delete` などは `UndefinedBehavior`、`unique_ptr` を写すなどは g++ と同じ文面の `CompileError`。`shared_ptr` の循環は解放し忘れとして知らせる。`unique_ptr<T[]>`・デリーター・`swap`・`map` などの要素のスマートポインタ・クラスのオブジェクトの `move` は `Unsupported`。`string`・`vector` などを指すポインタの `p->size()` と `new string("ab")` を、誤った `CompileError` にしなくなった。デストラクタを書いたクラスを `vector`・`deque`・`queue`・`stack` に入れると、要素のデストラクタを本物と同じ時点・同じ順に呼ぶ（[ADR-047](adr/ADR-047-container-element-destructors.md)。0.1.16 までは呼ばなかった）。`vector<C> v(n)`・`v.resize(n)` は要素ごとに引数のないコンストラクタを呼び（0.1.16 までは呼ばなかった）、`for (C x : v)` の `x` は回ごとに壊す。デストラクタを書いたクラスを `map` の値にするのは `Unsupported` |
 | 0.1.16 | 2026-12-14 | 関数を渡すアルゴリズム `find_if`・`find_if_not`・`count_if`・`all_of`・`any_of`・`none_of`・`for_each`・`transform`・`remove_if` と、`fill`・`copy`・`remove`・`unique`、`<numeric>` の `accumulate`・`iota`・`gcd`・`lcm` が使える（[ADR-045](adr/ADR-045-algorithms-with-functions.md)。0.1.15 までは `Unsupported`）。渡したラムダ式・関数・関数オブジェクトは libstdc++ と同じ順・同じ回数に呼ぶ（トレースにも同じ呼び出しが現れる）。`remove`・`remove_if`・`unique` で動かした元の `string` は空になる（本物と同じ）。`accumulate` は最初の値の型で足す。重なる範囲の `copy`・`lcm` のあふれなどは `UndefinedBehavior`。名前の前の `::`（`::toupper`）を、誤った `SyntaxError` でなく `Unsupported` にした |
 | 0.1.15 | 2026-12-14 | `map` のキーに `pair` と、`operator<` を書いた構造体が使える（[ADR-044](adr/ADR-044-map-struct-keys.md)。0.1.14 までは `Unsupported`）。`pair` は `first`、等しければ `second` の順。構造体のキーは本物の `std::map` と同じ回数・同じ順に `operator<` を呼ぶ（トレースにも同じ回数の呼び出しが現れる）。`operator<` のない構造体のキーは、使う所で g++ と同じ `CompileError`。キーを `m[{1, 2}]` と `{ }` で書ける（0.1.14 までは `Unsupported`）。値の JSON は `map` と同じ形で、キーは `pair`・構造体の値。`map<K, V, Cmp>` は、誤った `CompileError` でなく `Unsupported` にした |
 | 0.1.14 | 2026-12-14 | `deque` が使える（[ADR-043](adr/ADR-043-deque.md)。0.1.13 までは `Unsupported`）。`push_front`・`pop_front`・`emplace_front` のほかは `vector` と同じ。先頭に足しても、前に取った参照・ポインタは同じ要素を指したまま（本物と同じ）。使えなくなったイテレーター・消した要素を指す参照は `UndefinedBehavior`（`-D_GLIBCXX_DEBUG` と同じ所で止める）。値の JSON は `vector` と同じ形で、`class` は `deque<int>` など。`vector<int> w(v.begin(), v.end())`（イテレーターの範囲から作る）を、誤った `CompileError` でなく動くようにした。`v == w`（`vector` どうしの比べる演算）を、誤った `CompileError` でなく `Unsupported` にした |
