@@ -1,4 +1,7 @@
 // スレッドの段階 3（ADR-048 の追記）：条件変数で受け渡す（生産者と消費者。配列の輪の待ち行列）
+// 和は消費者の変数で足し、pthread_join の戻り値で返す（main の変数をほかのスレッドが書くと、gdb で main が止まったときに
+// 見える途中の値が本物の動く順で変わる）
+#include <stdint.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <pthread.h>
@@ -33,7 +36,8 @@ void *producer(void *arg) {
 }
 
 void *consumer(void *arg) {
-    int *sum = arg;
+    (void)arg;
+    int sum = 0;
     for (;;) {
         pthread_mutex_lock(&m);
         while (len == 0 && !done) {
@@ -49,18 +53,19 @@ void *consumer(void *arg) {
         pthread_cond_signal(&not_full);
         pthread_mutex_unlock(&m);
         printf("got %d\n", x);
-        *sum += x;
+        sum += x;
     }
-    return NULL;
+    return (void *)(intptr_t)sum;
 }
 
 int main(void) {
-    int sum = 0;
     pthread_t p, c;
-    pthread_create(&c, NULL, consumer, &sum);
+    pthread_create(&c, NULL, consumer, NULL);
     pthread_create(&p, NULL, producer, NULL);
     pthread_join(p, NULL);
-    pthread_join(c, NULL);
+    void *r;
+    pthread_join(c, &r);
+    int sum = (int)(intptr_t)r;
     printf("sum = %d\n", sum);
     pthread_mutex_destroy(&m);
     pthread_cond_destroy(&not_empty);
