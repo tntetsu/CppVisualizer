@@ -140,6 +140,16 @@ const cppCases = [
   // multiset（ADR-042）：同じ値が並んでも、消した要素のイテレーターだけが使えなくなる
   ['erase(it) で消した multiset の要素のイテレーター（ADR-042）', cpp('    multiset<int> s = {2, 2, 2};\n    auto it = next(s.begin());\n    s.erase(it);\n    cout << *it << endl;', '#include <set>\n#include <iterator>'), 'dangling', 10, /erase/],
   ['erase(x) で同じ値をすべて消した multiset のイテレーター（ADR-042）', cpp('    multiset<int> s = {1, 2, 2};\n    auto it = prev(s.end());\n    s.erase(2);\n    cout << *it << endl;', '#include <set>\n#include <iterator>'), 'dangling', 10, /erase/],
+  // vector が領域を取り直す前に取った、要素へのポインタ・参照（ADR-050。AddressSanitizer の heap-use-after-free と同じ所）
+  ['push_back のあとの参照を読む（ADR-050）', cpp('    vector<int> v = {1, 2, 3};\n    int &r = v[0];\n    v.push_back(4);\n    cout << r << endl;', '#include <vector>'), 'use-after-free', 9, /読もう.*push_back で vector の領域を取り直した/],
+  ['push_back のあとの参照に書く（ADR-050）', cpp('    vector<int> v = {1, 2, 3};\n    int &r = v[0];\n    v.push_back(4);\n    r = 99;', '#include <vector>'), 'use-after-free', 9, /書き換えよう/],
+  ['push_back のあとの p + 1（ADR-050）', cpp('    vector<int> v = {1, 2, 3};\n    int *p = &v[0];\n    v.push_back(4);\n    int *q = p + 1;\n    cout << *q << endl;', '#include <vector>'), 'use-after-free', 10, /push_back/],
+  ['resize のあとの front の参照（ADR-050）', cpp('    vector<int> v = {1, 2, 3};\n    int &r = v.front();\n    v.resize(9);\n    cout << r << endl;', '#include <vector>'), 'use-after-free', 9, /resize/],
+  ['reserve のあとの参照（ADR-050）', cpp('    vector<int> v = {1, 2, 3};\n    int &r = v[0];\n    v.reserve(9);\n    cout << r << endl;', '#include <vector>'), 'use-after-free', 9, /reserve/],
+  ['引数の参照の要素を、関数の中で取り直す（ADR-050）', cpp('    f(v[0]);', '#include <vector>\nvector<int> v = {1};\nvoid f(int &x) {\n    v.push_back(2);\n    x = 5;\n}'), 'use-after-free', 8, /push_back/],
+  ['構造体の要素の p->get()（ADR-050）', cpp('    vector<P> v = {{1}};\n    P *p = &v[0];\n    v.push_back({2});\n    cout << p->get() << endl;', '#include <vector>\nstruct P {\n    int x;\n    int get() { return x; }\n};'), 'use-after-free', 7, /push_back/],
+  ['参照でキャプチャした要素（ADR-050）', cpp('    vector<int> v = {1};\n    int &r = v[0];\n    auto f = [&r]() { return r; };\n    v.push_back(2);\n    cout << f() << endl;', '#include <vector>'), 'use-after-free', 8, /push_back/],
+  ['swap の前に取った参照は「まだ」（ADR-050）', cpp('    vector<int> v = {1}, w = {4, 5, 6};\n    int &r = v[0];\n    swap(v, w);\n    cout << r << endl;', '#include <vector>'), 'unsupported', 9, /swap の前に取った/],
   // deque（ADR-043）：要素を足すとすべてのイテレーターが、先頭・後ろを消すと消した要素のイテレーターと参照が使えなくなる
   ['push_back したあとの deque のイテレーター（ADR-043）', cpp('    deque<int> d = {1};\n    auto it = d.begin();\n    d.push_back(2);\n    cout << *it << endl;', '#include <deque>'), 'dangling', 9, /push_back/],
   ['push_front したあとの deque のイテレーター（ADR-043）', cpp('    deque<int> d = {1};\n    auto it = d.begin();\n    d.push_front(0);\n    cout << *it << endl;', '#include <deque>'), 'dangling', 9, /push_front/],

@@ -2613,3 +2613,62 @@ test("ADR-049 例 4：goto nowhere; は gcc と同じ label 'nowhere' used but n
   assert.equal(e.gcc, "label 'nowhere' used but not defined");
   assert.equal(e.line, 2);
 });
+
+// ── ADR-050：vector が領域を取り直したあとの、古いイテレーター・ポインタ・参照 ──
+/** 名前 name の変数の、メモリのビューの文字と矢印の先の変化（同じものが続く間は 1 つ。値を入れる前の ? は除く） */
+const shownOver = (src, name) => {
+  const out = [];
+  for (const ev of new CDebugger(src, { lang: 'cpp' }).trace) {
+    const x = ev.frameEnvs?.at(-1)?.[name];
+    if (x === undefined || vm.literal(x) === '?') continue;
+    const p = vm.pointer(x);
+    const s = `${vm.kind(x) === 'number' ? 'value' : vm.literal(x)} ${p ? `arrow ${p.key}` : 'none'}`;
+    if (out.at(-1) !== s) out.push(s);
+  }
+  return out;
+};
+
+test('ADR-050 例 1：push_back で領域を取り直すと、イテレーターは →v[0] と矢印から (invalid) で矢印なしに変わり、取り直すと矢印に戻る（前の時点の図は変わらない）', () => {
+  const src = iterMain('    vector<int> v = {1, 2, 3};\n    auto it = v.begin();\n    v.push_back(4);\n    it = v.begin();\n    cout << *it << endl;');
+  assert.deepEqual(shownOver(src, 'it'), ['→v[0] arrow 0', '(invalid) none', '→v[0] arrow 0']);
+  // 配列のビューの添字の印も同じ
+  const marks = new CDebugger(src, { lang: 'cpp' }).trace.map(ev => ev.frameEnvs?.at(-1)?.it).filter(x => x && vm.literal(x) === '(invalid)');
+  assert.ok(marks.length > 0);
+  assert.ok(marks.every(x => vm.arrayView(x) === null));
+  // 取り直さずに要素が動いたとき（erase より後ろの位置）も同じ
+  assert.deepEqual(shownOver(iterMain('    vector<int> v = {1, 2, 3};\n    auto it = v.begin() + 1;\n    v.erase(v.begin());\n    int done = 1;'), 'it'), ['→v[1] arrow 1', '(invalid) none']);
+  // map・set の消した要素・再ハッシュも同じ書き方。swap の前に取ったもの（本物では使える）は (invalid) と書かない
+  assert.deepEqual(shownOver(iterMain('    set<int> s = {4, 8};\n    auto it = s.begin();\n    s.erase(4);\n    int done = 1;'), 'it'), ['→s{4} arrow 0', '(invalid) none']);
+  assert.deepEqual(shownOver('#include <unordered_set>\nusing namespace std;\nint main() {\n    unordered_set<int> s = {4};\n    s.reserve(20);\n    auto it = s.begin();\n    s.reserve(100);\n    int done = 1;\n    return 0;\n}\n', 'it'), ['→s{4} arrow 0', '(invalid) none']);
+  assert.deepEqual(shownOver(iterMain('    vector<int> v = {1}, w = {2};\n    auto it = v.begin();\n    swap(v, w);\n    int done = 1;'), 'it'), ['→v[0] arrow 0', 'v.? none']);
+  assert.deepEqual(shownOver(iterMain('    set<int> v = {1}, w = {2};\n    auto it = v.begin();\n    swap(v, w);\n    int done = 1;'), 'it'), ['→v{1} arrow 0', 'v.? none']);
+});
+
+test('ADR-050 例 2：要素への参照・ポインタも、領域を取り直すと (invalid) で矢印なしになり、使うと止まる', () => {
+  const body = '    vector<int> v = {1, 2, 3};\n    int &r = v[0];\n    int *p = &v[1];\n    v.push_back(4);\n';
+  assert.deepEqual(shownOver(iterMain(`${body}    int done = 1;`), 'p'), ['&v[1] arrow 1', '(invalid) none']);
+  assert.deepEqual(shownOver(iterMain(`${body}    int done = 1;`), 'r'), ['value arrow 0', '(invalid) none']);
+  assert.deepEqual(shownOver(iterMain('    vector<int> v = {1}, w = {2};\n    int *p = &v[0];\n    swap(v, w);\n    int done = 1;'), 'p'), ['&v[0] arrow 0', '&v.? none']);
+  for (const [use, verb, en] of [['cout << r << endl;', '読もう', 'READ'], ['r = 99;', '書き換えよう', 'WRITE'], ['cout << *p << endl;', '読もう', 'READ']]) {
+    const e = cppError(iterMain(`${body}    ${use}`));
+    assert.equal(e.cause.kind, 'use-after-free', use);
+    assert.match(e.message, new RegExp(`使えなくなったポインタ・参照で、vector の要素を${verb}としました`), use);
+    assert.equal(e.cause.english, `heap-use-after-free: ${en} of freed memory`, use);
+  }
+});
+
+test('ADR-050 例 3：reserve で足りていれば、push_back のあとも参照・ポインタ・イテレーターの矢印は残り、そのまま使える', () => {
+  const src = iterMain('    vector<int> v = {1, 2, 3};\n    v.reserve(10);\n    int &r = v[0];\n    int *p = &v[1];\n    auto it = v.begin() + 2;\n    v.push_back(4);\n    cout << r << *p << *it << endl;');
+  assert.equal(cppOut(src), '123\n');
+  assert.deepEqual(shownOver(src, 'r'), ['value arrow 0']);
+  assert.deepEqual(shownOver(src, 'p'), ['&v[1] arrow 1']);
+  assert.deepEqual(shownOver(src, 'it'), ['→v[2] arrow 2']);
+});
+
+test('ADR-050 例 4：代入の右辺の中で push_back しても、左辺の memo[n]・v[0].x・クラスの代入は止まらない（C++17 は右辺が先）', () => {
+  const top = '#include <iostream>\n#include <vector>\nusing namespace std;\n';
+  assert.equal(cppOut(`${top}vector<int> memo;\nint f(int n) {\n    while ((int)memo.size() <= n) memo.push_back(0);\n    if (n < 2) return n;\n    memo[n] = f(n - 1) + f(n - 2);\n    return memo[n];\n}\nint g() { memo.push_back(1); memo.reserve(memo.capacity() + 1); return 7; }\nint main() {\n    cout << f(9) << endl;\n    memo[0] += g();\n    cout << memo[0] << endl;\n    return 0;\n}\n`), '34\n7\n');
+  assert.equal(cppOut(`${top}struct Q {\n    int x;\n    Q(int a) : x(a) {}\n    Q &operator=(const Q &o) { x = o.x; return *this; }\n};\nvector<Q> v;\nint k() { v.push_back(Q(2)); return 8; }\nQ q() { v.push_back(Q(3)); v.push_back(Q(4)); return Q(9); }\nint main() {\n    v.push_back(Q(1));\n    v[0].x = k();\n    cout << v[0].x << endl;\n    v[0] = q();\n    cout << v[0].x << endl;\n    return 0;\n}\n`), '8\n9\n');
+  // 参照を通す左辺は、右辺のあとも古い領域を指す
+  assert.equal(cppError(`${top}vector<int> v = {1};\nint g() { v.push_back(2); return 7; }\nint main() {\n    int &r = v[0];\n    r = g();\n    return 0;\n}\n`).cause.kind, 'use-after-free');
+});

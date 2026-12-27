@@ -25,7 +25,7 @@ C++ では、`for (auto it = v.begin(); it != v.end(); ++it)`・`auto it = m.fin
    - `<algorithm>`：`find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`（範囲は `vector`・`string` のイテレーターか配列のポインタ）。`sort`・`reverse` は、イテレーターの途中からの範囲（`sort(v.begin() + 1, v.end())`）と `string` の範囲も並べる
    - `<iterator>`：`distance`・`next`・`prev`・`advance`
    - 範囲から作る `set`・`priority_queue`（ADR-034）は、どの `vector` のイテレーターの範囲からでも作れる
-3. **見せ方**（メモリのビュー）：`vector` のイテレーターはポインタと同じく、指す要素へ矢印を引き、値の欄は `→v[1]`。`map` は `→m["b"]`、`set` は `→s{4}` と書き、指す要素へ矢印を引く。`end()` は矢印を引かず `v.end()`。`string` は名前のない 1 つの値なので、中身で `→"abc"[1]`・`"abc".end()` と書く（矢印は引かない）。指していた要素を `erase` で消した `map`・`set` のイテレーターは `m.?`
+3. **見せ方**（メモリのビュー）：`vector` のイテレーターはポインタと同じく、指す要素へ矢印を引き、値の欄は `→v[1]`。`map` は `→m["b"]`、`set` は `→s{4}` と書き、指す要素へ矢印を引く。`end()` は矢印を引かず `v.end()`。`string` は名前のない 1 つの値なので、中身で `→"abc"[1]`・`"abc".end()` と書く（矢印は引かない）。指していた要素を `erase` で消した `map`・`set` のイテレーターは `m.?`（[ADR-050](ADR-050-stale-vector-pointers.md) で、使えなくなったイテレーターはすべて `(invalid)` に変え、`vector` の矢印も消すようにした）
 4. **未定義動作として止めるもの**（英語は、libstdc++ の検査版 `-D_GLIBCXX_DEBUG` と同じ文面）：
    - `end()` の位置のイテレーターの要素を使う（`*it`・`it->x`）、`end()` から先へ・`begin()` より前へ動かす、範囲の外へ動かす（`v.begin() + 5`）
    - 使えなくなったイテレーターを使う。`vector` は、領域を取り直す `push_back`・`insert`・`reserve`・`resize` のあとは全部、取り直さないときは変えた位置から後ろが使えなくなる（`erase`・`insert`・`pop_back` も同じ）。**容量は libstdc++ と同じ増え方**（足りなくなったら、今の数と足す数の大きいほうだけ増やす。`reserve` はその数）で決めるので、`reserve` したあとの `push_back` は前のイテレーターを壊さない。`map`・`set` は、指していた要素を `erase` で消したときだけ

@@ -7,7 +7,7 @@
  */
 import { T, ptr, func, isPointer, isFloating, isInteger, isWide, isCharType, typeName, sameType } from './types.js';
 import { noteHeapWrite } from './write-tracking.js';
-import { CChar, UNINIT, makePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate, scalarRange, rangesOverlap, repeatedByte } from './memory.js';
+import { CChar, UNINIT, makePtr, movePtr, makeStorage, readCString, decodeBytes, ptrAddr, isPtr, isVarRef, copyAggregate, scalarRange, rangesOverlap, repeatedByte } from './memory.js';
 import { CRuntimeError, ExitSignal } from './errors.js';
 import { formatFloat, pad } from './format.js';
 import { formatIssue } from './format-spec.js';
@@ -334,7 +334,7 @@ function scanfImpl(fmtCodes, ptrs, types, ctx) {
 // ── 文字列の関数 ───────────────────────────────────────────────────────────────
 
 function writeBytes(ctx, p, codes) {
-  codes.forEach((b, k) => ctx.store(makePtr(p.base, p.offset + k, T.char), T.char, new CChar((b << 24) >> 24)));
+  codes.forEach((b, k) => ctx.store(movePtr(p, k, T.char), T.char, new CChar((b << 24) >> 24)));
 }
 
 const signedByte = (b) => (b << 24) >> 24;

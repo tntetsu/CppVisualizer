@@ -10,9 +10,9 @@
  * - toJSON・repr は利用者のコードを呼ばない
  * - 画面の言語プロファイル（src/lang/）は読み込まない（BigInt.prototype を書き換えるため。ADR-028 決定 8）
  */
-import { CChar, UNINIT, isPtr, isCppString, isCppMap, decodeBytes, pointee } from '../engine/memory.js';
+import { CChar, UNINIT, isPtr, isCppString, isCppMap, decodeBytes, pointee, staleRegion } from '../engine/memory.js';
 import { typeName as engineTypeName, ptr, VA_SLOT } from '../engine/types.js';
-import { charLiteral, pointerText } from '../engine/show.js';
+import { charLiteral, pointerText, INVALID } from '../engine/show.js';
 import { iterInfo } from '../engine/iterators.js';
 
 const isBox = (v) => (Array.isArray(v) && !!v.__c) || v?.__type__ === 'CStruct' || isCppMap(v);
@@ -29,11 +29,12 @@ const className = (t) => t.tag ?? t.alias ?? engineTypeName(t);
 /** イテレーターの型の名前（vector<int>::iterator。値からは const_iterator と区別できないので、いつも iterator。ADR-038） */
 const iterClass = (it) => `${isCppString(it.cont) ? 'string' : engineTypeName(it.cont.__c.ctype)}::iterator`;
 
-/** イテレーターの C++ の書き方（画面と同じ：→v[1]・→m["b"]・→s{4}・v.end()・消した要素を指すときは v.?。ADR-038） */
+/** イテレーターの C++ の書き方（画面と同じ：→v[1]・→m["b"]・→s{4}・v.end()・使えなくなったら (invalid)。ADR-038・ADR-050） */
 function iterRepr(it, v, show) {
   const name = isCppString(it.cont) ? show(it.cont) : it.cont.__c?.name ?? '';
   if (it.end) return `${name}.end()`;
-  if (it.erased) return `${name}.?`;
+  if (it.invalid) return INVALID;
+  if (it.moved) return `${name}.?`;
   if (!it.node) return `→${name}[${it.index}]`;
   return isCppMap(it.cont) ? `→${name}[${show(v.item.fields.first)}]` : `→${name}{${show(v.cont[it.index])}}`;
 }
@@ -63,8 +64,8 @@ export function createEncoder() {
       return c >= 32 && c < 127 ? { type: 'char', code: v.code, value: String.fromCharCode(c) } : { type: 'char', code: v.code };
     }
     if (isCppString(v)) return { type: 'string', value: decodeBytes(v.bytes) };
-    const it = iterInfo(v);   // イテレーター（ADR-038）：指すコンテナ（target）と位置（index。end() は要素の数、消した要素を指すときは null）
-    if (it) return { type: 'iterator', class: iterClass(it), target: encode(it.cont), index: it.index, ...(it.erased ? { erased: true } : {}) };
+    const it = iterInfo(v);   // イテレーター（ADR-038）：指すコンテナ（target）と位置（index。end() は要素の数、使えなくなったら null）
+    if (it) return { type: 'iterator', class: iterClass(it), target: encode(it.cont), index: it.index, ...(it.erased ? { erased: true } : {}), ...(it.invalid ? { invalid: true } : {}) };
     if (isPtr(v)) return pointer(v, 'pointer', v.to);
     switch (kindOf(v)) {
       case 'CRef': return isPtr(v.ptr) ? pointer(v.ptr, 'reference', v.to) : encode(v.value);
@@ -128,7 +129,9 @@ export function createEncoder() {
       return out;
     }
     const base = p.base;
-    const out = { type, to: toName, target: encode(base), offset: p.offset, path: t.outside ? null : t.path };
+    const stale = staleRegion(p);   // vector が領域を取り直す前に取ったもの（ADR-050）
+    const out = { type, to: toName, target: encode(base), offset: p.offset, path: t.outside || stale ? null : t.path };
+    if (stale && !stale.swap) out.invalid = true;
     if (typeof base?.__c?.addr === 'number') out.address = hex(base.__c.addr + p.offset);
     return out;
   };
@@ -165,7 +168,7 @@ export function reprOf(value, language) {
     if (it) return iterRepr(it, v, show);
     if (isPtr(v)) return pointerText(v);
     switch (kindOf(v)) {
-      case 'CRef': return show(v.value);
+      case 'CRef': return staleRegion(v.ptr) ? pointerText(v.ptr) : show(v.value);
       case 'CFnPtr': case 'JSFunction': case 'CClosure': case 'CStream': case 'CManip': return v.name;
       case 'CppException': return `${exceptionClass(v.__c?.ctype)}(${JSON.stringify(decodeBytes(v.msg ?? []))})`;
       case 'CThread': return /^thread /.test(v.state) ? v.state : `(${v.state})`;   // 画面と同じ（ADR-048）

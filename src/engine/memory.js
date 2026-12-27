@@ -13,7 +13,7 @@
  * | short・int・unsigned int | JS の number |
  * | long・unsigned long・long long | BigInt |
  * | float・double | JS の number（float は Math.fround で丸める） |
- * | ポインタ | CPtr { __type__: 'CPtr', base, offset, to }。ヌルポインタは null |
+ * | ポインタ | CPtr { __type__: 'CPtr', base, offset, to }。ヌルポインタは null。vector の要素を指すものは region も持つ（ADR-050） |
  * | 配列 | JS の配列（__c に型・番号・置き場所） |
  * | 構造体 | { __type__: 'CStruct', __c, fields } |
  * | まだ値を入れていない | UNINIT |
@@ -255,7 +255,62 @@ export function assignAggregate(dst, src) {
 // ── ポインタ ───────────────────────────────────────────────────────────────────
 
 export function makePtr(base, offset, to) {
-  return { __type__: 'CPtr', base, offset, to };
+  const p = { __type__: 'CPtr', base, offset, to };
+  const n = regionCount(base);
+  if (n) p.region = n;
+  return p;
+}
+
+/**
+ * ポインタ p から作るポインタ（p + 1・p->x・参照の結び付け・型の変換）。delta はバイト。vector の要素を指すポインタは、
+ * p を取ったときの領域の番号を引き継ぐ（makePtr で作り直すと、古いポインタが使えるように見えてしまう。ADR-050）
+ */
+export function movePtr(p, delta, to) {
+  const q = { __type__: 'CPtr', base: p.base, offset: p.offset + delta, to };
+  if (p.region) q.region = p.region;
+  return q;
+}
+
+// ── vector の領域の番号（ADR-050） ──────────────────────────────────────────
+
+/**
+ * vector が領域を取り直した回数（ADR-050）。要素を指すポインタ・参照は、取ったときの回数を region に持つ（0 なら書かない）。
+ * 出来事は __c.regions に順に残す（{ why } は取り直した操作、{ swap } は swap）。記録の写しは、その時点の数を regionCount に持つ
+ * （regions の並びは写しどうしで共有しているので、あとの出来事まで入っている）
+ */
+export function regionCount(base) {
+  const c = base?.__c;
+  return c ? c.regionCount ?? c.regions?.length ?? 0 : 0;
+}
+
+/** vector が領域を取り直した（iterators.js の vecChange・vecReserve） */
+export function noteRegion(c, event) {
+  (c.regions ?? (c.regions = [])).push(event);
+}
+
+/** ポインタが vector の要素を指し、取ったあとに領域が取り直されていれば、その最初の出来事。使えるなら null（vector 全体を指すものは使える） */
+export function staleRegion(p) {
+  if (!isPtr(p) || !Array.isArray(p.base) || p.base.__c?.ctype?.kind !== 'vector') return null;
+  const at = p.region ?? 0;
+  if (at === regionCount(p.base) || (p.offset === 0 && sameType(p.base.__c.ctype, p.to))) return null;
+  return p.base.__c.regions[at];
+}
+
+/** 式 v[i]・v.back().x の場所を求めたあとに右辺を評価した：本物（C++17）は右辺が先なので、いまの領域の場所にする（ADR-050） */
+export function refreshRegion(p) {
+  return regionCount(p.base) === (p.region ?? 0) ? p : makePtr(p.base, p.offset, p.to);
+}
+
+/** 領域を取り直す前の要素を、ポインタ・参照で使おうとした */
+function checkRegion(p, loc, writing) {
+  const h = staleRegion(p);
+  if (!h) return;
+  if (h.swap) {
+    throw new CRuntimeError('unsupported', 'swap の前に取った、vector の要素を指すポインタ・参照を、swap のあとに使うことは、まだ対応していません（swap のあとで取り直します）', loc,
+      'using a pointer or reference to a vector element taken before swap is not supported yet');
+  }
+  throw new CRuntimeError('use-after-free', `使えなくなったポインタ・参照で、vector の要素を${writing ? '書き換えよう' : '読もう'}としました（${h.why} で vector の領域を取り直したので、その前に取った要素へのポインタ・参照は、解放された古い領域を指しています。もう一度 &v[0] などで取り直します）`, loc,
+    `heap-use-after-free: ${writing ? 'WRITE' : 'READ'} of freed memory`);
 }
 
 /** 変数を指す箱（&x の x）。scope.refs に 1 つだけ作る（同じ変数を指すポインタは同じ箱を指す） */
@@ -349,6 +404,7 @@ export function locate(p, want, loc, { writing = false } = {}) {
   const base = p.base;
   if (isCppString(base)) return stringElement(base, p.offset, loc, writing);
   checkAlive(base, loc, writing);
+  checkRegion(p, loc, writing);
   if (isCppMap(base)) {   // m[k]・範囲 for の要素（ADR-009 の追記 5c）：要素（pair）の並びの中
     const pt = base.__c.ctype.pair;
     if (p.offset === 0 && compatible(base.__c.ctype, want)) return { get: () => base, set: (v) => assignAggregate(base, v), type: base.__c.ctype, where: base.__c.name ?? '' };
@@ -441,7 +497,7 @@ function outOfRange(block, off, want, loc, writing, info = null) {
 export function readCString(p, loc) {
   const codes = [];
   for (let i = 0; ; i++) {
-    const lv = locate(i === 0 ? p : makePtr(p.base, p.offset + i, T.char), T.char, loc);
+    const lv = locate(i === 0 ? p : movePtr(p, i, T.char), T.char, loc);
     const v = lv.get();
     if (v === UNINIT) {
       throw new CRuntimeError('uninit', '文字列の中に、値を入れていない文字があります（文字列の終わりの \\0 がないかもしれません）', loc,
@@ -544,6 +600,7 @@ export function scalarRange(p, n, loc, { writing, fn }) {
   if (p === null || p === UNINIT) locate(p, T.uchar, loc, { writing });
   const base = p.base;
   checkAlive(base, loc, writing);
+  checkRegion(p, loc, writing);
   const type = isVarRef(base) ? base.ctype : base.__c.ctype;
   const what = isVarRef(base) ? `変数 ${base.name}` : base.__c.region === 'heap' ? 'malloc で確保した領域' : base.__c.region === 'rodata' ? '文字列リテラル' : `${isStruct(type) ? '構造体' : '配列'} ${base.__c.name ?? ''}`.trim();
   if (p.offset < 0 || p.offset + n > type.size) {

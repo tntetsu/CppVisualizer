@@ -12,12 +12,13 @@ import {
   isPair, userOrdered, isIter, isRandomIter, isAtomic, atomicType, isSyncType, isThreadType, isMutexType, isLockType, isDuration,
 } from './types.js';
 import { elemPtr as elemPtrOf, dqLo, dqShift, dqInvalidate, makeIter, iterMove, iterDistance, iterIndex, compareIters, derefIter, checkIter, vecChange, vecReserve, vecCapacity, isNodeIter, nodePlace, nodeStep, nodeEqual, makeNodeIter, nodeIndex, ensureIds, spliceIds, cloneIds } from './iterators.js';
-import { htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
+import { htRehashes, htInsertIndex, htRehash, htBucketCount, htPrepareAssign } from './hashtable.js';
 import { newTree, attachTree, attachComparator, leftmost, rightmost, prev, next, inorder, insertAndRebalance, eraseAndRebalance } from './rbtree.js';
 import {
   UNINIT, CChar, Allocator, makeStorage, zeroOf, copyAggregate, assignAggregate, makePtr, varRef, locate, isPtr, isContainer,
   ptrAddr, INT_BLOCK, isIntPtr, decodeBytes, isVarRef, CppString, isCppString, readCString, isCppMap, copyMap, copyValue, scalarRange, makeMutex,
   makeCondVar, newSharedState, makeFutureLike, refreshState, detachState,
+  movePtr, noteRegion, refreshRegion,
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay, ownsSmart, ownsDtor, classDtor } from './check.js';
@@ -33,6 +34,19 @@ import { pointerText } from './show.js';
 // （台帳 XR-030。tests/ui-deep-recursion.test.js が上限の深さで画面を確かめる）
 export const MAX_CALL_DEPTH = 3000;
 
+/**
+ * 箱の情報（__c）の写し。使えなくなったイテレーター・ポインタを、その時点の図でも見分けられるように、出来事の並び（写しどうしで
+ * 共有する）のその時点の数を持たせる（ADR-050）
+ */
+function cloneMeta(val) {
+  const c = { ...val.__c };
+  if (c.hist) c.histCount = c.hist.length;
+  if (c.regions) c.regionCount = c.regions.length;
+  const re = htRehashes(val);
+  if (re) c.rehashCount = re;
+  return c;
+}
+
 /** スナップショット用のクローン：配列の箱の情報（__c）を保つ */
 function cCloneHook(val, clone, seen) {
   // std::string（ADR-009 の追記 5a）：その時点の中身。同じ string を指す値（set<string> のイテレーターの要素。ADR-038）は同じ写しに
@@ -40,7 +54,7 @@ function cCloneHook(val, clone, seen) {
   // multiset の要素を見分ける印（ADR-042）：同じ印は同じ写しに（イテレーターの item と、並びの印の写しが同じ物になるように）
   if (val?.__type__ === 'CNodeId') { const c = { __type__: 'CNodeId' }; seen.set(val, c); return c; }
   if (isCppMap(val)) {   // std::map：要素（pair）を写す。同じ map を指す値は同じ写しに
-    const c = { __type__: 'CppMap', __c: { ...val.__c }, items: [] };
+    const c = { __type__: 'CppMap', __c: cloneMeta(val), items: [] };
     seen.set(val, c);
     c.items = val.items.map(p => clone(p));
     return c;
@@ -56,7 +70,7 @@ function cCloneHook(val, clone, seen) {
     const c = [];
     seen.set(val, c);
     for (const x of val) c.push(clone(x));
-    c.__c = { ...val.__c };
+    c.__c = cloneMeta(val);
     cloneIds(val, c, clone);   // multiset のイテレーターが要素を見分ける印（ADR-042）
     return c;
   }
@@ -72,11 +86,13 @@ export const cloneValue = createCloner(cCloneHook);
 function swapMark(v) {
   const c = v?.__c;
   if (!c || !(Array.isArray(v) || isCppMap(v))) return () => {};
-  const n = c.hist?.length ?? 0;
+  const n = c.hist?.length ?? 0, r = c.regions?.length ?? 0;
   return () => {
     const hist = c.hist ?? (c.hist = []);
     hist.length = Math.min(hist.length, n);
     hist.push({ swap: true });
+    if (c.regions) c.regions.length = r;
+    noteRegion(c, { swap: true });   // 要素を指すポインタ・参照も同じ（ADR-050）
     c.swaps = (c.swaps ?? 0) + 1;
   };
 }
@@ -523,7 +539,7 @@ function* cAtomicCall(node, env, rt, d, cd) {
   const v = va ? convert((yield rv(va, env, rt, d, cd)), decay(va.ctype), at.of, va.loc) : undefined;
   if (p === null || p === UNINIT) locate(p, at.of, node.loc);   // ヌル・値を入れていないポインタ：同じ説明で止める
   const loc = node.loc;
-  const pp = isAtomic(to) ? p : makePtr(p.base, p.offset, to);
+  const pp = isAtomic(to) ? p : movePtr(p, 0, to);
   // ふつうの int を指すポインタ（gcc の総称の関数と同じく使える）：ひとまとまりの操作なので、ふつうの読み書きとして数えない
   const watch = raceWatch;
   if (!isAtomic(to)) raceWatch = null;
@@ -567,7 +583,7 @@ function* prepareTask(info, env, rt, d, cd) {
       const xp = yield addrOf(x, env, rt, d, cd);
       const to = isRef(p) ? p.to : decay(x.ctype);
       rt.recorder.exit(tok, locate(xp, to, x.loc).get());
-      const r = { __type__: 'CRef', ptr: makePtr(xp.base, xp.offset, to), to };
+      const r = { __type__: 'CRef', ptr: movePtr(xp, 0, to), to };
       vals.push(isRef(p) ? r : convert(load(r.ptr, to, a.loc), to, p, a.loc));
       continue;
     }
@@ -616,7 +632,7 @@ function* syncDecl(decl, env, rt, d, cd, fill) {
         const mv = locate(mp, T.mutex, mx.loc).get();
         rt.recorder.exit(tok, mv);
         mutexOf(mv, mx);
-        ptrs.push(makePtr(mp.base, mp.offset, T.mutex));
+        ptrs.push(movePtr(mp, 0, T.mutex));
         mvs.push(mv);
       }
       const defer = !t.scoped && a.length === 2;
@@ -896,7 +912,7 @@ export function convert(v, from, to, loc) {
   if (isPointer(to)) {
     if (v === null) return null;
     if (isFnValue(v)) return v;   // 関数へのポインタ
-    if (isPtr(v)) return v.to === to.to ? v : makePtr(v.base, v.offset, to.to);
+    if (isPtr(v)) return v.to === to.to ? v : movePtr(v, 0, to.to);
     if (numeric(v) == 0) return null;   // 0 はヌルポインタ（0n も）
     // (void *)(intptr_t)1（pthread の引数・戻り値に数を入れる書き方。ADR-048 段階 3）：指す先のない、数を持ったポインタ
     if (isInteger(from) && from.size === 8) return makePtr(INT_BLOCK, Number(BigInt.asUintN(64, BigInt(numeric(v)))), to.to);
@@ -1014,7 +1030,7 @@ function ptrAdd(p, n, loc) {
     throw new CRuntimeError('null', 'ヌルポインタ（NULL）に数を足しました', loc, 'applying non-zero offset to null pointer');
   }
   if (p === UNINIT) throw uninitError(null, loc);
-  return makePtr(p.base, p.offset + k * Math.max(p.to.size, 1), p.to);
+  return movePtr(p, k * Math.max(p.to.size, 1), p.to);
 }
 
 // ── 変数 ───────────────────────────────────────────────────────────────────────
@@ -1106,7 +1122,7 @@ function* rv(node, env, rt, d, cd) {
     const tok = rt.recorder.enter(node, env, d, cd);
     const p = yield addrOf(node, env, rt, d, cd);
     rt.recorder.exit(tok, locate(p, node.ctype, node.loc).get());
-    return makePtr(p.base, p.offset, node.ctype.of);
+    return movePtr(p, 0, node.ctype.of);
   }
   return yield evaluate(node, env, rt, d, cd);
 }
@@ -1127,6 +1143,23 @@ function store(p, type, v, loc) {
   else lv.set(v);
 }
 
+/**
+ * 代入の左辺が、vector の要素をその場で選ぶ式か（v[i]・v.back()・v[i].x）。C++17 では代入の右辺を先に評価するので、右辺の中で
+ * 領域を取り直しても（memo[n] = f(n - 1)）、左辺は新しい領域の要素になる。右辺のあとの場所にする関数を返す。参照・ポインタを通すもの（r・*p）は古い領域のまま（ADR-050）
+ */
+function placeAfterRight(node, p) {
+  while (node.type === 'MemberExpression' && !node.arrow && !node.vecIndex && !node.opCall && !node.iterArrow && !isPointer(decay(node.object.ctype))) node = node.object;
+  if (!(node.vecIndex || node.vectorMethod)) return (q) => q;
+  const v = p.base;
+  if (node.vectorMethod !== 'back' || !Array.isArray(v)) return refreshRegion;
+  // v.back() = f()：右辺で要素の数が変わったら、あとの末尾の要素（deque は先頭の動かない番号から数える）
+  const end = v.length + dqLo(v), es = Math.max(v.__c.ctype.of.size, 1);
+  return (q) => {
+    const k = v.length + dqLo(v) - end;
+    return refreshRegion(k ? movePtr(q, k * es, q.to) : q);
+  };
+}
+
 /** 左辺値の式の場所（ポインタ）。中の式（添字など）は評価して記録する */
 function* addrOf(node, env, rt, d, cd) {
   const ev = (n) => rv(n, env, rt, d, cd);
@@ -1143,7 +1176,7 @@ function* addrOf(node, env, rt, d, cd) {
     case 'Identifier': {
       if (node.thisField) {   // メンバー関数の中のフィールド（this->count）
         const tp = thisOf(env);
-        return makePtr(tp.base, tp.offset + node.thisField.offset, node.thisField.type);
+        return movePtr(tp, node.thisField.offset, node.thisField.type);
       }
       const s = scopeOf(node.name, env);
       if (!s) throw new CCompileError(`${node.name} が見つかりません`, node.loc, `'${node.name}' undeclared`);
@@ -1161,7 +1194,7 @@ function* addrOf(node, env, rt, d, cd) {
       if (node.operator === '*') {
         const p = yield ev(node.argument);
         if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);   // ヌル・未初期化のポインタの説明
-        return makePtr(p.base, p.offset, node.ctype);
+        return movePtr(p, 0, node.ctype);
       }
       break;
     case 'MemberExpression': {
@@ -1174,25 +1207,25 @@ function* addrOf(node, env, rt, d, cd) {
         let a = (yield ev(node.object)), i = (yield ev(node.property));
         if (node.stringIndex) return makePtr(a, Number(i), T.char);   // s[i]：文字列の中の文字（memory.js の stringElement）
         if (node.vecIndex) return elemPtrOf(a, Number(i), node.ctype);   // v[i]（memory.js の descend。deque は先頭の動かない番号から。ADR-043）
-        if (node.iterIndex) { const q = iterMove(a, Number(numeric(i)), node.loc, 'subscript'); return makePtr(q.base, q.offset, node.ctype); }   // it[n]（ADR-038）
+        if (node.iterIndex) { const q = iterMove(a, Number(numeric(i)), node.loc, 'subscript'); return movePtr(q, 0, node.ctype); }   // it[n]（ADR-038）
         if (node.swapped) [a, i] = [i, a];
         const p = ptrAdd(a, i, node.loc);
         if (p === null) locate(p, node.ctype, node.loc);
-        return makePtr(p.base, p.offset, node.ctype);
+        return movePtr(p, 0, node.ctype);
       }
       const f = node.field;
       if (node.iterArrow) {   // it->first・it->x（ADR-038）
         const p = iterPlace((yield ev(node.object)), decay(node.object.ctype), f.owner ?? decay(node.object.ctype).to, node.loc);
-        return makePtr(p.base, p.offset + f.offset, f.type);
+        return movePtr(p, f.offset, f.type);
       }
       if (node.arrow) {
         const p = yield ev(node.object);
         if (p === null || p === UNINIT) locate(p, node.ctype, node.loc);
-        return makePtr(p.base, p.offset + f.offset, f.type);
+        return movePtr(p, f.offset, f.type);
       }
       if (node.object.lvalue) {
         const p = yield addrOf(node.object, env, rt, d, cd);
-        return makePtr(p.base, p.offset + f.offset, f.type);
+        return movePtr(p, f.offset, f.type);
       }
       // 関数の戻り値の構造体のフィールド（f().x）：一時的な箱
       const v = yield ev(node.object);
@@ -1227,7 +1260,7 @@ function* addrOf(node, env, rt, d, cd) {
 function iterPlace(it, t, elemType, loc) {
   if (isNodeIter(it)) return nodePlace(it, t.to, loc);
   const p = derefIter(it, loc);
-  return makePtr(p.base, p.offset, elemType);
+  return movePtr(p, 0, elemType);
 }
 
 /** goto 名前;（ADR-049）：ラベルを持つブロックまで、break と同じく合図として返す */
@@ -1518,10 +1551,12 @@ function* _eval(node, env, rt, depth, callDepth) {
         atomicStore(p, at, nv, node.loc, rt);
         return nv;
       }
-      const p = yield addrOf(node.left, env, rt, d, callDepth);
+      let p = yield addrOf(node.left, env, rt, d, callDepth);
       const lt = node.left.ctype;
+      const later = placeAfterRight(node.left, p);
       if (node.operator === '=') {
         const v = convert((yield val(node.right)), decay(node.right.ctype), lt, node.loc);
+        p = later(p);
         if (node.smartAssign) {   // p = …（ADR-046）：新しい値を入れてから、前に指していた先を手放す
           const old = locate(p, lt, node.loc).get();
           store(p, lt, v, node.loc);
@@ -1540,8 +1575,11 @@ function* _eval(node, env, rt, depth, callDepth) {
         store(p, lt, v, node.loc);
         return isStruct(lt) ? locate(p, lt, node.loc).get() : v;
       }
-      const old = load(p, lt, node.loc);
-      const r = binaryOp(node.operator.slice(0, -1), old, lt, (yield val(node.right)), decay(node.right.ctype), node.opType, node.loc);
+      let old = load(p, lt, node.loc);
+      const right = yield val(node.right);
+      const q = later(p);
+      if (q !== p) { p = q; old = load(p, lt, node.loc); }
+      const r = binaryOp(node.operator.slice(0, -1), old, lt, right, decay(node.right.ctype), node.opType, node.loc);
       const v = convert(r, node.opType, lt, node.loc);
       store(p, lt, v, node.loc);
       return v;
@@ -1616,7 +1654,7 @@ function* refTo(node, type, env, rt, d, cd) {
     box[0] = v;
     p = makePtr(box, 0, type.to);
   }
-  return { __type__: 'CRef', ptr: makePtr(p.base, p.offset, type.to), to: type.to };
+  return { __type__: 'CRef', ptr: movePtr(p, 0, type.to), to: type.to };
 }
 
 /** new T・new T(値)・new T[n]（ADR-009 の追記 5a）。malloc と同じヒープの箱に、確保の仕方（new・new[]）を記録する */
@@ -1967,7 +2005,7 @@ function* bindingDeclaration(decl, env, rt, d, cd) {
     p = makePtr(box, 0, et);
   }
   decl.bindParts.forEach((part, j) => {
-    const mp = part.field ? makePtr(p.base, p.offset + part.field.offset, part.type) : makePtr(p.base, p.offset + part.index * Math.max(part.type.size, 1), part.type);
+    const mp = part.field ? movePtr(p, part.field.offset, part.type) : movePtr(p, part.index * Math.max(part.type.size, 1), part.type);
     const b = decl.bindings[j], vname = decl.bindNames[j].name;
     declareVar(env, vname, b.type, rt, 'uninit');
     if (isRef(b.type)) { env.bindings.set(vname, { __type__: 'CRef', ptr: mp, to: part.type }); return; }
@@ -2068,7 +2106,7 @@ function userLess(info, t, rt, d, cd, loc, v) {
     // site 'library'：ライブラリの中から呼んだ比べ方（gdb は戻るとライブラリの中へ戻り、呼んだ行の途中では止まらない。ADR-044）
     const r = info.kind === 'closure' ? yield callClosure(v.__cmp, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, null, 'library')   // pq(cmp) のラムダ式（ADR-037）
       : info.kind === 'operator' && info.owner
-        ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, makePtr(a.base, a.offset, info.owner), 'library')   // a.operator<(b)
+        ? yield callFunction(fn, [arg(b, info.params[0])], rt, d, cd, loc, { discarded: false }, movePtr(a, 0, info.owner), 'library')   // a.operator<(b)
         : yield callFunction(fn, [arg(a, info.params[0]), arg(b, info.params[1])], rt, d, cd, loc, { discarded: false }, self, 'library');
     return truthy(r, loc);
   }
@@ -3217,7 +3255,7 @@ function* forOf(node, env, rt, d, cd) {
     // vector の要素は vector の中身（obj）の中。フィールドの vector（for (… : titles)）の p はオブジェクトの中を指すので、p から数えない（ADR-025 で見つけた）
     elemAt = isMap(t) ? (i) => makePtr(obj, i * t.pair.size, t.pair)
       : isVector(t) ? (i) => elemPtrOf(obj, i, t.of)
-        : (i) => makePtr(p.base, p.offset + i * Math.max(t.of.size, 1), t.of);
+        : (i) => movePtr(p, i * Math.max(t.of.size, 1), t.of);
   }
   const vt = node.varType, elem = node.elemType, name = node.left.name;
   const binding = { type: 'LoopBinding', loc: node.left.loc, end: node.left.end, range: node.left.range };
@@ -3246,7 +3284,7 @@ function* forOf(node, env, rt, d, cd) {
     const bindAll = (p) => {
       const shown = load(p, elem, node.left.loc);
       const set = () => parts.forEach((part, j) => {
-        const mp = part.field ? makePtr(p.base, p.offset + part.field.offset, part.type) : makePtr(p.base, p.offset + part.index * Math.max(part.type.size, 1), part.type);
+        const mp = part.field ? movePtr(p, part.field.offset, part.type) : movePtr(p, part.index * Math.max(part.type.size, 1), part.type);
         const b = node.bindings[j];
         setVar(node.bindNames[j].name, b.type, isRef(b.type) ? { __type__: 'CRef', ptr: mp, to: part.type } : load(mp, part.type, node.bindNames[j].loc));
       });
@@ -3375,7 +3413,7 @@ function* copyInto(box, node, st, env, rt, d, cd, move = false) {
   const src = locate(p, st, node.loc).get();
   rt.recorder.exit(tok, src);
   assignAggregate(box, src);   // まず中身を写す（写すコンストラクタを呼ぶ所は、下で作り直す）
-  yield copyParts(makePtr(box, 0, st), makePtr(p.base, p.offset, st), st, rt, d, cd, node.loc, null, true);
+  yield copyParts(makePtr(box, 0, st), movePtr(p, 0, st), st, rt, d, cd, node.loc, null, true);
   if (move) { moveFrom(src, st); noteHeapWrite(); }
 }
 /**
@@ -3396,13 +3434,13 @@ function* copyParts(dst, src, st, rt, d, cd, loc, site, whole) {
     yield callFunction(fn, args, rt, d, cd, loc, null, dst, site);
     return;
   }
-  if (st.base && needsCopyCall(st.base)) yield copyParts(makePtr(dst.base, dst.offset, st.base), makePtr(src.base, src.offset, st.base), st.base, rt, d, cd, loc, 'implicit', false);
+  if (st.base && needsCopyCall(st.base)) yield copyParts(movePtr(dst, 0, st.base), movePtr(src, 0, st.base), st.base, rt, d, cd, loc, 'implicit', false);
   for (const f of st.fields) {
     if ((f.owner ?? st) !== st || !needsCopyCall(f.type)) continue;
     const n = isArray(f.type) ? f.type.length : 1, et = isArray(f.type) ? f.type.of : f.type;
     for (let i = 0; i < n; i++) {
       const off = f.offset + i * et.size;
-      yield copyParts(makePtr(dst.base, dst.offset + off, et), makePtr(src.base, src.offset + off, et), et, rt, d, cd, loc, 'implicit', true);
+      yield copyParts(movePtr(dst, off, et), movePtr(src, off, et), et, rt, d, cd, loc, 'implicit', true);
     }
   }
 }
@@ -3443,7 +3481,7 @@ function smartConvert(v, from, to, loc) {
   if (!isPtr(v)) { if (numeric(v) == 0) return null; throw new CRuntimeError('unsupported', '整数をスマートポインタに変換することはできません', loc, 'conversion from integer to a smart pointer'); }
   if (isPointer(from)) adoptPtr(v, to, loc);
   else if (isSmart(from) && from.smart === 'unique' && to.smart === 'shared') { Object.assign(v.base.__c, { owner: 'shared', useCount: 1 }); noteHeapWrite(); }
-  return v.to === to.of ? v : makePtr(v.base, v.offset, to.of);
+  return v.to === to.of ? v : movePtr(v, 0, to.of);
 }
 
 /** ポインタの指す領域を、スマートポインタの持ち物にする（unique_ptr<T> p(new T)・p.reset(new T)）。new で確保した先頭で、まだ誰も持っていないもの */
@@ -3706,7 +3744,7 @@ function* storeDefaultInit(p, f, args, loc, env, rt, d, cd) {
     for (let i = 0; i < f.type.length; i++) {
       const a = args[i];
       v = a ? convert((yield rv(a, env, rt, d, cd)), decay(a.ctype), et, a.loc) : zeroOf(et);
-      store(makePtr(p.base, p.offset + i * et.size, et), et, v, loc);
+      store(movePtr(p, i * et.size, et), et, v, loc);
     }
     return v;
   }
@@ -3721,7 +3759,7 @@ function* constructElements(p, t, rt, d, cd, site) {
   const et = arrayClass(t);
   const def = defaultCtor(et);
   for (let i = 0; i < arrayCount(t); i++) {
-    const ep = makePtr(p.base, p.offset + i * et.size, et);
+    const ep = movePtr(p, i * et.size, et);
     if (def) {
       const fn = rt.functions.get(def.key);
       yield callFunction(fn, (yield argValues([], fn, (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd)), rt, d, cd, null, null, ep, site);
@@ -3735,7 +3773,7 @@ const dynamicType = (obj) => obj.__c.dyn ?? obj.__c.ctype;
 /** 仮想関数の呼び分けに使う型を決める（コンストラクタ・デストラクタの始まり、基底クラスを作り終えた所。Phase 7） */
 function setDynamic(p, st) {
   if (!st.polymorphic) return;
-  const obj = locate(makePtr(p.base, p.offset, st), st, null).get();
+  const obj = locate(movePtr(p, 0, st), st, null).get();
   if (obj?.__c) { obj.__c.dyn = st; noteHeapWrite(); }
 }
 
@@ -3753,13 +3791,13 @@ const defaultCtor = (st) => st?.cls?.ovs.get(st.tag)?.find(ov => (ov.params ?? [
  * コンストラクタのない基底クラスは、そのフィールドのクラスのオブジェクトだけを作る
  */
 function* constructBase(thisPtr, st, rt, d, cd, site) {
-  const bp = makePtr(thisPtr.base, thisPtr.offset, st.base);
+  const bp = movePtr(thisPtr, 0, st.base);
   const def = defaultCtor(st.base);
   if (def) {
     const fn = rt.functions.get(def.key);
     yield callFunction(fn, (yield argValues([], fn, (def.params ?? []).map(q => q.defaultArg), null, rt, d, cd)), rt, d, cd, null, null, bp, site);
   } else {
-    yield initMembersDefault(locate(makePtr(thisPtr.base, thisPtr.offset, thisPtr.to), thisPtr.to, null).get(), st.base, rt, d, cd, site === 'implicit', thisPtr.offset);
+    yield initMembersDefault(locate(movePtr(thisPtr, 0, thisPtr.to), thisPtr.to, null).get(), st.base, rt, d, cd, site === 'implicit', thisPtr.offset);
   }
 }
 
@@ -3843,7 +3881,7 @@ function* initMembers(fn, fenv, thisPtr, rt, d, cd) {
     const bi = fn.initList.find(x => x.baseInit);
     if (bi?.ctor) {
       const ctor = rt.functions.get(bi.ctor);
-      yield callFunction(ctor, (yield argValues(bi.args, ctor, bi.defaultArgs ?? [], fenv, rt, d, cd)), rt, d, cd, bi.loc, null, makePtr(thisPtr.base, thisPtr.offset, st.base));
+      yield callFunction(ctor, (yield argValues(bi.args, ctor, bi.defaultArgs ?? [], fenv, rt, d, cd)), rt, d, cd, bi.loc, null, movePtr(thisPtr, 0, st.base));
     } else (yield constructBase(thisPtr, st, rt, d, cd, null));
     setDynamic(thisPtr, st);   // 基底クラスを作り終えた：ここからは自分のクラスの仮想関数を呼ぶ
   }
@@ -3851,7 +3889,7 @@ function* initMembers(fn, fenv, thisPtr, rt, d, cd) {
     if ((f.owner ?? st) !== st) continue;   // 基底クラスのフィールドは、基底クラスのコンストラクタが初期化した
     // 初期化子の並びになければ、メンバーの初期値（int v = 1;）で
     const it = fn.initList.find(x => x.field === f) ?? (f.defaultInit ? { ...f.defaultInit, field: f } : null);
-    const p = makePtr(thisPtr.base, thisPtr.offset + f.offset, f.type);
+    const p = movePtr(thisPtr, f.offset, f.type);
     // フィールドの配列の要素は、コンパイラが作る繰り返しから作る（gdb はその中に入らない。比べるときに外す印 implicit）
     if (arrayClass(f.type) && !it) { yield constructElements(p, f.type, rt, d, cd, 'implicit'); continue; }
     if (isStruct(f.type) && f.type.cls) {
@@ -3884,13 +3922,13 @@ function* destroy(p, st, rt, d, cd, site = null) {
 function* destroyMembers(p, st, rt, d, cd, implicit = false) {
   for (const f of [...st.fields].reverse()) {
     if ((f.owner ?? st) !== st) continue;
-    if (ownsDtor(f.type)) { yield releaseValue(locate(makePtr(p.base, p.offset + f.offset, f.type), f.type, null).get(), f.type, rt, d, cd, implicit ? 'implicit' : null); continue; }   // ADR-046
-    if (hasDtor(f.type)) (yield destroy(makePtr(p.base, p.offset + f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null));
+    if (ownsDtor(f.type)) { yield releaseValue(locate(movePtr(p, f.offset, f.type), f.type, null).get(), f.type, rt, d, cd, implicit ? 'implicit' : null); continue; }   // ADR-046
+    if (hasDtor(f.type)) (yield destroy(movePtr(p, f.offset, f.type), f.type, rt, d, cd, implicit ? 'implicit' : null));
     const et = arrayClass(f.type);
-    if (hasDtor(et)) for (let i = arrayCount(f.type) - 1; i >= 0; i--) yield destroy(makePtr(p.base, p.offset + f.offset + i * et.size, et), et, rt, d, cd, implicit ? 'implicit' : null);
+    if (hasDtor(et)) for (let i = arrayCount(f.type) - 1; i >= 0; i--) yield destroy(movePtr(p, f.offset + i * et.size, et), et, rt, d, cd, implicit ? 'implicit' : null);
   }
   // 最後に基底クラスの部分を壊す（作った逆の順。Phase 7）
-  if (hasDtor(st.base)) (yield destroy(makePtr(p.base, p.offset, st.base), st.base, rt, d, cd, implicit ? 'implicit' : null));
+  if (hasDtor(st.base)) (yield destroy(movePtr(p, 0, st.base), st.base, rt, d, cd, implicit ? 'implicit' : null));
 }
 
 /** スコープの終わり：作ったオブジェクトを、作った逆の順に壊す（return で写さずに返したものは除く） */
@@ -4026,7 +4064,7 @@ function* methodCallRt(node, env, rt, d, cd) {
     if (!fn) throw new CRuntimeError('other', '純粋仮想関数（= 0）を呼び出しました（作っている途中か、壊している途中のオブジェクトです）', node.loc, 'pure virtual method called');
   }
   // 基底クラスのメンバー関数：this はそのクラスへのポインタ（Phase 7）
-  if (thisPtr && isPtr(thisPtr) && thisPtr.to !== fn.owner) thisPtr = makePtr(thisPtr.base, thisPtr.offset, fn.owner);
+  if (thisPtr && isPtr(thisPtr) && thisPtr.to !== fn.owner) thisPtr = movePtr(thisPtr, 0, fn.owner);
   rt.recorder.record(node.callee, env, d, cd, () => fnValue(key, rt));
   const args = yield argValues(node.arguments, fn, node.defaultArgs ?? [], env, rt, d, cd);
   const r = yield callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
@@ -4100,8 +4138,8 @@ function* streamOp(node, env, rt, d, cd) {
   }
   if (r.codes) {
     // char の配列：読んだ文字と \0（入りきらなければ範囲の外の書き込み）
-    r.codes.forEach((c, i) => store(makePtr(p.base, p.offset + i, T.char), T.char, new CChar((c << 24) >> 24), node.loc));
-    store(makePtr(p.base, p.offset + r.codes.length, T.char), T.char, new CChar(0), node.loc);
+    r.codes.forEach((c, i) => store(movePtr(p, i, T.char), T.char, new CChar((c << 24) >> 24), node.loc));
+    store(movePtr(p, r.codes.length, T.char), T.char, new CChar(0), node.loc);
     return s;
   }
   if (!r.ok) { s.fail = true; if (r.eof) s.eof = true; noteHeapWrite(); }
@@ -4311,7 +4349,7 @@ function fnValue(name, rt) {
  */
 function* librarySearch(name, args, node, rt, d, cd) {
   const fname = name;
-  const elemPtr = (base, i, size) => makePtr(base.base, base.offset + i * size, T.void);
+  const elemPtr = (base, i, size) => movePtr(base, i * size, T.void);
   const read = (p, size) => scalarRange(p, size, node.loc, { writing: false, fn: fname }).map(x => x.ref.get());
   const write = (p, size, vals) => scalarRange(p, size, node.loc, { writing: true, fn: fname }).forEach((x, k) => x.ref.set(vals[k]));
   const cmpFn = (v) => {
@@ -4398,7 +4436,7 @@ function* makeClosure(node, env, rt, d, cd) {
     const at = { type: 'Identifier', name: c.name, loc: node.loc };
     if (c.byRef) {
       const p = yield addrOf(at, env, rt, d, cd);
-      captures.push({ name: c.name, byRef: true, type: c.type, value: { __type__: 'CRef', ptr: makePtr(p.base, p.offset, c.type), to: c.type } });
+      captures.push({ name: c.name, byRef: true, type: c.type, value: { __type__: 'CRef', ptr: movePtr(p, 0, c.type), to: c.type } });
       continue;
     }
     const p = yield addrOf(at, env, rt, d, cd);
@@ -4426,8 +4464,9 @@ function* callOperator(node, env, rt, d, cd) {
   let thisPtr = null;
   if (oc.owner) {
     const p = oc.obj.lvalue ? (yield addrOf(oc.obj, env, rt, d, cd)) : makePtr((yield rv(oc.obj, env, rt, d, cd)), 0, oc.owner);
-    thisPtr = makePtr(p.base, p.offset, oc.owner);
+    thisPtr = movePtr(p, 0, oc.owner);
   }
+  const later = thisPtr && node.type === 'AssignmentExpression' ? placeAfterRight(oc.obj, thisPtr) : null;   // v[i] = f()：右辺が先（ADR-050）
   const ps = fn.ctype.params;
   const args = [];
   for (let i = 0; i < oc.args.length; i++) {
@@ -4440,6 +4479,7 @@ function* callOperator(node, env, rt, d, cd) {
       args.push(isStruct(p) ? v : convert(v, decay(a.ctype), p, a.loc));
     }
   }
+  if (later) thisPtr = later(thisPtr);
   const r = yield callFunction(fn, args, rt, d, cd, node.loc, node, thisPtr);
   if (node.tempDtor && !node.prvalueConsumed && isContainer(r)) (rt.temps ??= []).push(r);
   return r;

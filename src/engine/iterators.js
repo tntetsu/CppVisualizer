@@ -11,7 +11,7 @@
  * set は要素の値。end() は item が END）。要素を消すと、その要素を指すイテレーターは使えなくなる（探しても見つからない）。
  */
 import { CRuntimeError } from './errors.js';
-import { UNINIT, makePtr, isCppString, isCppMap } from './memory.js';
+import { UNINIT, makePtr, isCppString, isCppMap, noteRegion } from './memory.js';
 import { htRehashes } from './hashtable.js';
 
 /** end() を指す map・set のイテレーターの印 */
@@ -39,6 +39,7 @@ export function vecChange(v, from, newLen, why) {
   if (newLen > c.cap) {
     c.cap = Math.max(v.length + Math.max(v.length, newLen - v.length), newLen);
     hist.push({ realloc: true, why });
+    noteRegion(c, { why });   // 要素を指すポインタ・参照も使えなくなる（ADR-050）
     return true;
   }
   hist.push({ from, why });
@@ -80,6 +81,7 @@ export function vecReserve(v, n, why) {
   if (n > c.cap) {
     c.cap = n;
     (c.hist ?? (c.hist = [])).push({ realloc: true, why });
+    noteRegion(c, { why });
     return true;
   }
   return false;
@@ -124,33 +126,37 @@ function stateEn(i, n) {
 }
 
 /**
+ * vector・string のイテレーターを使えなくした最初の出来事（使えるなら null）。記録の写しでは、写した時点までの出来事だけを見る
+ * （hist の並びは写しどうしで共有している。その時点の数は __c.histCount。ADR-050）
+ */
+function staleEvent(p) {
+  const c = p.base?.__c, hist = c?.hist;
+  if (!hist) return null;
+  const { i } = position(p);
+  const abs = i + dqLo(p.base);   // deque の動かない番号（ADR-043）
+  const n = c.histCount ?? hist.length;
+  for (let g = p.gen; g < n; g++) {
+    const h = hist[g];
+    if (h.swap || (h.dq ? h.a <= abs && abs < h.b : h.realloc || i >= h.from)) return h;
+  }
+  return null;
+}
+
+/**
  * vector・string のイテレーターが使えるか確かめる（使えなくなっていたら未定義動作として止める）。
  * verb は英語の文面の動詞（dereference・increment・decrement・compare・advance・subscript）
  */
 export function checkIter(p, loc, verb = 'dereference') {
   if (p === UNINIT) throw new CRuntimeError('uninit', '値を入れていないイテレーターを使おうとしました', loc, `attempt to ${verb} a singular iterator.`);
   if (!p || p.gen === undefined) return;
-  const hist = p.base?.__c?.hist;
-  if (!hist) return;
-  const { i } = position(p);
-  const abs = i + dqLo(p.base);   // deque の動かない番号（ADR-043）
-  for (let g = p.gen; g < hist.length; g++) {
-    const h = hist[g];
-    if (h.swap) throw swapUnsupported(loc);
-    if (h.dq) {   // deque（ADR-043）
-      if (h.a <= abs && abs < h.b) {
-        const why = h.a === -Infinity ? `${h.why} で deque の要素を足した・動かした` : `${h.why} で指していた要素を消した`;
-        throw new CRuntimeError('dangling', `使えなくなったイテレーターを使おうとしました（${why}ので、その前に取ったイテレーターは使えません。もう一度 begin() などで取り直します）`, loc,
-          `attempt to ${verb} a singular iterator.`);
-      }
-      continue;
-    }
-    if (h.realloc || i >= h.from) {
-      const why = h.realloc ? `${h.why} で vector の領域を取り直した` : `${h.why} で要素が動いた`;
-      throw new CRuntimeError('dangling', `使えなくなったイテレーターを使おうとしました（${why}ので、その前に取ったイテレーターは使えません。もう一度 begin() などで取り直します）`, loc,
-        `attempt to ${verb} a singular iterator.`);
-    }
-  }
+  const h = staleEvent(p);
+  if (!h) return;
+  if (h.swap) throw swapUnsupported(loc);
+  let why;
+  if (h.dq) why = h.a === -Infinity ? `${h.why} で deque の要素を足した・動かした` : `${h.why} で指していた要素を消した`;   // deque（ADR-043）
+  else why = h.realloc ? `${h.why} で vector の領域を取り直した` : `${h.why} で要素が動いた`;
+  throw new CRuntimeError('dangling', `使えなくなったイテレーターを使おうとしました（${why}ので、その前に取ったイテレーターは使えません。もう一度 begin() などで取り直します）`, loc,
+    `attempt to ${verb} a singular iterator.`);
 }
 
 /** *it・it->x・it[n] の前：使えるか、end() でないか */
@@ -250,20 +256,27 @@ export const isNodeIter = (v) => v?.__type__ === 'CNodeIter';
 
 /**
  * イテレーターの値の、指すコンテナと位置（画面の見せ方とライブラリの JSON が使う。止めない）。イテレーターでなければ null。
- * { cont, index, end, erased, node }：end は end() の位置、erased は指していた要素を消した map・set のイテレーター（index は null）、
+ * { cont, index, end, erased, invalid, node }：end は end() の位置、erased は指していた要素を消した map・set のイテレーター、
+ * invalid は使えなくなったイテレーター（erased のほか、領域の取り直し・要素の移動・再ハッシュのあと。ADR-050）、
+ * moved は swap の前に取ったイテレーター（本物では相手のコンテナの要素を指す。エンジンはまねない）。invalid・moved の index は null。
  * node は map・set のイテレーター
  */
 export function iterInfo(v) {
+  const info = (cont, node, index, o = {}) => ({ cont, index, end: false, erased: false, invalid: false, moved: false, node, ...o });
   if (isNodeIter(v)) {
     const xs = idsOf(v.cont);
+    if ((v.swaps ?? 0) !== (v.cont.__c?.swaps ?? 0)) return info(v.cont, true, null, { moved: true });
+    if ((v.rehashes ?? 0) !== (v.cont.__c?.rehashCount ?? htRehashes(v.cont))) return info(v.cont, true, null, { invalid: true });
     // トレースの値は記録のときに写すので、end() の印は END そのものでなく写し（__type__ で見る）
-    if (v.item?.__type__ === 'CEnd') return { cont: v.cont, index: xs.length, end: true, erased: false, node: true };
+    if (v.item?.__type__ === 'CEnd') return info(v.cont, true, xs.length, { end: true });
     const i = xs.indexOf(v.item);
-    return { cont: v.cont, index: i < 0 ? null : i, end: false, erased: i < 0, node: true };
+    return i < 0 ? info(v.cont, true, null, { erased: true, invalid: true }) : info(v.cont, true, i);
   }
   if (v?.__type__ === 'CPtr' && v.gen !== undefined) {
+    const h = staleEvent(v);
+    if (h) return info(v.base, false, null, h.swap ? { moved: true } : { invalid: true });
     const { i, n } = position(v);
-    return { cont: v.base, index: i, end: i === n, erased: false, node: false };
+    return info(v.base, false, i, { end: i === n });
   }
   return null;
 }

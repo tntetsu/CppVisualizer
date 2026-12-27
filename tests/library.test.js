@@ -337,12 +337,12 @@ for (const [where, LC, LP] of [['配布物', () => dist.c, () => dist.cpp], ['�
     }
   });
 
-  test(`ADR-038（${where}）：イテレーターの toJSON は指すコンテナと位置、repr は画面と同じ（→v[1]・→m["b"]・→s{4}・v.end()・消した要素は s.?）`, () => {
+  test(`ADR-038（${where}）：イテレーターの toJSON は指すコンテナと位置、repr は画面と同じ（→v[1]・→m["b"]・→s{4}・v.end()・使えなくなったら (invalid)）`, () => {
     const src = PP(['    vector<int> v = {10, 20};', '    auto it = v.begin() + 1;', '    auto e = v.end();', '    map<string, int> m = {{"a", 1}, {"b", 2}};', '    auto mi = m.find("b");',
       '    set<int> s = {4, 8};', '    auto si = s.begin();', '    auto gone = s.find(8);', '    s.erase(8);', '    auto se = s.end();', '    string t = "ab";', '    auto ti = t.begin();', '    int done = 1;'].join('\n'), '#include <set>\n');
     const { v } = localsOf(LP, src);
     const cases = { it: ['→v[1]', 'vector<int>::iterator', 1], e: ['v.end()', 'vector<int>::iterator', 2], mi: ['→m["b"]', 'map<string, int>::iterator', 1],
-      si: ['→s{4}', 'set<int>::iterator', 0], gone: ['s.?', 'set<int>::iterator', null], se: ['s.end()', 'set<int>::iterator', 1], ti: ['→"ab"[0]', 'string::iterator', 0] };
+      si: ['→s{4}', 'set<int>::iterator', 0], gone: ['(invalid)', 'set<int>::iterator', null], se: ['s.end()', 'set<int>::iterator', 1], ti: ['→"ab"[0]', 'string::iterator', 0] };
     for (const [k, [s, t, i]] of Object.entries(cases)) {
       assert.equal(LP().repr(v[k]), s, k);
       assert.equal(LP().typeName(v[k]), t, k);
@@ -352,6 +352,14 @@ for (const [where, LC, LP] of [['配布物', () => dist.c, () => dist.cpp], ['�
     }
     assert.equal(LP().toJSON(v.gone).erased, true);
     assert.equal(LP().toJSON(v.ti).target.type, 'string');
+    // vector が領域を取り直す前に取ったもの（ADR-050）：invalid で、位置は書かない
+    const w = localsOf(LP, PP('    vector<int> v = {1};\n    auto it = v.begin();\n    int &r = v[0];\n    int *p = &v[0];\n    v.push_back(2);\n    int done = 1;')).v;
+    for (const k of ['it', 'r', 'p']) {
+      assert.equal(LP().repr(w[k]), '(invalid)', k);
+      assert.equal(LP().toJSON(w[k]).invalid, true, k);
+    }
+    assert.equal(LP().toJSON(w.it).index, null);
+    assert.equal(LP().toJSON(w.p).path, null);
   });
 
   test(`ADR-028 決定 7（${where}）：traceToJSON は約束した欄だけを書き、JSON にできる（全部の題材）。types は env の名前の宣言の型。env: false で変数と型を省く`, () => {

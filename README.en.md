@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-049 -->
+<!-- 反映済み: ADR-050 -->
 
 > 🚀 **[Live Demo (C++ version)](https://tntetsu.github.io/CppVisualizer/)** and **[Live Demo (C version)](https://tntetsu.github.io/CppVisualizer/c/)** — hosted on GitHub Pages
 
@@ -32,7 +32,7 @@ Other views write pointers as expressions such as `&x`, `&a[2]` and `&s.y`, and 
 
 ### Undefined behavior is detected and explained
 
-Mistakes whose result is not defined in real C and C++ (**undefined behavior**) are not imitated; they are detected on the spot, the program stops, and the mistake is explained: going outside an array or `vector`, using memory after `free` or `delete`, freeing twice, mixing up `new[]` and `delete`, reading a variable that has no value yet, dereferencing `NULL` or `nullptr`, using a variable of a finished function through a pointer, `int` overflow, and so on. At the end of the program, memory that was never freed is reported.
+Mistakes whose result is not defined in real C and C++ (**undefined behavior**) are not imitated; they are detected on the spot, the program stops, and the mistake is explained: going outside an array or `vector`, using memory after `free` or `delete`, freeing twice, mixing up `new[]` and `delete`, reading a variable that has no value yet, dereferencing `NULL` or `nullptr`, using a variable of a finished function through a pointer, using a reference, pointer or iterator taken before a `vector` reallocated, `int` overflow, and so on. At the end of the program, memory that was never freed is reported.
 
 ### An interpreter written for C and C++, compared with real gcc and g++
 

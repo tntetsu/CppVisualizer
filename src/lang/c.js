@@ -6,8 +6,8 @@
  */
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
-import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap, makePtr } from '../engine/memory.js';
-import { charLiteral, pointerText } from '../engine/show.js';
+import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap, makePtr, staleRegion } from '../engine/memory.js';
+import { charLiteral, pointerText, INVALID } from '../engine/show.js';
 import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { iterInfo } from '../engine/iterators.js';
@@ -41,6 +41,8 @@ class CVisualizerDebugger extends CDebugger {
 
 /** C++ の参照（ADR-009 の追記 5a）：トレースの時点の参照先の値を持つ。ビューは参照先の値として見せ、メモリのビューは参照先へ矢印を引く */
 const isRefVal = (v) => v?.__type__ === 'CRef';
+/** vector が領域を取り直す前に取った、要素への参照（ADR-050）：参照先はもうない */
+const isStaleRef = (v) => isRefVal(v) && !!staleRegion(v.ptr);
 const unref = (v) => (isRefVal(v) ? v.value : v);
 /** 配列・構造体・vector・map を指す参照（ビューでは、箱を写して見せずに、その箱への矢印にする） */
 const isAggregateRef = (v) => isRefVal(v) && (isArr(v.value) || isStructVal(v.value) || isCppMap(v.value));
@@ -55,7 +57,8 @@ function iterView(v, literal) {
   if (!it) return null;
   const cont = it.cont, name = isCppString(cont) ? literal(cont) : cont.__c?.name ?? '';   // string は名前のない 1 つの値なので中身で書く（"abc"[1]。矢印は引かない）
   if (it.end) return { text: `${name}.end()`, ptr: null };
-  if (it.erased) return { text: `${name}.?`, ptr: null };   // 指していた要素を消した（使えないイテレーター）
+  if (it.invalid) return { text: INVALID, ptr: null };   // 使えなくなったイテレーター：もう何も指していない（ADR-050）
+  if (it.moved) return { text: `${name}.?`, ptr: null };   // swap の前に取ったもの
   if (!it.node) return { text: `→${name}[${it.index}]`, ptr: isCppString(cont) ? null : v };
   if (isCppMap(cont)) {
     const pt = cont.__c.ctype.pair;
@@ -72,7 +75,7 @@ function iterView(v, literal) {
 export function makeValueModel(nullText) {
   const m = {
     kind(v) {
-      if (isAggregateRef(v)) return 'string';   // 1 つの値（矢印）
+      if (isAggregateRef(v) || isStaleRef(v)) return 'string';   // 1 つの値（矢印・(invalid)）
       if (isRefVal(v)) return m.kind(v.value);
       if (v === undefined) return 'undefined';
       if (v === null) return 'none';
@@ -101,7 +104,7 @@ export function makeValueModel(nullText) {
     },
     numberValue: (v) => (unref(v) instanceof CChar ? unref(v).code : Number(unref(v))),
     literal(v) {
-      if (isAggregateRef(v)) return pointerText(v.ptr);
+      if (isAggregateRef(v) || isStaleRef(v)) return pointerText(v.ptr);
       if (isRefVal(v)) return m.literal(v.value);
       if (v === undefined) return 'void';
       if (v === null) return nullText;
@@ -173,7 +176,7 @@ export function makeValueModel(nullText) {
       if (v?.__type__ === 'CLock') v = v.mutex;   // lock_guard・unique_lock：持つ mutex への矢印（ADR-048）
       const iv = iterView(v, m.literal);   // イテレーター（ADR-038）：指す要素への矢印。end() は矢印を描かない
       if (iv) v = iv.ptr;
-      if (!isPtr(v)) return null;
+      if (!isPtr(v) || staleRegion(v)) return null;   // 使えなくなったポインタ・参照は矢印を描かない（ADR-050）
       if (isCppMap(v.base)) {   // map の要素（auto &p : m）：その要素のマス（キー）へ
         const item = v.base.items[Math.floor(v.offset / v.base.__c.ctype.pair.size)];
         return item ? { target: v.base, key: m.literal(item.fields.first) } : null;
@@ -197,6 +200,7 @@ export function makeValueModel(nullText) {
       // 配列・vector の参照（const vector<int> &v）：その配列そのもの
       if (isRefVal(v) && isArr(v.value) && v.value.__c?.id) return { array: v.value, index: 0 };
       if (!isPtr(v) || !Array.isArray(v.base) || !v.base.__c?.id) return null;
+      if (staleRegion(v) || iterInfo(v)?.invalid) return null;   // 使えなくなったもの（ADR-050）
       const c = v.base.__c;
       if (c.freed || c.dead || !isArray(c.ctype) || !sameType(c.ctype.of, v.to)) return null;
       const size = Math.max(v.to.size, 1);

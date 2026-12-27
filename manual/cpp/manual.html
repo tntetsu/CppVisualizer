@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-049 -->
+<!-- 反映済み: ADR-050 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
@@ -261,7 +261,7 @@
         <tbody>
           <tr><td><strong>Syntax Error</strong>（構文エラー）</td><td><code>;</code> の付け忘れ、カッコの閉じ忘れなど、書き方の誤りで実行できない。メッセージに、誤りのある行と、よくある原因が表示されます。英語表示のときは、本物の <code>g++</code> と同じ文面です（<code>expected ';' before '}' token</code> など）</td></tr>
           <tr><td><strong>Compile Error</strong>（コンパイルエラー）</td><td>書き方は正しいが、宣言していない変数・関数を使った、型が合わない（ポインタに整数を入れた）、引数に合う関数がない（多重定義）、<code>private</code> のメンバーをクラスの外から使った、など。<strong>実行されない場所の誤りも、実行する前に見つかります</strong>。本物の <code>g++</code> が警告だけで通すものでも、実行すると結果が決まらないものは、ここで止めます</td></tr>
-          <tr><td><strong>Runtime Error</strong>（実行時エラー）</td><td>実行している途中で、続けられない誤りが起きた（整数を 0 で割った、捕まえなかった例外、など）。また、<strong>本物の C++ では結果が決まらない誤り（未定義動作）</strong>もここで止めます：配列・<code>vector</code> の範囲の外を使った、<code>delete</code> したあとの領域を使った、同じ領域を 2 回 <code>delete</code> した、<code>new[]</code> の領域を <code>delete</code>（<code>[]</code> なし）で解放した、値を入れていない変数を読んだ、<code>nullptr</code> の指す先を使った、<code>int</code> の計算があふれた、<code>end()</code> の位置のイテレーターの要素を使った、<code>push_back</code>・<code>erase</code> などで使えなくなったイテレーターを使った、など。エラーが起きる直前までは、ステップ実行で様子をたどれます</td></tr>
+          <tr><td><strong>Runtime Error</strong>（実行時エラー）</td><td>実行している途中で、続けられない誤りが起きた（整数を 0 で割った、捕まえなかった例外、など）。また、<strong>本物の C++ では結果が決まらない誤り（未定義動作）</strong>もここで止めます：配列・<code>vector</code> の範囲の外を使った、<code>delete</code> したあとの領域を使った、同じ領域を 2 回 <code>delete</code> した、<code>new[]</code> の領域を <code>delete</code>（<code>[]</code> なし）で解放した、値を入れていない変数を読んだ、<code>nullptr</code> の指す先を使った、<code>int</code> の計算があふれた、<code>end()</code> の位置のイテレーターの要素を使った、<code>push_back</code>・<code>erase</code> などで使えなくなったイテレーターを使った、<code>push_back</code> などで <code>vector</code> が領域を取り直す前に取った要素への参照・ポインタを使った、など。エラーが起きる直前までは、ステップ実行で様子をたどれます</td></tr>
         </tbody>
       </table>
       <figure>
@@ -374,7 +374,7 @@
         <thead><tr><th>値</th><th>表示</th></tr></thead>
         <tbody>
           <tr><td>ポインタ</td><td>指している先を C++ の式で書きます：<code>&amp;x</code>（変数 <code>x</code>）、<code>&amp;a[2]</code>（配列 <code>a</code> の 2 番の要素）、<code>&amp;s.y</code>（構造体のフィールド）。<code>new</code> で確保した領域のように名前のない場所は <code>→</code>・<code>→[2]</code>。どこも指していないポインタは <code>nullptr</code></td></tr>
-          <tr><td>イテレーター</td><td>指している要素を書き、メモリのビューではポインタと同じくその要素へ矢印を引きます：<code>→v[1]</code>（<code>vector</code> の 1 番の要素）、<code>→m["b"]</code>（<code>map</code> のキー <code>"b"</code> の要素）、<code>→s{4}</code>（<code>set</code> の要素 <code>4</code>）。<code>end()</code> の位置（最後の要素の次）は矢印なしで <code>v.end()</code>。<code>string</code> のイテレーターは中身で <code>→"abc"[1]</code> と書きます</td></tr>
+          <tr><td>イテレーター</td><td>指している要素を書き、メモリのビューではポインタと同じくその要素へ矢印を引きます：<code>→v[1]</code>（<code>vector</code> の 1 番の要素）、<code>→m["b"]</code>（<code>map</code> のキー <code>"b"</code> の要素）、<code>→s{4}</code>（<code>set</code> の要素 <code>4</code>）。<code>end()</code> の位置（最後の要素の次）は矢印なしで <code>v.end()</code>。<code>string</code> のイテレーターは中身で <code>→"abc"[1]</code> と書きます。<code>push_back</code> で領域を取り直したあとなど、使えなくなったイテレーターは、矢印なしで <code>(invalid)</code> と書きます（<code>vector</code> の要素を指すポインタ・参照も同じ）</td></tr>
           <tr><td>参照</td><td>参照している変数の値を書きます（<code>int &amp; a = 5</code>）。メモリのビューでは、参照している変数への矢印で示します。配列・構造体・<code>vector</code>・<code>map</code> の参照は、<code>&amp;v</code> のように参照している先を書きます</td></tr>
           <tr><td><code>string</code></td><td><code>"Taro"</code> のように文字列で書きます</td></tr>
           <tr><td><code>map</code></td><td><code>{"cat": 2, "dog": 1}</code> のように、キーの順に「キー: 値」を並べます</td></tr>
