@@ -43,13 +43,13 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - **XR-062 は公開まで済み・台帳も done**：bec32b7 を push（CI run 52117332432 成功）、公開の run 52119548176 成功。公開版で、記事の題材 2 本・参照・ポインタ・reserve の 5 本を日英で確かめた（`(invalid)`・矢印なし・止まる行が期待どおり）。台帳 XR-062 と一覧を済みにしてコミットした（agentic-coding-notes。push していない）
 - **インタープリター単体 0.1.20**（田中さん「インタープリター単体 0.1.20 も出してください」）：版を上げた（version.js・README 日英・library.md 日英・example.html など）。compare-lib-release は 336 件のうち 12 件が違う：使えなくなったイテレーターの書き方（45・48・51・52・53 の日英）と、`back()` への代入の直し（67 の日英。g++ と同じ値）だけ。coverage:check・test:dom は通った（田中さん「0.1.20 のコミットから Release・公開まで進めてください」）。手順：コミット → push → CI → Release cpp-interpreter-v0.1.20（`node scripts/build-lib.mjs --release` の 4 つ）→ 公開のワークフロー → Pages の lib/ が dist/ と同じバイトかを確かめる。**途中でセッションが落ちたが、変更は失われていない。コミット（5281c22）・push は済み**。配布物 4 つは dist/ に作り、動くことを確かめた。push の CI run 52126201261 成功。Release cpp-interpreter-v0.1.20 を出した（4 つのハッシュは dist/ と同じ）。公開の run 52126889173 成功。Pages の lib/ の JS（版付きの 2 つと最新の 2 つ）は dist/ と同じバイト（CLI は前の版と同じく Pages には置かず、Release だけ）。**0.1.20 は済み**
 - **JS のエンジンのタグ上げ（JSInterpreter-lezer のセッションの依頼、台帳 XR-063・XR-037）＝ コミット（1c5f353）・push 済み、台帳にも書いた（agentic-coding-notes の db087de。push 済み）、依頼元に返事をした**：ci.yml の INTERP_LEZER_REF と CLAUDE.md を `multilang-lezer-2026.12.27`（8e60ac0）に書き換えた。違いは JSInterpreter の非同期のエンジン（async.js）の 1 行だけで、共通コア・画面は変えない。確認：新旧のタグだけのきれいな写しで CI と同じ手順のビルドを比べる（公開物が同じはず）、続けて test:dom。通ったらコミット → 台帳 XR-037 の CppVisualizer の所に 1 行書いてコミット（push しない）→ 依頼元に番号と結果を SendMessage で返す。**push は田中さんがこのセッションで許可した（12-28「タグ上げのコミットも push してください」）**。ビルドの比較は通った（公開物 166 ファイルが同じ、テスト 4 ファイル 98 件で失敗 0）。test:dom は 67 本・4757 件同じ。わざと壊す確認（mutation）は変わった 2 通りを見つけた。push の CI は run 52129106098 で成功し、依頼元に知らせた。**済み**
-- **深い再帰の画面のテストを単独で流す（HAR-043。田中さん「深い再帰の画面テストだけ単独で流す形にしてください」、2026-12-28）＝ 済み**：3 つの確認を同時に流すときは `coverage:check`・`mutation:check` に `-- --defer-alone` を付け、終わってから `npm run test:alone`（流すまでコミットの印が付かない）。新しい形で全部通った（coverage:check・test:dom 67 本・4757 件同じ・わざと壊す確認（mutation）44 通り・深い再帰のテスト）。コミット 8f1d78e を push した（田中さんの許可）。残りは push の CI の結果を見て、通ったら台帳 XR-066 の CppVisualizer の行を「済み（8f1d78e）」に直してコミット・push すること（田中さん「CI が通ったら台帳の修正も push してください」、12-28）。JavaVisualizer・PyVisualizer・GoVisualizer に写すことは台帳 XR-066（e720ed2 まで push 済み。それぞれのセッションで）
+- **深い再帰の画面のテストを単独で流す（HAR-043。田中さん「深い再帰の画面テストだけ単独で流す形にしてください」、2026-12-28）＝ 済み**：3 つの確認を同時に流すときは `coverage:check`・`mutation:check` に `-- --defer-alone` を付け、終わってから `npm run test:alone`（流すまでコミットの印が付かない）。新しい形で全部通った（coverage:check・test:dom 67 本・4757 件同じ・わざと壊す確認（mutation）44 通り・深い再帰のテスト）。コミット 8f1d78e を push した（田中さんの許可）。CI は run 52132312260 で成功。台帳 XR-066 の CppVisualizer の行も済みに直した。JavaVisualizer・PyVisualizer・GoVisualizer に写すことは台帳 XR-066（e720ed2 まで push 済み。それぞれのセッションで）
 
 ### 次のセッションの最初にやること
 
 1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）。push・公開は田中さんに確認を取ってから
 2. 依頼元（agentic-coding-notes のセッション「台帳のXR-029・037の完了状況」）には SendMessage で報告済み。push・公開は田中さんに確かめてから
-3. HAR-043 の push の CI の結果を見る（上の行）
+3. 途中の作業はない（HAR-043 まで済み・CI も成功）。次の作業は田中さんに聞く
 
 ### 利用者とのやり取りで決まっていること
 
