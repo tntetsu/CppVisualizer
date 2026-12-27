@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.19.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.20.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.19.js';
+import { run } from './cpp-interpreter-0.1.20.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.19.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.19.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.19.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.20.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.20.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.20.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.19.mjs main.cpp --trace out.json   # トレース�
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.19'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.20'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -123,7 +123,7 @@ node cpp-interpreter-cli-0.1.19.mjs main.cpp --trace out.json   # トレース�
 | 未定義動作の種類 | 起きたこと |
 |---|---|
 | `out-of-bounds` | 配列・`malloc` の領域・`string`・`vector` の範囲の外を読み書きした |
-| `use-after-free` | `free`・`delete` した領域を使った。`vector` が領域を取り直す前に取った、要素へのポインタ・参照を使った（次の版から） |
+| `use-after-free` | `free`・`delete` した領域を使った。`vector` が領域を取り直す前に取った、要素へのポインタ・参照を使った（0.1.20 から） |
 | `double-free` | 同じ領域を 2 度 `free`・`delete` した |
 | `bad-free` | `malloc`・`new` で得ていない場所を解放した・`new[]` と `delete` を組み違えた |
 | `uninit` | 値を入れていない場所を読んだ |
@@ -284,7 +284,7 @@ int main(void) {
 | `std::vector`（箱） | `{"type": "list", "class": "vector<int>", "id": 3, "region": "stack", "address": "…", "items": [...]}` |
 | `queue`・`stack`・`priority_queue`・`set`（箱。0.1.5 から） | `vector` と同じ形（`{"type": "list", "class": "priority_queue<int>", …, "items": [...]}`）。`items` の並びは画面と同じ（`queue` は先頭から、`stack` は下から、`priority_queue` はヒープの配列の順、`set` は比べ方の順。[ADR-034](adr/ADR-034-queue-stack-set.md)） |
 | `std::map`（箱） | `{"type": "map", "class": "map<string, int>", "id": 4, …, "entries": [[key, value], ...]}`（キーの順） |
-| イテレーター（`v.begin()`・`m.find(k)` の値。0.1.9 から） | `{"type": "iterator", "class": "vector<int>::iterator", "target": 箱, "index": 0}`。`target` は指すコンテナ（`vector`・`map`・`set` は箱、`string` は `{"type": "string", …}`）、`index` は何番目の要素か（`end()` は要素の数、指していた要素を `erase` で消した `map`・`set` のイテレーターは `null` で `"erased": true`）。使えなくなったイテレーターは `index` が `null` で `"invalid": true`、`repr` は `(invalid)`（次の版から。`vector` の要素を指す古いポインタ・参照も `"invalid": true` で `path` が `null`。[ADR-050](adr/ADR-050-stale-vector-pointers.md)）。`class` はいつも `::iterator`（値からは `const_iterator` と区別できない。宣言の型はイベントの `types`）。`repr` は画面と同じ `→v[1]`・`→m["b"]`・`→s{4}`・`v.end()` |
+| イテレーター（`v.begin()`・`m.find(k)` の値。0.1.9 から） | `{"type": "iterator", "class": "vector<int>::iterator", "target": 箱, "index": 0}`。`target` は指すコンテナ（`vector`・`map`・`set` は箱、`string` は `{"type": "string", …}`）、`index` は何番目の要素か（`end()` は要素の数、指していた要素を `erase` で消した `map`・`set` のイテレーターは `null` で `"erased": true`）。使えなくなったイテレーターは `index` が `null` で `"invalid": true`、`repr` は `(invalid)`（0.1.20 から。`vector` の要素を指す古いポインタ・参照も `"invalid": true` で `path` が `null`。[ADR-050](adr/ADR-050-stale-vector-pointers.md)）。`class` はいつも `::iterator`（値からは `const_iterator` と区別できない。宣言の型はイベントの `types`）。`repr` は画面と同じ `→v[1]`・`→m["b"]`・`→s{4}`・`v.end()` |
 | ラムダ式 | `{"type": "lambda", "name": "lambda#1"}` |
 | `std::thread`・`mutex`・`lock_guard`・`unique_lock`（0.1.18 から。[ADR-048](adr/ADR-048-threads.md)） | `{"type": "thread", "state": "thread 1"}`（動いているスレッドの番号。`join`・`detach` したあとと、関数を渡さずに作ったものは `"joined"`・`"detached"`・`"no thread"`）・`{"type": "mutex", "owner": "thread 1 (t)"}`（持っていなければ `null`）・`{"type": "lock", "mutex": ポインタ, "owns": true}`（`scoped_lock lk(a, b);` は 2 つ目からの mutex を `"more": [ポインタ]` に）・`{"type": "condition_variable", "state": "waiting: thread 1 (c)"}`（待つスレッドがなければ `"no waiters"`）・`{"type": "future", "state": "ready"}`（ほかに `"waiting (thread 1)"`・`"deferred"`・`"ready (exception)"`・`"no state"`）・`{"type": "promise", "state": "not set"}`（`"set"`・`"no state"`）。`atomic<int>` は中の型の値、`chrono::milliseconds` などの時間は `int64`。C の `pthread_t`・`pthread_mutex_t`・`pthread_cond_t` は、`thread`・`mutex`・`condition_variable` と同じ形（`pthread_t` は値を入れる前は `{"type": "uninit"}`、大域の変数は `"no thread"`）。`_Atomic int`・`atomic_int` は中の型の値。`(void *)(intptr_t)7` のように数から作ったポインタは `{"type": "pointer", "to": "void", "target": null, "address": "0x7"}` |
 | 例外のオブジェクト | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
@@ -378,7 +378,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | `find`・`count`・`lower_bound`・`upper_bound`・`binary_search` に要素と比べられない値を渡したときの英語の文面を g++ と同じにした（`no match for 'operator==' (operand types are 'std::__cxx11::basic_string<char>' and 'const int')` のようにライブラリの中の型の書き方で、値に `const` が付き、`upper_bound`・`binary_search` は値が左。0.1.19 までは `'std::string' and 'int'`）。`vector` が領域を取り直す前に取った、要素へのポインタ・参照を使うと `UndefinedBehavior:use-after-free` で止まる（0.1.19 までは、いまの要素を読み書きしていた）。使えなくなったイテレーター・ポインタ・参照の値は `"invalid": true`、`repr` は `(invalid)`（消した要素を指す `map`・`set` のイテレーターは 0.1.19 まで `m.?`）。`swap` をまたいだ要素へのポインタ・参照は `Unsupported`（[ADR-050](adr/ADR-050-stale-vector-pointers.md)） |
+| 0.1.20 | 2026-12-27 | `find`・`count`・`lower_bound`・`upper_bound`・`binary_search` に要素と比べられない値を渡したときの英語の文面を g++ と同じにした（`no match for 'operator==' (operand types are 'std::__cxx11::basic_string<char>' and 'const int')` のようにライブラリの中の型の書き方で、値に `const` が付き、`upper_bound`・`binary_search` は値が左。0.1.19 までは `'std::string' and 'int'`）。`vector` が領域を取り直す前に取った、要素へのポインタ・参照を使うと `UndefinedBehavior:use-after-free` で止まる（0.1.19 までは、いまの要素を読み書きしていた）。使えなくなったイテレーター・ポインタ・参照の値は `"invalid": true`、`repr` は `(invalid)`（消した要素を指す `map`・`set` のイテレーターは 0.1.19 まで `m.?`）。`swap` をまたいだ要素へのポインタ・参照は `Unsupported`（[ADR-050](adr/ADR-050-stale-vector-pointers.md)） |
 | 0.1.19 | 2026-12-15 | ラベルと `goto` が使える（[ADR-049](adr/ADR-049-goto.md)。0.1.18 までは `Unsupported`）。飛べるのは、`goto` を含むブロックか、その外側のブロックのラベル（外からループの本体などの中へ飛ぶのは `Unsupported`）。C は、前へ飛んで飛び越えた宣言の変数を値のない状態で作り、C++ は、初期化を飛び越える `goto` を g++ と同じ `jump to label` の `CompileError` にする。後ろへ飛ぶと、C++ はラベルより後に作ったオブジェクトのデストラクタを呼ぶ。定めていないラベル・同じ名前のラベルは gcc と同じ `CompileError`、使わないラベルは gcc と同じ注意。ラベルのアドレス `&&名前`・`goto *p;`（GNU の拡張）は `Unsupported`。`goto` の文のイベントは値を書かない |
 | 0.1.18 | 2026-12-14 | スレッド `std::thread`（`join`・`joinable`・`detach`・`vector<thread>`）・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`）・`mutex`（`lock`・`unlock`・`try_lock`・`lock_guard`・`unique_lock`）・`atomic<int>` などが使える（[ADR-048](adr/ADR-048-threads.md)。0.1.17 までは `Unsupported`）。スレッドは止まる所（`join`・`sleep_for`・取れない `mutex`・スレッドの終わり）でだけ、作った順に切り替わる（いつも同じ順）。`sleep_for` は仮の時計で、本当には待たない。スレッドを作ったプログラムのトレースのイベントに `flow`・`flows` が付く。データ競合は `UndefinedBehavior:data-race`（本物の ThreadSanitizer と同じ所）、`join` も `detach` もしない `thread` が壊れるのは `UndefinedBehavior:terminate`、デッドロックは `UndefinedBehavior:deadlock`。`main` が終わると、`detach` したスレッドは途中でも終わる（注意を出す）。値の JSON に `thread`・`mutex`・`lock` を足した。スレッドの段階 2（ADR-048 の追記）：`condition_variable`（`wait`・`notify_one`・`notify_all`。待ち始めた順に起きる）・`std::async`・`future`・`promise`・`scoped_lock`・`std::lock`・`defer_lock`・`thread` と `future` の `std::move` が使える（値の JSON に `condition_variable`・`future`・`promise` を足した）。`join` できないスレッドの `join`・`unique_lock` の二重の `lock` は、捕まえられない誤りでなく、本物と同じく `std::system_error` を投げる（捕まえなければ `error.type` は `std::system_error`。段階 1 の作りでは `UndefinedBehavior:other`）。`future`・`promise` の誤りは `std::future_error`。受け取らない `async(f);` には g++ と同じ注意（`-Wunused-result`）を出す。`sort` の比べ方に引数の数が合わない関数・`void` を返す関数・ポインタを受け取る関数を渡したときの英語の文面を g++ と同じにした（`too few arguments to function` など）。g++ の文面の関数へのポインタの型を `int (*)(int, int)` と書く（0.1.17 までは空白が 2 つ）。`set`・`map` の `operator<` の中で値を入れていないメンバーを読んだときの説明の名前を、`b.y`（入れようとした変数）・`m[0].first.y`（入っている要素）にした（0.1.17 までは `[0].y`）。スレッドの段階 3（ADR-048 の追記）：C の `<pthread.h>`（`pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t` の `lock`・`unlock`・`trylock`、`pthread_cond_t` の `wait`・`signal`・`broadcast`。属性は `NULL` だけ）・`<unistd.h>` の `sleep`・`usleep`（`usleep` は `#define _DEFAULT_SOURCE` を書いたときだけ。書かなければ gcc と同じ `implicit declaration of function 'usleep'`）・`<stdatomic.h>`（`atomic_int`・`_Atomic int`・`atomic_load`・`atomic_store`・`atomic_fetch_add` など）が使える。数を 8 バイトの整数からポインタに変える `(void *)(intptr_t)1` と、その逆が使える（0.1.17 までは `Unsupported`。指す先を使うと `UndefinedBehavior:other`）。待ち終えたスレッドや `detach` したスレッドをもう一度待つ・持っていない mutex の `unlock`・鍵のかかった mutex や待つスレッドのいる条件変数の `destroy`・初期化していない mutex を使うのは `UndefinedBehavior:other`（本物はエラーの番号を返すことがある）。自分の持つ mutex の `pthread_mutex_trylock` は、POSIX と同じく `16`（`EBUSY`）を返す。`main` が終わったとき、待っていないスレッドがあれば注意を出す |
 | 0.1.17 | 2026-12-14 | スマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`<memory>`。`make_unique`・`make_shared`・`get`・`reset`・`release`・`use_count`・`lock`・`expired`）と `std::move` が使える（[ADR-046](adr/ADR-046-smart-pointers.md)。0.1.16 までは `Unsupported`）。値はふつうのポインタ（`{"type": "pointer"}` の形）で、指す HEAP の箱の `label` に `make_unique`・`make_shared` と `(use_count N)` が付く。自動の解放（スコープの終わり・代入・`reset`・`vector` の要素・クラスのフィールド）は本物と同じ時点・同じ順で、デストラクタの呼び出しもトレースに現れる。空のスマートポインタの参照・同じポインタを 2 つに持たせる・スマートポインタが持つ領域の `delete` などは `UndefinedBehavior`、`unique_ptr` を写すなどは g++ と同じ文面の `CompileError`。`shared_ptr` の循環は解放し忘れとして知らせる。`unique_ptr<T[]>`・デリーター・`swap`・`map` などの要素のスマートポインタ・クラスのオブジェクトの `move` は `Unsupported`。`string`・`vector` などを指すポインタの `p->size()` と `new string("ab")` を、誤った `CompileError` にしなくなった。デストラクタを書いたクラスを `vector`・`deque`・`queue`・`stack` に入れると、要素のデストラクタを本物と同じ時点・同じ順に呼ぶ（[ADR-047](adr/ADR-047-container-element-destructors.md)。0.1.16 までは呼ばなかった）。`vector<C> v(n)`・`v.resize(n)` は要素ごとに引数のないコンストラクタを呼び（0.1.16 までは呼ばなかった）、`for (C x : v)` の `x` は回ごとに壊す。デストラクタを書いたクラスを `map` の値にするのは `Unsupported` |
