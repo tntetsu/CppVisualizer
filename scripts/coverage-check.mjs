@@ -2,6 +2,7 @@
  * coverage-check.mjs — テストを流してカバレッジを測り、テストが通っていない行のうち、理由が書かれていないものを一覧にする
  *
  *   node scripts/coverage-check.mjs            全テスト（npm test と同じ）を流して調べる（npm run coverage:check）
+ *   node scripts/coverage-check.mjs --defer-alone   単独で流すテスト（lib/alone-tests.mjs）を後回しにする。あとで npm run test:alone（HAR-043）
  *   node scripts/coverage-check.mjs --lcov <lcov.info>   すでにある結果を使う（テストを流さない）
  *   node scripts/coverage-check.mjs --list     通っていない行をすべて（登録済みのものも）表示する
  *
@@ -19,11 +20,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
+import { coverageStampName, parallelTests, runAlone } from './lib/alone-tests.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const ALLOW = join(ROOT, 'tests/coverage-allowlist.json');
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 
+const deferAlone = process.argv.includes('--defer-alone');
 let lcovFile = arg('--lcov');
 const hashAtStart = lcovFile ? null : hashOf('coverage');   // 確かめるソース（途中で変わったら印を書かない。HAR-004）
 let tmp = null;   // 測った結果を置く一時ディレクトリ（最後に消す）
@@ -35,7 +38,7 @@ if (!lcovFile) {
   try {
     execFileSync('node', ['--test', '--experimental-test-coverage', '--test-coverage-include=src/**',
       '--test-reporter=spec', `--test-reporter-destination=${join(tmp, 'spec.txt')}`, '--test-reporter=lcov', `--test-reporter-destination=${lcovFile}`,
-      'tests/**/*.test.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
+      ...parallelTests()], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
   } catch {
     // どのテストが、なぜ失敗したかを表示する（CI のログだけで直せるように。HAR-008）
     const spec = existsSync(join(tmp, 'spec.txt')) ? readFileSync(join(tmp, 'spec.txt'), 'utf8') : '';
@@ -44,6 +47,8 @@ if (!lcovFile) {
     if (i >= 0) console.log(spec.slice(i, i + 6000));
     process.exit(1);
   }
+  // 単独で流すテストは画面のテストで、src/ の行の計測には関わらない（ブラウザの中で動く）
+  if (!deferAlone && !runAlone()) process.exit(1);
 }
 
 // lcov：SF:ファイル、DA:行,回数、LF/LH：行の数・通った行の数、BRF/BRH：分岐の数・通った分岐の数
@@ -98,8 +103,9 @@ const failed = fresh.length || empty;
 // 通ったら、確かめたソースの印を書く（コミットの前に hook が照らし合わせる。docs/harness/README.md）
 if (!failed && hashAtStart) {
   if (hashOf('coverage') === hashAtStart) {
-    writeStamp('coverage', { lines: `${lh}/${lf}` }, hashAtStart);
-    console.log('印を書いた（.harness/coverage.json）');
+    const name = coverageStampName(deferAlone);
+    writeStamp(name, { lines: `${lh}/${lf}` }, hashAtStart);
+    console.log(`印を書いた（.harness/${name}.json）${deferAlone ? '。ほかの確認が終わったら npm run test:alone を流す（コミットの印はそこで付く）' : ''}`);
   } else {
     console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
   }

@@ -297,6 +297,30 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
 
 import { writeFileSync } from 'node:fs';
 import { writeStamp } from '../scripts/harness-stamp.mjs';
+import { ALONE_TESTS, completeCoverage, coverageStampName, parallelTests } from '../scripts/lib/alone-tests.mjs';
+
+test('HAR-043：深い再帰の画面のテストは単独で流す。後回しにしたら、流すまでコミットの印が付かない', (t) => {
+  // 並べて流すテストと単独で流すテストを合わせると、tests/ のテスト全部（どちらからも漏れない・両方に入らない）
+  const all = readdirSync(join(ROOT, 'tests')).filter(f => f.endsWith('.test.js')).map(f => `tests/${f}`).sort();
+  assert.ok(ALONE_TESTS.includes('tests/ui-deep-recursion.test.js'));
+  assert.deepEqual([...parallelTests(), ...ALONE_TESTS].sort(), all);
+
+  const dir = mkdtempSync(join(tmpdir(), 'cppv-alone-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const prev = process.env.HARNESS_STAMP_DIR;
+  process.env.HARNESS_STAMP_DIR = dir;
+  t.after(() => { if (prev === undefined) delete process.env.HARNESS_STAMP_DIR; else process.env.HARNESS_STAMP_DIR = prev; });
+  const commit = () => bash('commit-gate.py', 'git commit -m x', ROOT, { HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: 'package.json' });
+
+  assert.equal(completeCoverage(), false);                              // coverage:check をまだ流していない
+  writeStamp(coverageStampName(true));                                  // coverage:check -- --defer-alone
+  assert.equal(commit(), 'deny');
+  assert.equal(completeCoverage(), true);                               // npm run test:alone
+  assert.equal(commit(), null);
+  writeStamp(coverageStampName(true), {}, 'old-hash');                  // そのあとでソースが変わった
+  assert.equal(completeCoverage(), false);
+  assert.equal(coverageStampName(false), 'coverage');                   // 後回しにしなければ、そのまま印が付く
+});
 
 test('コミットの前に、変えたものに応じて coverage:check・test:dom の印を求める', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cppv-stamp-'));

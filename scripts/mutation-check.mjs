@@ -6,6 +6,7 @@
  *   node scripts/mutation-check.mjs                   # ふだん：前に通ってから「壊すファイル・テストのファイル・壊し方」が変わった通りだけ
  *   node scripts/mutation-check.mjs --all             # 全部の通り（高々 1 日 1 回、人の手で。CI には載せない。台帳 XR-034）
  *   node scripts/mutation-check.mjs [名前の一部...]   # 名前にそれを含むものだけ
+ *   node scripts/mutation-check.mjs --defer-alone     # 単独で流すテスト（lib/alone-tests.mjs）を使う通りを後回しにする（--alone はその通りだけ。npm run test:alone が使う。HAR-043）
  *   node scripts/mutation-check.mjs --status [ファイル...]   # 印の確かめ（commit-gate.py が使う）：ファイルに関わる通りのうち、まだ流していないもの
  *
  * 一時的な作業ツリー（HEAD に、今の作業中の変更を重ねたもの）で、ソースやハーネスを 1 か所ずつわざと壊し、
@@ -24,6 +25,7 @@ import { cpus, tmpdir } from 'node:os';
 import { stampDir } from './harness-stamp.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { overlayFiles } from './lib/worktree-overlay.mjs';
+import { ALONE_TESTS } from './lib/alone-tests.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 
@@ -228,6 +230,12 @@ const MUTATIONS = [
   // 呼び出しの深さの上限で、画面が動く（HAR-033、台帳 XR-021）
   { name: '評価器：呼び出しの深さの上限をなくす（止まらない再帰が、深くなりすぎたと説明せずに最大ステップ数で止まる）', file: 'src/engine/interpreter.js',
     from: 'export const MAX_CALL_DEPTH = 3000;', to: 'export const MAX_CALL_DEPTH = Infinity;', test: 'tests/ui-deep-recursion.test.js' },
+  // 深い再帰の画面のテストを単独で流す（HAR-043）
+  ...[
+    ['単独で流すテストを、ほかと並べて流す', "f.endsWith('.test.js') && !ALONE_TESTS.includes(f)", "f.endsWith('.test.js')"],
+    ['後回しにしても、全部を確かめた印を書く', "deferAlone ? 'coverage-part' : 'coverage'", "'coverage'"],
+    ['後回しにした確認のあとでソースが変わっても、印を仕上げる', '  if (!r.ok) return false;', '  if (!r.stamp) return false;'],
+  ].map(([name, from, to]) => ({ name: `単独のテスト：${name}`, file: 'scripts/lib/alone-tests.mjs', from, to, test: 'tests/harness.test.js' })),
   // 見張りが自分に当たる（HAR-034、台帳 XR-022）
   { name: 'hook：while・until の条件の pgrep -f を止めない', file: '.claude/hooks/command-guard.py',
     from: '    if pgrep_full_in_wait(command):', to: '    if False:', test: 'tests/harness.test.js' },
@@ -925,11 +933,15 @@ async function main() {
     process.exit(stale.length ? 1 : 0);
   }
   const all = args.includes('--all');
-  const only = args.filter(a => a !== '--all');
+  const deferAlone = args.includes('--defer-alone'), aloneOnly = args.includes('--alone');
+  const only = args.filter(a => !['--all', '--defer-alone', '--alone'].includes(a));
+  const isAlone = (m) => ALONE_TESTS.includes(m.test);
   const keysAtStart = new Map(MUTATIONS.map(m => [m.name, mutationKey(m)]));   // 確かめる中身（途中で変わった通りは印に書かない。HAR-004）
-  const targets = all ? MUTATIONS
+  const selected = all ? MUTATIONS
     : only.length ? MUTATIONS.filter(m => only.some(o => m.name.includes(o)))
     : selectStale(MUTATIONS, readMutationStamp().keys ?? {});
+  const targets = selected.filter(m => deferAlone ? !isAlone(m) : aloneOnly ? isAlone(m) : true);
+  if (deferAlone && targets.length < selected.length) console.log(`単独で流すテストを使う ${selected.length - targets.length} 通りは後回し（ほかの確認が終わったら npm run test:alone）`);
   if (!targets.length) {
     console.log(only.length ? '名前に合う通りがない' : `前に通ってから変わった通りはない（${MUTATIONS.length} 通り。全部を流すときは --all）`);
     process.exit(only.length ? 1 : 0);
@@ -982,20 +994,21 @@ async function main() {
       p.on('close', (code, signal) => { clearTimeout(timer); running.delete(p); res(signal === 'SIGKILL' ? 'timeout' : code === 0); });
     });
   }
-  /** 仕事の列を、作業ツリーの数だけ並べて片付ける（作業ツリーごとに 1 つずつ） */
-  async function pool(items, work) {
-    const queue = [...items];
+  /** 仕事の列を、作業ツリーの数だけ並べて片付ける（作業ツリーごとに 1 つずつ）。単独で流すテストの仕事は、ほかが終わってから 1 つずつ（HAR-043） */
+  async function pool(items, testOf, work) {
+    const queue = items.filter(x => !ALONE_TESTS.includes(testOf(x)));
     await Promise.all(dirs.map(async (dir) => { while (queue.length) await work(dir, queue.shift()); }));
+    for (const x of items.filter(x => ALONE_TESTS.includes(testOf(x)))) await work(dirs[0], x);
   }
 
   // 壊す前に、使うテストがすべて通ることを確かめる（もともと失敗していたら、見つけたことにならない）
   const broken = [];
-  await pool([...new Set(targets.map(m => m.test))], async (dir, t) => { if (await passes(dir, t) !== true) broken.push(t); });
+  await pool([...new Set(targets.map(m => m.test))], t => t, async (dir, t) => { if (await passes(dir, t) !== true) broken.push(t); });
   if (broken.length) { console.log(`✗ 壊す前から ${broken.join('・')} が失敗している（先に直す）`); process.exit(1); }
 
   let missed = 0;
   const passed = {}, failed = [];
-  await pool(targets, async (dir, m) => {
+  await pool(targets, m => m.test, async (dir, m) => {
     const p = join(dir, m.file);
     const orig = m.from === null ? null : readFileSync(p, 'utf8');
     if (orig !== null && orig.split(m.from).length !== 2) {
@@ -1014,9 +1027,10 @@ async function main() {
   });
   console.log(missed ? `\n${targets.length} 通りのうち ${missed} 通りを見逃した（テストを直す）` : `\n${targets.length} 通りすべてを、テストが見つけた（${jobs} つ並べて流した）`);
   // 見つけた通りの鍵を印に書く（コミットの前に、hook がコミットするファイルに関わる通りを照らし合わせる）
+  const full = all && targets.length === MUTATIONS.length;   // 後回しにした通りがあれば、全部を流したことにしない
   const changed = targets.filter(m => keysAtStart.get(m.name) !== mutationKey(m)).length;
-  writeMutationStamp(passed, { full: all && !missed && !changed, drop: failed });
-  console.log(`印を書いた（.harness/mutation.json。${Object.keys(passed).length} 通り${all && !missed && !changed ? '。全部の通りを流した日時も' : ''}）`);
+  writeMutationStamp(passed, { full: full && !missed && !changed, drop: failed });
+  console.log(`印を書いた（.harness/mutation.json。${Object.keys(passed).length} 通り${full && !missed && !changed ? '。全部の通りを流した日時も' : ''}）`);
   if (changed) console.log(`確かめている途中で ${changed} 通りのファイルが変わったので、その通りは印に書かない（もう一度流す）`);
   process.exit(missed ? 1 : 0);
 }

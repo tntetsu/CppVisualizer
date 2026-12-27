@@ -86,7 +86,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - **ルーチン**（JavaVisualizer で決めたもの。Phase 0 の途中から、スクリプトを写して始める）：
   - `src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：通ると印が書かれ、`commit-gate.py` が照らし合わせる）。テストが通っていない行のうち、理由（`tests/coverage-allowlist.json`）のないものが出たら、(1) 届く行ならテストを足す（本物と比べられるものは比較のケースに、比べられないものは決めた形のテストに）、(2) 届かない守りの行なら理由を書いて登録する。CI もこれで流す
   - エンジン（トレースの形）か言語プロファイル（画面への見せ方）を変えたら、コミットの前に `npm run test:dom`（**hook が強制する**。表示が変わったら、コミットのメッセージに「test:dom」と意図した違いを書く）（HEAD と作業中のソースで、全サンプル × 全タブの表示を比べる）を流し、出た違いが意図どおりかを読む
-  - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）が要るときは、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 417 秒 → 同時に 267 秒。空きメモリの最小 1.4 GB。わざと壊す確認は作業ツリー 4 つで並べる）。落ちたものだけを流し直す。終わりを `while pgrep -f …` で待たない（自分に当たって抜けない。hook が止める。HAR-034）
+  - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）が要るときは、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 417 秒 → 同時に 267 秒。空きメモリの最小 1.4 GB。わざと壊す確認は作業ツリー 4 つで並べる。`coverage:check` と `mutation:check` には `-- --defer-alone` を付け、3 つとも終わってから `npm run test:alone` を流す：深い再帰の画面のテストは、同時に流すとメモリが足りずに時間切れになるので、単独で流す。流すまでコミットの印が付かない。HAR-043）。落ちたものだけを流し直す。終わりを `while pgrep -f …` で待たない（自分に当たって抜けない。hook が止める。HAR-034）
   - わざと壊す確認（mutation）は、ふだん（コミットの前・ループ）は変わった通りだけを流す（`npm run mutation:check`。コミットするファイルに関わる通りの印を **hook が照らし合わせる**）。全部の通り（`-- --all`）は高々 1 日 1 回、人の手で流す。CI には載せない（HAR-036、台帳 XR-034）
 
 ## JavaVisualizer の手本
@@ -99,6 +99,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 npm install                     # 兄弟ディレクトリに ../JSInterpreter-core・../JSVisualizer-multilang が必要（file: 依存）。画面の JS のエンジンは ../JSInterpreter-lezer から作る
 npm test                        # 全テスト（本物との比較に gcc・gdb が必要。結果は tests/.cache/ に残す）
 npm run coverage:check          # カバレッジの抜けの確認（2 分ほど）
+npm run test:alone              # 単独で流すテスト（深い再帰の画面）だけ。coverage:check・mutation:check を -- --defer-alone で流したあとに（HAR-043）
 npm run test:dom                # 画面の回帰テスト（HEAD と作業中のソースを比べる。C 版・C++ 版。ポート 8129・8130）（比べる相手の記録は ~/.cache/cppvisualizer/test-dom/ に置いて再利用する。--no-cache で撮り直す。HAR-024）
 node scripts/build.mjs --serve  # ビルドして確認 http://127.0.0.1:8125/（C++ 版）・/c/（C 版）（Python は 8123、Java は 8124）
 node scripts/run.mjs main.c [入力]       # エンジンだけで実行（.cpp なら C++ として。エラーは既定で英語。--lang ja で日本語）

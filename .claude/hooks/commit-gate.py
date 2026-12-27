@@ -31,7 +31,8 @@ import sys
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 JSV = os.path.realpath(os.path.join(ROOT, "..", "JSVisualizer-multilang"))
 
-COVERAGE_PATHS = ("src/", "tests/", "samples/", "scripts/coverage-check.mjs", "package.json")
+COVERAGE_PATHS = ("src/", "tests/", "samples/", "scripts/coverage-check.mjs", "scripts/test.mjs",
+                  "scripts/lib/alone-tests.mjs", "package.json")
 TEST_DOM_PATHS = ("src/engine/", "src/lang/", "samples/")
 DOCS_PATHS = ("CLAUDE.md", "docs/", "README.md", "README.en.md", "manual/")
 DOCS_TESTS = ("tests/docs.test.js", "tests/manual.test.js")
@@ -189,7 +190,8 @@ def main():
                 if not r.get("ok"):
                     why = "まだ流していない" if r.get("reason") == "missing" else "流したあとでソースが変わった"
                     deny(f"src/・tests/ などを変えたコミットの前に、npm run coverage:check を通してください（{why}）。"
-                         "通ると印（.harness/coverage.json）が書かれ、コミットできるようになります")
+                         "通ると印（.harness/coverage.json）が書かれ、コミットできるようになります。"
+                         "--defer-alone で流したときは、ほかの確認が終わってから npm run test:alone も流してください（HAR-043）")
                     return
             if any(f.startswith(TEST_DOM_PATHS) for f in files):
                 r = check("test-dom")
