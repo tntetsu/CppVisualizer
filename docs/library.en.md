@@ -18,7 +18,7 @@ One ES module with no dependencies (the shared core and `@lezer/cpp` are bundled
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.21.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.22.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 Download `c-interpreter-X.Y.Z.js` / `cpp-interpreter-X.Y.Z.js` from a [GitHub Release](https://github.com/tntetsu/CppVisualizer/releases) (tag `cpp-interpreter-vX.Y.Z`) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './cpp-interpreter-0.1.21.js';
+import { run } from './cpp-interpreter-0.1.22.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 `c-interpreter-cli-X.Y.Z.mjs` and `cpp-interpreter-cli-X.Y.Z.mjs` in the Release (one file each, library included). **The language is set by which CLI you run** (the file extension is ignored).
 
 ```bash
-node c-interpreter-cli-0.1.21.mjs main.c                    # print the output
-node c-interpreter-cli-0.1.21.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
-node cpp-interpreter-cli-0.1.21.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
+node c-interpreter-cli-0.1.22.mjs main.c                    # print the output
+node c-interpreter-cli-0.1.22.mjs main.c input.txt          # scanf reads input.txt (same as --stdin input.txt)
+node cpp-interpreter-cli-0.1.22.mjs main.cpp --trace out.json   # write the trace as JSON (traceToJSON format)
 ```
 
 | Option | Meaning |
@@ -81,7 +81,7 @@ Only these exports are promised (the same in `c-interpreter.js` and `cpp-interpr
 | `repr(value)` | How the value is written in C, as on the site (`'a'`, `&a[1]`, `{1, 2, 3}`, `Point{1, 2}`, `"hi"`, `?`). Never calls user code |
 | `typeName(value)` | The value's type name (`int [3]`, `struct P`, `int *`, `vector<int>`). `null` for numbers, whose type the value alone does not decide |
 | `traceToJSON(trace, options?)` | Turns a whole trace into JSON-safe form (for storing learning logs) |
-| `VERSION` | The version (`'0.1.21'`; the same for C and C++) |
+| `VERSION` | The version (`'0.1.22'`; the same for C and C++) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source, language }` (shared-core tag and commit, CppVisualizer commit, `'c'` or `'cpp'`) |
 
 ### run(source, options?)
@@ -380,7 +380,7 @@ Old versions are not patched (a bug fix is a new PATCH). The contents of a versi
 
 | Version | Date | Changes |
 |---|---|---|
-| Next version | — | A pointer-to-function variable (`thread t(fp, 5);`) or `&function` (`thread u(&f, 7);`) can be passed to `std::thread` and `std::async` (`internal-error` in 0.1.18–0.1.21) |
+| 0.1.22 | 2026-12-30 | A pointer-to-function variable (`thread t(fp, 5);`) or `&function` (`thread u(&f, 7);`) can be passed to `std::thread` and `std::async` (`internal-error` in 0.1.18–0.1.21) |
 | 0.1.21 | 2026-12-29 | `assert` is available (`<assert.h>` in C, `<cassert>` in C++; [ADR-051](adr/ADR-051-assert.md); `Unsupported` up to 0.1.20). A failed assertion stops with `error.type` `'AssertionFailed'`. With `#define NDEBUG` before the header, the condition is not evaluated. `<iomanip>` and `<sstream>` are available ([ADR-052](adr/ADR-052-iomanip-sstream.md); `Unsupported` up to 0.1.20): the formatting manipulators (`setw` applies to the next value only, the others stay in effect), `stringstream`, `ostringstream`, `istringstream`, `getline` with a delimiter, `cin.eof()`, `fail()`, `clear()`, `cin >> bool` and `!cin`. Values in JSON gain `"type": "stringstream"`. Fixed valid programs that used to be rejected: in C, `typedef int bool;` (without `<stdbool.h>`, `bool`, `true` and `false` are ordinary names; `bool b;` without the header is now `unknown type name 'bool'`, as in gcc), a variable with the same name as a type (`node node = &s;`), `printf("%.*s", n, p)`, `strncpy` and `strncmp` on an array with no terminating `\0` (reads at most n characters), `printf` with many subscripted arguments; in C++, `vector<int> v{1, 2, 3};`, `unsigned(3)` and `long(x)`, `i < int(v.size())`, `for (auto &c : a) c = 1;` over an array with no values yet, and a user-defined `operator<<(ostream &, const vector<int> &)` |
 | 0.1.20 | 2026-12-27 | When `find`, `count`, `lower_bound`, `upper_bound` or `binary_search` is given a value that cannot be compared with the elements, the English message now matches g++ (`no match for 'operator==' (operand types are 'std::__cxx11::basic_string<char>' and 'const int')`: types are spelled as inside the library, the value gets `const`, and the value comes first for `upper_bound` and `binary_search`; up to 0.1.19 it was `'std::string' and 'int'`). Using a pointer or reference to a `vector` element taken before the `vector` reallocated stops with `UndefinedBehavior:use-after-free` (up to 0.1.19 it read or wrote the current element). The value of an invalidated iterator, pointer or reference has `"invalid": true` and its `repr` is `(invalid)` (a `map` or `set` iterator to an erased element was `m.?` up to 0.1.19). Pointers and references to elements used across a `swap` are `Unsupported` ([ADR-050](adr/ADR-050-stale-vector-pointers.md)) |
 | 0.1.19 | 2026-12-15 | Labels and `goto` work ([ADR-049](adr/ADR-049-goto.md); `Unsupported` up to 0.1.18). A `goto` can jump to a label in the block containing it or in an enclosing block (jumping from outside into a loop body or another block is `Unsupported`). In C, variables whose declarations were skipped by a forward jump exist without a value; in C++, a `goto` that skips an initialization is a `CompileError` with the g++ wording `jump to label`. Jumping back in C++ calls the destructors of objects created after the label. An undefined or duplicate label is a `CompileError` with the gcc wording, and an unused label gets the same notice as gcc. The address of a label `&&name` and `goto *p;` (GNU extensions) are `Unsupported`. Events of `goto` statements carry no value |

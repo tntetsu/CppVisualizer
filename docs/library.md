@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.21.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.22.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.21.js';
+import { run } from './cpp-interpreter-0.1.22.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.21.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.21.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.21.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.22.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.22.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.22.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.21.mjs main.cpp --trace out.json   # トレース�
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.21'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.22'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -380,7 +380,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | `std::thread`・`std::async` に、関数へのポインタの変数（`thread t(fp, 5);`）と `&関数`（`thread u(&f, 7);`）を渡せる（0.1.18〜0.1.21 は `internal-error`） |
+| 0.1.22 | 2026-12-30 | `std::thread`・`std::async` に、関数へのポインタの変数（`thread t(fp, 5);`）と `&関数`（`thread u(&f, 7);`）を渡せる（0.1.18〜0.1.21 は `internal-error`） |
 | 0.1.21 | 2026-12-29 | `assert`（C の `<assert.h>`、C++ の `<cassert>`）が使える（[ADR-051](adr/ADR-051-assert.md)。0.1.20 までは `Unsupported`）。成り立たないと `error.type` が `'AssertionFailed'` で止まる。`#define NDEBUG` をヘッダーの前に書くと、条件を評価しない。`<iomanip>`・`<sstream>` が使える（[ADR-052](adr/ADR-052-iomanip-sstream.md)。0.1.20 までは `Unsupported`）：書式の操作子（`setw` は次の 1 つだけ、ほかは効き続ける）、`stringstream`・`ostringstream`・`istringstream`、区切りの文字を渡す `getline`、`cin.eof()`・`fail()`・`clear()`、`cin >> bool`、`!cin`。値の JSON に `"type": "stringstream"`。本物では動くのに止めていた書き方を直した（台帳 XR-070）：C の `typedef int bool;`（`<stdbool.h>` を読み込まないときの `bool`・`true`・`false` はふつうの名前。読み込まずに `bool b;` と書くと、gcc と同じ `unknown type name 'bool'`）、型と同じ名前の変数（`node node = &s;`）、終端の `\0` のない配列の `printf("%.*s", n, p)`・`strncpy`・`strncmp`（n 文字までしか読まない）、添字の引数が多い `printf`、C++ の `vector<int> v{1, 2, 3};`、`unsigned(3)`・`long(x)`、`i < int(v.size())`、まだ値のない配列を回す `for (auto &c : a) c = 1;`、自分で書いた `operator<<(ostream &, const vector<int> &)` |
 | 0.1.20 | 2026-12-27 | `find`・`count`・`lower_bound`・`upper_bound`・`binary_search` に要素と比べられない値を渡したときの英語の文面を g++ と同じにした（`no match for 'operator==' (operand types are 'std::__cxx11::basic_string<char>' and 'const int')` のようにライブラリの中の型の書き方で、値に `const` が付き、`upper_bound`・`binary_search` は値が左。0.1.19 までは `'std::string' and 'int'`）。`vector` が領域を取り直す前に取った、要素へのポインタ・参照を使うと `UndefinedBehavior:use-after-free` で止まる（0.1.19 までは、いまの要素を読み書きしていた）。使えなくなったイテレーター・ポインタ・参照の値は `"invalid": true`、`repr` は `(invalid)`（消した要素を指す `map`・`set` のイテレーターは 0.1.19 まで `m.?`）。`swap` をまたいだ要素へのポインタ・参照は `Unsupported`（[ADR-050](adr/ADR-050-stale-vector-pointers.md)） |
 | 0.1.19 | 2026-12-15 | ラベルと `goto` が使える（[ADR-049](adr/ADR-049-goto.md)。0.1.18 までは `Unsupported`）。飛べるのは、`goto` を含むブロックか、その外側のブロックのラベル（外からループの本体などの中へ飛ぶのは `Unsupported`）。C は、前へ飛んで飛び越えた宣言の変数を値のない状態で作り、C++ は、初期化を飛び越える `goto` を g++ と同じ `jump to label` の `CompileError` にする。後ろへ飛ぶと、C++ はラベルより後に作ったオブジェクトのデストラクタを呼ぶ。定めていないラベル・同じ名前のラベルは gcc と同じ `CompileError`、使わないラベルは gcc と同じ注意。ラベルのアドレス `&&名前`・`goto *p;`（GNU の拡張）は `Unsupported`。`goto` の文のイベントは値を書かない |
