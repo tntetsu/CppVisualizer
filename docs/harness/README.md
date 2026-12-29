@@ -82,6 +82,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [041](HAR-041-tag-listing-misjudged.md) | 画面の作業ブランチのタグの一覧を見るだけのコマンド（`git -C JSVisualizer-multilang tag --sort=-creatordate`・`--contains HEAD` など）を、hook（`commit-gate.py`）がタグを作る形と取り違えて止めた（GoVisualizer の HAR-023 で見つかった。台帳 XR-042） | `commit-gate.py`（`tag_creates`：タグの名前があり、一覧の形の選択肢がないときだけタグを作る形とみなす。選択肢の値は名前とみなさない）・`tests/harness.test.js`・`mutation-check.mjs` に 2 通り | 済み |
 | [042](HAR-042-siblings-stale-worktrees.md) | 画面の比べ（`check-siblings.mjs`）が SIGKILL で止められると、兄弟のリポジトリに一時的な作業ツリーが登録されたまま残る（JavaVisualizer に 1 つ残っていた。HAR-037 の起動時の片付けがなかった） | `check-siblings.mjs`（名前にプロセスの番号を入れ、起動のときに各リポジトリと /tmp の残りを片付ける）・`scripts/lib/siblings.mjs` の `staleSiblingDirs`・`tests/siblings.test.js`・`mutation-check.mjs` に 2 通り | 済み |
 | [043](HAR-043-deep-recursion-alone.md) | 3 つの確認を同時に流すと、深い再帰の画面のテストがメモリ不足で時間切れになった（3 回のうち 2 回。単独では通る） | `scripts/lib/alone-tests.mjs`（単独で流すテストの一覧）・`scripts/test.mjs`・`--defer-alone`（後回し。`npm run test:alone` を流すまでコミットの印が付かない） | 済み |
+| [044](HAR-044-coverage-reported-unreached-line.md) | どのテストも届かない行を、カバレッジがふだん「通っている」と数えていて、ときどきだけ `coverage:check` が落ちた。その行にエンジンの誤りがあった（`thread t(fp, 5);` で落ちる） | 届く題材（`tests/cpp-cases/73_thread_function_pointer.cpp`）とわざと壊す確認 1 通り。`coverage:check` が「理由のない行」と言ったら、流し直して通っても、届くテストがあるかを確かめる |
 
 ## エージェントが使う道具
 

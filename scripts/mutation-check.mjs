@@ -785,6 +785,8 @@ const MUTATIONS = [
     from: '    if (this.shadowed) throw new Bail();', to: '', test: 'tests/oracle.test.js' },
   { name: 'XR-070：添字の引数の多い呼び出しを、関数の中の関数の定義と読んだまま（構文エラーになる）', file: 'src/engine/parse.js',
     from: '    st = nestedCall = errNode.parent.parent;', to: '', test: 'tests/oracle.test.js' },
+  { name: 'HAR-044：thread・async に渡した関数へのポインタから、関数の定義を引かない（エンジンの誤りで落ちる）', file: 'src/engine/interpreter.js',
+    from: 'else target = { fn: rt.functions.get(fnTarget(v, c.loc).key) };', to: 'else target = { fn: fnTarget(v, c.loc) };', test: 'tests/oracle.test.js' },
   // ADR-051：assert（台帳 XR-075）
   { name: 'ADR-051：成り立たない assert で止めない', file: 'src/engine/interpreter.js',
     from: 'if (truthy((yield rv(test, env, rt, d, cd)), test.loc)) return undefined;', to: 'yield rv(test, env, rt, d, cd); return undefined;', test: 'tests/assert.test.js' },

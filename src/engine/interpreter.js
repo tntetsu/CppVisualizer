@@ -572,7 +572,7 @@ function* prepareTask(info, env, rt, d, cd) {
   else {
     const v = yield rv(c, env, rt, d, cd);
     if (fn.kind === 'closure') target = { closure: v };
-    else target = { fn: fnTarget(v, c.loc) };
+    else target = { fn: rt.functions.get(fnTarget(v, c.loc).key) };   // 関数へのポインタ（thread t(fp, 5);・thread u(&f, 7);）：指す関数の定義を引く
   }
   const vals = [];
   for (const [i, a] of args.entries()) {

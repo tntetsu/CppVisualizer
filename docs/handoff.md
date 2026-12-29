@@ -16,15 +16,15 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - **文書**：ADR-051・052、library.md 日英（error.type・値の JSON・Known Limitations・数え上げ 13/16・「次の版」の行）、README 日英、C・C++ のマニュアル日英、開発計画、反映済みの印 ADR-052。古い「0. 最新」は handoff-history.md の先頭へ移した
 - **コミットした（`add9b6f`）。push した**（2026-12-29、田中さん「コミット・プッシュ・公開をお願いします」）。CI（run 52538276047）と公開の実行（run 52538287527）は成功。C 版・C++ 版の公開ページの app.bundle.js に新しいエンジン（ostringstream・assertOff）が入っていることを確かめた。確認は 3 回目ですべて通った：coverage:check（行 99.7%。理由のない行なし）、test:dom（67 本・4757 件の表示がすべて前と同じ）、わざと壊す確認（mutation。変わった通りをすべて見つけた）、test:alone。途中で直したもの：std-typedefs の表（iomanip・sstream で使える size_t など）、getline の先が const の文字列のときの文面（g++ と同じ `std::istringstream&`）
 - **台帳**：XR-070 を done、XR-075 は CppVisualizer にチェック（4 つとも付いたので done）。`../agentic-coding-notes` の `31c1829`（push していない）
-- **単体 0.1.21**（田中さん「単体 0.1.21 も出してください」）：版の文字を 0.1.21 に書き換えてコミットした。compare-lib-release は 354 件のうち 18 件だけが違う（新しい題材 9 本の日英）。確認は通った（coverage:check は同時に流した回に interpreter.js:575 の 1 行が「通っていない」と出たが、単独で流すと出ない。原因は確かめていない。test:dom は 67 本・4757 件すべて同じ）。残り：push → `node scripts/build-lib.mjs --release` → Release `cpp-interpreter-v0.1.21` → 公開の実行をもう 1 回（Pages の lib/ に 0.1.21 を置く）
-- **JS のエンジンのタグ上げの依頼**（jsinterpreter-lezer のセッションから。台帳 XR-073・XR-037）：ci.yml の INTERP_LEZER_REF と CLAUDE.md の一覧を multilang-lezer-2026.12.27 → 2026.12.29 に。まだ手を付けていない（0.1.21 のあと。確認・コミット・台帳 XR-037 の 1 行まで進めてよい。push は依頼元。済んだらコミットの番号と確かめたことを返す）
+- **単体 0.1.21**（田中さん「単体 0.1.21 も出してください」）：版の文字を 0.1.21 に書き換えてコミットした。compare-lib-release は 354 件のうち 18 件だけが違う（新しい題材 9 本の日英）。確認は通った（coverage:check は同時に流した回に interpreter.js:575 の 1 行が「通っていない」と出たが、単独で流すと出ない。原因は確かめていない。test:dom は 67 本・4757 件すべて同じ）。コミット `6f1d45f` を push し、Release `cpp-interpreter-v0.1.21`（4 つのファイル）を作った。公開の実行をもう 1 回流している（run 52541102825。成功。https://tntetsu.github.io/CppVisualizer/lib/cpp-interpreter-0.1.21.js が取れる）。**push の CI（run 52540954517）は落ちた**：coverage:check で interpreter.js:575（thread・async に関数へのポインタを渡す行。今回の変更の行ではない）が「通っていない」と出た。同じコミットの公開の実行では通り、手元でも同時に流した 1 回だけ出た。届くテストが実行によって通ったり通らなかったりする。**原因が分かって直した（コミット前。HAR-044）**：印を入れて全テストを流すと、どのテストもその行に届いていなかった（ふだんの「通っている」のほうがぶれ。印は元に戻した）。届く例 `void (*fp)(int) = addTo; thread t(fp, 5);`・`thread u(&addTo, 7);`・`async(gp, 21)` はエンジンの誤りで落ちていた（ADR-048 の段階 1 から）。interpreter.js の prepareTask を直し（関数へのポインタから定義を引く）、題材 tests/cpp-cases/73_thread_function_pointer.cpp（g++・gdb と同じ）、わざと壊す確認（mutation）1 通り、docs/harness/HAR-044・README の表、library.md 日英の「次の版」の行を足した。3 つの確認と test:alone は通った（test:dom は 67 本・4757 件同じ）。コミットした（下の「次にやること」の番号）。push は田中さんに確かめてから（0.1.21 にはこの誤りが残っている。次の版で直る）
+- **JS のエンジンのタグ上げ（jsinterpreter-lezer のセッションの依頼。台帳 XR-073・XR-037）＝ コミット済み（`a6074c1`）・push していない**：ci.yml の INTERP_LEZER_REF と CLAUDE.md を multilang-lezer-2026.12.29 に。新旧のタグのエンジンを取り出して、依頼に書かれた振る舞いの変化（`{ }` のアロー関数の次の行の `[`、同じ行の `(`・`[` の構文エラー、`&&` の文面、続けて読む形は前と同じ）を確かめた。画面の bundle（../JSVisualizer-multilang/web/interpreter.bundle.js。git に入っていない）を新しいタグで作り直した。push は依頼元が田中さんの許可を取って行う
 - この引継ぎの書き直しはコミットしていない（次の作業のコミットと一緒に出す。HAR-028）
 
 ### 次のセッションの最初にやること
 
-1. `git status -sb`。`gh run view 52538287527` で公開の実行の結果を見る（成功なら C 版・C++ 版の公開のページで `#include <sstream>` の例が動くことを確かめる。落ちていたら直す）。台帳 `../agentic-coding-notes` の `31c1829` は push していない
-2. 田中さんに確かめること：push と公開（C 版・C++ 版）、単体 0.1.21 を出すか、ADR-052 の ★1〜★4（案 a）でよいか、サンプル（samples/cpp/）に iomanip・sstream の例を足すか（足すならマニュアルの画像も撮り直す）
-3. push するなら `git log --oneline @{u}..HEAD` を見て、`git push origin <コミット>:main`。CI の結果を見る
+1. `git status -sb`（このリポジトリと `../agentic-coding-notes`）。push していないコミット：`a6074c1`（タグ上げ。push は依頼元）と、その次の HAR-044 の直し。台帳は `31c1829` と XR-037 の 1 行
+2. 田中さんに確かめること：HAR-044 の直しの push（タグ上げのコミットの上に乗っているので、一緒に出ていく）、直しを入れた単体 0.1.22 を出すか、ADR-052 の ★1〜★4（案 a）でよいか、サンプルに iomanip・sstream の例を足すか
+3. push のあとは CI の結果を見る（0.1.21 の push の CI run 52540954517 は HAR-044 の行で落ちたまま。次の push で通るはず）
 
 ### 利用者とのやり取りで決まっていること
 
