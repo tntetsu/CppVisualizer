@@ -38,6 +38,11 @@ const cases = [
   ['0 での割り算', prog('    int a = 1, b = 0;\n    printf("%d\\n", a / b);'), 'div-zero', 7],
   ['文字列リテラルの書き換え', prog('    char *s = "abc";\n    s[0] = \'x\';'), 'other', 7],
   ['\\0 のない文字列', prog('    char s[3] = {\'a\', \'b\', \'c\'};\n    printf("%s\\n", s);'), 'out-of-bounds', 7],
+  // 台帳 XR-070：%.*s・%.2s は精度の数までしか読まないが、精度が配列より長ければ範囲の外。strncmp も同じ
+  ['精度が配列より長い %.*s', prog('    char s[2] = {\'a\', \'b\'};\n    printf("%.*s\\n", 3, s);'), 'out-of-bounds', 7],
+  ['精度が配列より長い %.3s', prog('    char s[2] = {\'a\', \'b\'};\n    printf("%.3s\\n", s);'), 'out-of-bounds', 7],
+  ['精度の中に、値を入れていない文字がある %.2s', prog('    char s[3];\n    s[0] = \'a\';\n    printf("%.2s\\n", s);'), 'uninit', 8],
+  ['数が配列より長い strncmp', prog('    char s[3] = {\'a\', \'b\', \'c\'};\n    printf("%d\\n", strncmp(s, "abcd", 4));'), 'out-of-bounds', 7],
   ['無限の再帰', prog('    f(1);', 'int f(int n) { return f(n + 1); }'), 'stack-overflow', null],
   ['memset で配列の範囲の外まで書く', prog('    int a[3];\n    memset(a, 0, 4 * sizeof(int));'), 'out-of-bounds', 7],
   ['memcpy で読む側の範囲の外', prog('    int a[2] = {1, 2};\n    int b[4];\n    memcpy(b, a, sizeof(b));'), 'out-of-bounds', 8],
@@ -89,6 +94,11 @@ const cppCases = [
   // 継承・仮想関数（Phase 7。ADR-011）
   ['仮想デストラクタのない基底クラスへのポインタで、派生クラスのオブジェクトを delete', cpp('    B *p = new D();\n    delete p;', 'class B {\npublic:\n    virtual void f() {}\n    ~B() {}\n};\nclass D : public B {\npublic:\n    ~D() {}\n};'), 'other', 15],
   ['作っている途中のオブジェクトで純粋仮想関数を呼ぶ', cpp('    D d;', 'class B {\npublic:\n    B() {\n        init();\n    }\n    void init() {\n        f();\n    }\n    virtual void f() = 0;\n};\nclass D : public B {\npublic:\n    void f() override {}\n};'), 'other', 10],
+  // 台帳 XR-070：範囲 for の参照は、代入するだけなら止めない。参照の先を読めば止める。写す（auto c）なら、その場で読むので止める
+  ['範囲 for の参照の先（値を入れていない要素）を読む', cpp('    int a[2];\n    for (auto &c : a) {\n        cout << c << endl;\n    }'), 'uninit', 8],
+  ['範囲 for の参照の先（値を入れていない要素）に += する', cpp('    int a[2];\n    for (auto &c : a) {\n        c += 1;\n    }'), 'uninit', 8],
+  ['範囲 for の const の参照の先（値を入れていない要素）を読む', cpp('    int a[2];\n    int s = 0;\n    for (const auto &c : a) {\n        s += c;\n    }'), 'uninit', 9],
+  ['範囲 for で、値を入れていない要素を写す', cpp('    int a[2];\n    int s = 0;\n    for (auto c : a) {\n        s = 1;\n    }'), 'uninit', 8],
   ['new[] の範囲の外', cpp('    int *a = new int[2];\n    a[2] = 1;\n    delete[] a;'), 'out-of-bounds', 7],
   ['new T[n] の値を入れていない要素', cpp('    int *a = new int[2];\n    cout << a[1] << endl;\n    delete[] a;'), 'uninit', 7],
   ['文字列の範囲の外', cpp('    std::string s = "abc";\n    s[5] = \'x\';'), 'out-of-bounds', 7],

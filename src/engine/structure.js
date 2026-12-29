@@ -43,6 +43,12 @@ class StructureReader {
       }
       if (last) this.ctx.typedefs.set(last, T.int);
     }
+    // 型と同じ名前の変数・引数（node node = &s;・int bool = 3;。台帳 XR-070）：名前が型か変数かはブロックごとに変わる。ここでは追わず、形を読まない
+    const typeLike = (t) => t?.t === 'id' && (TYPE_WORDS.has(t.v) || this.ctx.typedefs.has(t.v) || t.v === 'bool');
+    this.shadowed = this.toks.some((t, k) => t.t === 'id' && (this.ctx.typedefs.has(t.v) || t.v === 'bool')
+      && (typeLike(this.toks[k - 1]) && this.toks[k - 1].v !== 'typedef' || this.toks[k - 1]?.v === '*' && typeLike(this.toks[k - 2]))
+      && this.toks[k + 1]?.t === 'op' && ['=', ';', ',', ')', '['].includes(this.toks[k + 1].v)
+      && !this.toks.slice(Math.max(0, k - 12), k).some(x => x.v === 'typedef'));
     // ヘッダーが定める size_t・int32_t など（ADR-041）
     for (const m of source.matchAll(/^[ \t]*#[ \t]*include[ \t]*<([^>]+)>/gm)) this.ctx.includeTypedefs(m[1]);
     // <pthread.h> のまだ扱わない型（pthread_attr_t など）も型の名前として読む。「まだ」と言うのは評価器（ADR-048 段階 3）
@@ -95,6 +101,7 @@ class StructureReader {
   // ── 関数の外 ──
 
   program() {
+    if (this.shadowed) throw new Bail();
     while (this.peek()) {
       const tk = this.peek();
       if (tk.t === 'id' && STMT_WORDS.has(tk.v) || tk.t === 'op' && tk.v === '}') {

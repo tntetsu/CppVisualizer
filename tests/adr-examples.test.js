@@ -2672,3 +2672,60 @@ test('ADR-050 例 4：代入の右辺の中で push_back しても、左辺の m
   // 参照を通す左辺は、右辺のあとも古い領域を指す
   assert.equal(cppError(`${top}vector<int> v = {1};\nint g() { v.push_back(2); return 7; }\nint main() {\n    int &r = v[0];\n    r = g();\n    return 0;\n}\n`).cause.kind, 'use-after-free');
 });
+
+// ── ADR-051：assert（台帳 XR-075） ──
+
+test('ADR-051 例 1：成り立つ assert は何もしない', () => {
+  assert.equal(stdout('#include <assert.h>\n#include <stdio.h>\n\nint main(void) {\n    int n = 3;\n    assert(n > 0);\n    printf("%d\\n", n);\n    return 0;\n}\n'), '3\n');
+});
+
+test('ADR-051 例 2：成り立たない assert は、その行で止まり、条件を見せる。それまでの出力は残る', () => {
+  const e = runError('#include <assert.h>\n#include <stdio.h>\n\nint half(int n) {\n    assert(n % 2 == 0);\n    return n / 2;\n}\n\nint main(void) {\n    printf("%d\\n", half(4));\n    printf("%d\\n", half(3));\n    return 0;\n}\n');
+  assert.equal(e.cause.kind, 'assert');
+  assert.equal(e.cause.loc.line, 5);
+  assert.match(e.message, /assert の条件 n % 2 == 0 が成り立ちませんでした（関数 half。/);
+  assert.equal(e.cause.english, "Assertion `n % 2 == 0' failed.");
+  assert.equal(Buffer.from(e.stdout).toString(), '2\n');
+});
+
+test('ADR-051 例 3：#define NDEBUG を #include <assert.h> の前に書くと、成り立たない assert でも止まらない（条件も評価しない）', () => {
+  assert.equal(stdout('#include <stdio.h>\n#define NDEBUG\n#include <assert.h>\n\nint main(void) {\n    int n = 0;\n    assert(n++ > 5);\n    printf("%d\\n", n);\n    return 0;\n}\n'), '0\n');
+});
+
+// ── ADR-052：<iomanip>・<sstream>（台帳 XR-075） ──
+
+const ioProg = (body) => `#include <iostream>\n#include <iomanip>\n#include <sstream>\n#include <string>\nusing namespace std;\n\nint main() {\n${body}\n    return 0;\n}\n`;
+const ssShown = (src) => {
+  const out = [];
+  for (const ev of new CDebugger(src, { lang: 'cpp' }).trace) {
+    const x = ev.frameEnvs?.at(-1)?.ss;
+    if (x === undefined) continue;
+    const s = vm.literal(x);
+    if (out.at(-1) !== s) out.push(s);
+  }
+  return out;
+};
+
+test('ADR-052 例 1：setw の幅は、次に書く 1 つの値だけに効く', () => {
+  assert.equal(cppOut(ioProg('    cout << setw(5) << 42 << 42 << endl;')), '   4242\n');
+});
+
+test('ADR-052 例 2：fixed・setprecision は、そのあとの値にも効き続ける', () => {
+  assert.equal(cppOut(ioProg('    cout << fixed << setprecision(2) << 3.14159 << " " << 2.0 << endl;')), '3.14 2.00\n');
+});
+
+test('ADR-052 例 3：stringstream の中身は、文字列と読む位置（▸）で見える', () => {
+  assert.deepEqual(ssShown(ioProg('    stringstream ss("12 34 56");\n    int a;\n    ss >> a;\n    cout << a << endl;')), ['"▸12 34 56"', '"12▸ 34 56"']);
+});
+
+test('ADR-052 例 4：最後まで読むと (eof, fail) と見え、while (ss >> x) が終わる', () => {
+  const src = ioProg('    stringstream ss("12 34 56");\n    int x;\n    int sum = 0;\n    while (ss >> x) {\n        sum += x;\n    }\n    cout << sum << endl;');
+  assert.equal(cppOut(src), '102\n');
+  assert.deepEqual(ssShown(src), ['"▸12 34 56"', '"12▸ 34 56"', '"12 34▸ 56"', '"12 34 56▸" (eof)', '"12 34 56▸" (eof, fail)']);
+});
+
+test('ADR-052 例 5：stringstream は写せない（g++ と同じエラー）', () => {
+  const e = cppError(ioProg('    stringstream a;\n    stringstream b = a;'));
+  assert.match(e.message, /stringstream は写せません/);
+  assert.match(e.gcc ?? e.english, /^use of deleted function 'std::__cxx11::basic_stringstream<_CharT, _Traits, _Alloc>::basic_stringstream\(const std::__cxx11::basic_stringstream<_CharT, _Traits, _Alloc>&\)/);
+});

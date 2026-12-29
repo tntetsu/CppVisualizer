@@ -12,7 +12,7 @@
  */
 import { CChar, UNINIT, isPtr, isCppString, isCppMap, decodeBytes, pointee, staleRegion } from '../engine/memory.js';
 import { typeName as engineTypeName, ptr, VA_SLOT } from '../engine/types.js';
-import { charLiteral, pointerText, INVALID } from '../engine/show.js';
+import { charLiteral, pointerText, INVALID, stringStreamText } from '../engine/show.js';
 import { iterInfo } from '../engine/iterators.js';
 
 const isBox = (v) => (Array.isArray(v) && !!v.__c) || v?.__type__ === 'CStruct' || isCppMap(v);
@@ -72,7 +72,9 @@ export function createEncoder() {
       case 'CFnPtr':
       case 'JSFunction': return { type: 'function', name: v.name };
       case 'CClosure': return { type: 'lambda', name: v.name };
-      case 'CStream': return { type: 'stream', name: v.name };
+      case 'CStream':   // 文字列のストリーム（ADR-052 ★4）：中身・読む位置（読めないストリームは null）・状態
+        if (Array.isArray(v.bytes)) return { type: 'stringstream', name: v.name, text: decodeBytes(v.bytes), pos: v.pos, eof: v.eof, fail: v.fail };
+        return { type: 'stream', name: v.name };
       case 'CManip': return { type: 'manipulator', name: v.name };
       case 'CppException': return { type: 'exception', class: exceptionClass(v.__c?.ctype), message: decodeBytes(v.msg ?? []) };
       // スレッド（ADR-048）：thread は動いているスレッドの見出しの名前か joined・detached・no thread、mutex は持っているスレッド、lock は持つ mutex
@@ -169,7 +171,8 @@ export function reprOf(value, language) {
     if (isPtr(v)) return pointerText(v);
     switch (kindOf(v)) {
       case 'CRef': return staleRegion(v.ptr) ? pointerText(v.ptr) : show(v.value);
-      case 'CFnPtr': case 'JSFunction': case 'CClosure': case 'CStream': case 'CManip': return v.name;
+      case 'CStream': return Array.isArray(v.bytes) ? stringStreamText(v) : v.name;
+      case 'CFnPtr': case 'JSFunction': case 'CClosure': case 'CManip': return v.name;
       case 'CppException': return `${exceptionClass(v.__c?.ctype)}(${JSON.stringify(decodeBytes(v.msg ?? []))})`;
       case 'CThread': return /^thread /.test(v.state) ? v.state : `(${v.state})`;   // 画面と同じ（ADR-048）
       case 'CMutex': return v.owner ? `locked (${v.owner})` : 'unlocked';

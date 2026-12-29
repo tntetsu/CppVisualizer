@@ -236,7 +236,7 @@ def srepr(v, depth=0):
         if is_pattern(v):
             return '?'
         return srepr(atomic_value(v), depth)
-    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(basic_)?[io]stream', str(t.unqualified())):   # ostream &os（Phase 7c）
+    if code == gdb.TYPE_CODE_STRUCT and re.match(r'std::(__cxx11::)?(basic_)?[io]?(string)?stream', str(t.unqualified())):   # ostream &os（Phase 7c）
         return '<stream>'
     if code == gdb.TYPE_CODE_STRUCT and str(t.unqualified()) in STD_EXCEPTIONS:   # 標準の例外：中身は比べない
         return '<exception>'
@@ -409,7 +409,7 @@ def visible_vars(frame, line, visited):
                 continue
             # 範囲 for のためにコンパイラが作る変数（__for_range・__for_begin・__for_end）は、ソースにない（ADR-009 の追記 5a）
             # ラムダ式のクロージャ（__closure。キャプチャした変数はこの中。エンジンの側も比べない。Phase 6b）
-            if sym.name.startswith('__for_') or sym.name == '__closure':
+            if sym.name.startswith('__for_') or sym.name in ('__closure', '__PRETTY_FUNCTION__'):   # __PRETTY_FUNCTION__ は assert のマクロが使う関数の名前（ADR-051）
                 continue
             # va_list（<stdarg.h>。中身は処理系の作り。エンジンの側も比べない。ADR-031）
             if str(sym.type) == 'va_list':

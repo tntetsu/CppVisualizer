@@ -202,8 +202,7 @@ export function formatPrintf(fmtCodes, args, types, loc) {
       case 's': {
         const { v } = nextArg();
         if (v === null) { pushStr(pad('(null)', false, f, '', false)); break; }
-        let codes = readCString(v, loc);
-        if (prec !== null) codes = codes.slice(0, prec);
+        const codes = readCString(v, loc, prec ?? Infinity);   // 精度があれば、その数までしか読まない（終わりの \0 がなくてもよい）
         const fill = Math.max(0, f.width - codes.length);
         if (!f.minus) for (let k = 0; k < fill; k++) out.push(32);
         out.push(...codes);
@@ -540,7 +539,7 @@ export const BUILTINS = {
   strcpy(args, ctx) { writeBytes(ctx, args[0], [...readCString(args[1], ctx.loc), 0]); return args[0]; },
   strncpy(args, ctx) {
     const n = Number(args[2]);
-    const s = readCString(args[1], ctx.loc).slice(0, n);
+    const s = readCString(args[1], ctx.loc, n);
     while (s.length < n) s.push(0);
     writeBytes(ctx, args[0], s);
     return args[0];
@@ -551,7 +550,7 @@ export const BUILTINS = {
     return args[0];
   },
   strcmp(args, ctx) { return Math.sign(cmpBytes(readCString(args[0], ctx.loc), readCString(args[1], ctx.loc))); },
-  strncmp(args, ctx) { return Math.sign(cmpBytes(readCString(args[0], ctx.loc), readCString(args[1], ctx.loc), Number(args[2]))); },
+  strncmp(args, ctx) { return Math.sign(cmpBytes(readCString(args[0], ctx.loc, Number(args[2])), readCString(args[1], ctx.loc, Number(args[2])), Number(args[2]))); },
   memset(args, ctx) {
     const b = Number(BigInt.asUintN(8, toBig(args[1])));
     for (const { type, ref } of scalarRange(args[0], Number(args[2]), ctx.loc, { writing: true, fn: 'memset' })) {

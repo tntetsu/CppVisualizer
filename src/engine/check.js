@@ -12,7 +12,7 @@
 import { CCompileError } from './errors.js';
 import {
   T, ptr, func, smartType, isSmart, isOwningSmart, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
-  promote, usualArith, typeName, gccTypeName, sameType, isStream, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
+  promote, usualArith, typeName, gccTypeName, sameType, isStream, streamWrites, streamReads, streamFits, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
   isPair, pairType, hasTparam, needsCopyCall, userCopyCtor, hasValist, isAdapter, isPlainVector, userOrdered,
   isAtomic, isDuration, isSyncType, isThreadType, futureType, scopedLockType,
 } from './types.js';
@@ -37,7 +37,7 @@ const UNSUPPORTED_LIBRARY = new Set([
   'div', 'ldiv', 'llabs', 'getenv', 'system', 'abort',
   'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'log2', 'exp2', 'cbrt', 'hypot', 'trunc', 'lround', 'fmin', 'fmax',
   'isxdigit', 'ispunct', 'isprint', 'iscntrl', 'isgraph',
-  'clock', 'difftime', 'localtime', 'strftime', 'assert',
+  'clock', 'difftime', 'localtime', 'strftime',
   // <pthread.h>・<unistd.h> のうち、段階 3（ADR-048 の追記）でまだ扱わないもの
   'pthread_self', 'pthread_equal', 'pthread_cancel', 'pthread_once', 'pthread_cond_timedwait', 'pthread_attr_init', 'pthread_attr_destroy', 'pthread_attr_setdetachstate',
   'pthread_mutexattr_init', 'pthread_mutexattr_destroy', 'pthread_mutexattr_settype', 'pthread_rwlock_init', 'pthread_rwlock_destroy', 'pthread_rwlock_rdlock',
@@ -63,6 +63,32 @@ const isMapPair = (t) => isStruct(t) && !!t.mapPair;   // map の要素の pair�
 
 /** スレッド・時間の型の、g++ の文面の書き方（chrono::milliseconds は {aka …} を付ける。g++ は aka の中の >> を > > と書く。ADR-048） */
 /** thread・mutex・lock・condition_variable・future・promise を写そうとしたときの g++ の文面（ADR-048） */
+/** g++ の書き方のストリームの型：'std::stringstream' {aka 'std::__cxx11::basic_stringstream<char>'}（ADR-052） */
+const gppStreamNames = (t) => (t === T.ostream ? ['std::ostream', 'std::basic_ostream<char>'] : t === T.istream ? ['std::istream', 'std::basic_istream<char>']
+  : [`std::${t.name}`, `std::__cxx11::basic_${t.name}<char>`]);
+const gppStreamQuoted = (t, amp = '') => { const [n, aka] = gppStreamNames(t); return `'${n}${amp}' {aka '${aka}${amp}'}`; };
+/** 文字列のストリームを写そうとしたときの g++ の文面（写すコンストラクタ・代入は消してある） */
+const sstreamDeleted = (t, assign = false) => {
+  const c = `std::__cxx11::basic_${t.name}<_CharT, _Traits, _Alloc>`;
+  return `use of deleted function '${assign ? `${c}& ${c}::operator=` : `${c}::basic_${t.name}`}(const ${c}&) [with _CharT = char; _Traits = std::char_traits<char>; _Alloc = std::allocator<char>]'`;
+};
+/** 引数のある書式の操作子（<iomanip>。ADR-052）と、g++ の戻り値の型の名前 */
+const MANIP_FUNCS = { setw: '_Setw', setprecision: '_Setprecision', setfill: '_Setfill' };
+/** 引数のない書式の操作子（<iostream> だけで使える。ADR-052） */
+const MANIP_NAMES = new Set(['fixed', 'scientific', 'defaultfloat', 'left', 'right', 'internal', 'hex', 'dec', 'oct', 'boolalpha', 'noboolalpha',
+  'showpoint', 'noshowpoint', 'showpos', 'noshowpos', 'showbase', 'noshowbase', 'uppercase', 'nouppercase', 'flush']);
+/** ストリームのメソッド（ADR-052）：[引数の数の候補, どのストリームで使えるか] */
+const STREAM_METHODS = {
+  str: [[0, 1], 'sstream'], eof: [[0], 'any'], fail: [[0], 'any'], good: [[0], 'any'], clear: [[0], 'any'],
+  precision: [[0, 1], 'any'], width: [[0, 1], 'any'], fill: [[0, 1], 'any'],
+};
+/** 本物にはあるが、まだ扱わないストリームのメソッド */
+const STREAM_METHODS_LATER = new Set(['setf', 'unsetf', 'flags', 'ignore', 'get', 'peek', 'unget', 'putback', 'getline', 'read', 'write', 'put', 'flush', 'seekg', 'tellg', 'seekp', 'tellp',
+  'rdbuf', 'swap', 'rdstate', 'setstate', 'bad', 'exceptions', 'imbue', 'tie', 'sync_with_stdio', 'gcount', 'readsome', 'sync', 'view', 'copyfmt', 'getloc']);
+
+/** まだ扱わない、引数のない操作子（ADR-052 ★1） */
+const MANIPS_LATER = new Set(['ws', 'skipws', 'noskipws', 'hexfloat', 'unitbuf', 'nounitbuf', 'ends']);
+
 function syncCopyText(t) {
   if (t.kind === 'future' || t.kind === 'promise') return `use of deleted function 'std::${t.kind}<_Res>::${t.kind}(const std::${t.kind}<_Res>&) [with _Res = ${gppTypeName(t.of)}]'`;
   const g = gppTypeName(t);
@@ -286,11 +312,11 @@ class Checker {
    * 左のオペランドのクラスのメンバー関数（オペランドより引数が 1 つ少ない）を先に、なければふつうの関数を探す。
    * クラスのオブジェクトがなければ null（ふつうの演算子）。合う関数がなければ g++ と同じ文面で止める
    */
-  operatorCall(e, op, operands) {
+  operatorCall(e, op, operands, anyType = false) {
     const name = `operator${op}`;
     const types = operands.map(o => decay(o.ctype));
     const isCls = (t) => isStruct(t) && !!t.cls;
-    if (!types.some(isCls)) return null;
+    if (!types.some(isCls) && !anyType) return null;
     const tryPick = (args, ovs) => { try { return this.pickOverload(args, ovs, name, e); } catch { return null; } };
     let pick = null, owner = null;
     const mo = isCls(types[0]) ? this.methodOwner(types[0], name) : null;
@@ -300,7 +326,7 @@ class Checker {
     }
     const free = this.globals.get(name);
     if (!pick && free?.kind === 'func') pick = tryPick(operands, (free.overloads ?? []).filter(ov => ov.type.params.length === operands.length));
-    if (!pick && this.conversionOperands(e, op, operands, types)) return null;   // 型変換の演算子で数にする（ADR-015）
+    if (!pick && types.some(isCls) && this.conversionOperands(e, op, operands, types)) return null;   // 型変換の演算子で数にする（ADR-015）
     if (!pick) {
       const q = (t) => (t === T.ostream ? "'std::ostream' {aka 'std::basic_ostream<char>'}" : t === T.istream ? "'std::istream' {aka 'std::basic_istream<char>'}" : `'${gppTypeName(t)}'`);
       if (op === '()') {   // 関数オブジェクトの呼び出し（ADR-014）：g++ は呼び出しの型の合うものがない、と書く
@@ -856,6 +882,8 @@ class Checker {
     // va_list を受け取る・返す関数（vprintf のような関数を書くこと）はまだ（ADR-031）
     const vp = fn.params.find(p => hasValist(p.ctype));
     if (vp || hasValist(fn.returnType)) throw this.unsupportedError('va_list を受け取る・返す関数', vp ?? fn, 'a function taking or returning a va_list');
+    // stringstream を値で返す関数はまだ（本物は移して返す。ADR-052 ★2）
+    if (isStream(fn.returnType) && fn.returnType.sstream) throw this.unsupportedError(`${typeName(fn.returnType)} を値で返す関数（呼ぶ側で作って、参照 ${typeName(fn.returnType)} & の引数で渡します）`, fn, `functions returning 'std::${fn.returnType.name}' by value`);
     this.fn = fn;
     this.scopes.push(new Map());
     for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst, selfConst: !!p.selfConst }, p);
@@ -948,6 +976,7 @@ class Checker {
         if (d.init) d.init.smartDirect = true;
         d.ctorArgs = null;
       }
+      if (isStream(d.ctype) && d.ctype.sstream) this.sstreamDecl(d);   // stringstream ss;・istringstream in(s);（ADR-052）
       if (isSyncType(d.ctype) || isDuration(d.ctype)) { this.threadDecl(d, decl); continue; }   // thread・mutex・lock_guard・atomic・chrono の時間（ADR-048）
       if (d.ctorArgs && !(isStruct(d.ctype) && d.ctype.cls)) {
         // int x(3)・int y{4}（数の直接の初期化）
@@ -1500,6 +1529,10 @@ class Checker {
    * @param {{ index: number, fn: string }} [arg] 引数のとき：何番目か（1 から）と関数の名前
    */
   convertible(e, to, at, what, arg, toConst) {
+    // 文字列のストリームは写せない（ADR-052）：f(ss)（値の引数）・return ss;・a = b
+    if (isStream(to) && to.sstream && isStream(decay(e.ctype ?? this.expr(e)))) {
+      throw this.error(`${typeName(to)} は写せません（${this.sourceOf(e)} をもう 1 つ作ることはできません。関数には参照 ${typeName(to)} & で渡します）`, e, sstreamDeleted(to, what === 'assign'));
+    }
     // thread・mutex・lock は写せない（ADR-048）：ts.push_back(t)・f(t)（値の引数）
     if (isSyncType(to) && !isAtomic(to) && e.lvalue && sameType(e.ctype ?? this.expr(e), to)) {
       throw this.error(`${typeName(to)} は写せません（${this.sourceOf(e)} をもう 1 つ作ることはできません${['thread', 'future', 'promise'].includes(to.kind) ? '。移すときは std::move を使います' : ''}）`, e, syncCopyText(to));
@@ -1581,7 +1614,7 @@ class Checker {
     if (isStringType(to) || isStringType(from)) {
       if (isStringType(to) && (isStringType(from) || strLike(from))) return;
       throw this.error(`${typeName(from)} の値を ${typeName(to)} に${what === 'return' ? 'して返すこと' : what === 'arg' ? '渡すこと' : '入れること'}はできません`, at,
-        isStringType(to) ? `conversion from '${gppTypeName(from)}' to non-scalar type 'std::string' {aka 'std::__cxx11::basic_string<char>'} requested`
+        isStringType(to) ? `conversion from ${isStream(from) && from.sstream ? gppStreamQuoted(from) : `'${gppTypeName(from)}'`} to non-scalar type 'std::string' {aka 'std::__cxx11::basic_string<char>'} requested`
           : `cannot convert 'std::string' {aka 'std::__cxx11::basic_string<char>'} to '${gppTypeName(to)}'${what === 'init' ? ' in initialization' : what === 'assign' ? ' in assignment' : ''}`);
     }
     if (isArray(e.ctype) && !e.isString) e.showDecayed = true;   // 先頭の要素へのポインタとして見せる（ADR-006）
@@ -1653,7 +1686,7 @@ class Checker {
     }
     // C++：g++ の文面（ポインタと整数は -fpermissive の誤り、指す先の違うポインタは cannot convert。ADR-039 で見つけた。これまでは gcc の文面だった）
     const cppEn = this.ast.lang !== 'cpp' ? null
-      : intPtr ? `invalid conversion from '${gppTypeName(from)}' to '${gppTypeName(to)}' [-fpermissive]`
+      : intPtr ? `invalid conversion from '${e.type === 'Literal' && e.isString ? 'const ' : ''}${gppTypeName(from)}' to '${gppTypeName(to)}' [-fpermissive]`   // 文字列リテラルは const char*
         : isPointer(to) && isPointer(from) ? `cannot convert '${gppTypeName(from)}' to '${gppTypeName(to)}'${{ init: ' in initialization', assign: ' in assignment', return: ' in return', arg: '' }[what]}` : null;
     if (isPointer(to) && isPointer(from)) {
       throw this.error(`${typeName(from)} の値を ${typeName(to)} に${verb === 'return' ? 'して返すこと' : verb}はできません（指す先の型が違います）`, at,
@@ -2092,6 +2125,10 @@ class Checker {
           if (this.ast.lang === 'c' && /^PTHREAD_(MUTEX|COND)_INITIALIZER$/.test(e.name) && this.ast.includes.includes('pthread.h')) {
             throw this.error(`${e.name} は、宣言の初期化（pthread_mutex_t m = ${e.name};）にだけ使えます。あとから初期化するときは pthread_${e.name.includes('MUTEX') ? 'mutex' : 'cond'}_init を使います`, e, "expected expression before '{' token");
           }
+          // ws・skipws・hexfloat など、まだ扱わない操作子（ADR-052 ★1）
+          if (this.ast.lang === 'cpp' && MANIPS_LATER.has(e.name) && this.ast.includes.includes('iostream')) {
+            throw this.unsupportedError(`操作子 ${e.name}`, e, `the manipulator '${e.name}'`);
+          }
           if (UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || (this.ast.lang === 'cpp' && STD_CPP.has(e.name))))) {
             const err = this.error(`標準ライブラリの関数 ${e.name} は、まだ対応していません`, e, `the standard library function '${e.name}' is not supported yet`);
             err.unsupported = true;
@@ -2358,6 +2395,7 @@ class Checker {
           return t.to;
         }
         if (op === '!') {
+          if (isStream(t)) return T.bool;   // !cin・!ss（失敗していれば真。ADR-052）
           if (!isScalar(t)) throw this.error('! は数かポインタに付けます', e, "wrong type argument to unary exclamation mark");
           return T.int;
         }
@@ -2551,7 +2589,11 @@ class Checker {
     if (e.ctype === undefined) this.expr(e);
     this.sequence(e);
     const to = rt.to, from = e.ctype;
-    if (isStream(to) && from === to) return 'stream';   // ストリームの参照：ストリームそのものを渡す（Phase 7c）
+    if (streamFits(from, to)) return 'stream';   // ストリームの参照：ストリームそのものを渡す（Phase 7c）。ostream & に stringstream も（ADR-052）
+    if (isStream(to) && isStream(from)) {
+      throw this.error(`${typeName(to)} の参照には、${typeName(from)} は結び付けられません`, at,
+        `invalid initialization of reference of type ${gppStreamQuoted(to, '&')} from expression of type ${gppStreamQuoted(from)}`);
+    }
     // const の変数・オブジェクトを、const でない参照に結び付けることはできない（ADR-025）
     if (!rt.isConst && e.lvalue && !isArray(from) && this.ast.lang === 'cpp' && (sameType(from, to) || (isStruct(to) && isBaseOf(to, from))) && this.readOnly(e)) {
       throw this.error(`${this.sourceOf(e)} は const なので、書き換えられる参照（${typeName(rt)}）には結び付けられません（const ${typeName(to)} & にします）`, at,
@@ -3704,6 +3746,7 @@ class Checker {
     if (name === 'make_pair' && (e.callee.std || this.ast.usingStd)) return this.makePair(e);
     if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
     if (name === 'move') return this.moveCall(e);   // ADR-046
+    if (name === 'getline') return this.getlineCall(e);   // getline(cin, s)・getline(ss, s, ',')（ADR-052）
     if (f.params[0] === 'thread') return this.threadFunc(e, name);   // ADR-048
     if (f.params[0] === 'range') return this.rangeFunc(e, name);
     if (f.params[0] === 'algo') return this.algoFunc(e, name, f.ret);
@@ -3729,9 +3772,6 @@ class Checker {
       const t = p === 'lvalue-string' ? this.expr(a) : this.rvalue(a);
       const fits = p === 'istream' ? t === T.istream : p === 'lvalue-string' ? isStringType(t) && a.lvalue
         : p === 'arith' ? isArith(t) : p === 'text' ? isStringType(t) || strLike(t) : false;
-      if (fits && p === 'lvalue-string' && this.readOnly(a)) {   // getline(cin, s) の s が const（ADR-025）
-        throw this.error(`${this.sourceOf(a)} は const の文字列なので、${name} で読み込むことはできません`, e, `no matching function for call to '${name}(std::istream&, const std::string&)'`);
-      }
       if (!fits) throw this.error(`${name} の ${i + 1} 番目の引数の型が合いません`, a, `no matching function for call to '${name}(${e.arguments.map(x => gppTypeName(decay(x.ctype ?? this.expr(x)))).join(', ')})'`);
     });
     e.callee.cppFunc = name;
@@ -3983,6 +4023,11 @@ class Checker {
       e.deferLock = true;
       return T.deferLock;
     }
+    // fixed・left・hex・boolalpha など（引数のない書式の操作子。<iostream> にある。ADR-052）
+    if (MANIP_NAMES.has(e.name) && (e.std || this.ast.usingStd) && ['iostream', 'iomanip', 'sstream'].some(h => this.ast.includes.includes(h))) {
+      e.manip = e.name;
+      return T.manip;
+    }
     if (!(e.name in STREAMS)) {
       // 本物にある関数（std::find_if など）は、呼び出しの所で「まだ対応していません」と言う（「std にない」と言わない）
       const real = UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || STD_CPP.has(e.name)));
@@ -4001,34 +4046,143 @@ class Checker {
 
   /** ストリームの << と >>（cout << x・cin >> x）。式の値はストリーム（ADR-009） */
   streamOp(e, s) {
-    if (s.dir === 'out' && e.operator === '<<') {
+    // 文字列のストリーム（ADR-052）：式の型は本物と同じ ostream &・istream &（続けて << >> を書ける。.str() は書けない）
+    const result = (dir) => (s.sstream ? (dir === 'out' ? T.ostream : T.istream) : s);
+    if (streamWrites(s) && e.operator === '<<') {
       const b = this.rvalue(e.right);
       if (isStruct(b) && b.cls) {   // cout << v（ostream& operator<<(ostream&, const V&)。Phase 7c）
         const oc = this.operatorCall(e, '<<', [e.left, e.right]);
         e.stream = 'out';
-        return isStream(oc) ? oc : s;
+        return isStream(oc) ? oc : result('out');
       }
-      if (!isArith(b) && !isPointer(b) && b !== T.manip && !isStringType(b)) {
+      // cout << v（v は vector・pair など）：自分で書いた ostream &operator<<(ostream &, const vector<int> &) があれば、それを呼ぶ（台帳 XR-070）
+      const printable = isArith(b) || isPointer(b) || b === T.manip || isStringType(b);
+      const free = this.globals.get('operator<<');
+      if (!printable && free?.kind === 'func' && (free.overloads ?? []).some(ov => ov.type.params.length === 2)) {
+        const oc = this.operatorCall(e, '<<', [e.left, e.right], true);
+        e.stream = 'out';
+        return isStream(oc) ? oc : result('out');
+      }
+      if (!printable) {
         throw this.error(`${typeName(b)} の値は cout に書けません`, e, `no match for 'operator<<' (operand types are 'std::ostream' {aka 'std::basic_ostream<char>'} and '${gppTypeName(b)}')`);
       }
       e.stream = 'out';
-      return s;
+      return result('out');
     }
-    if (s.dir === 'in' && e.operator === '>>') {
+    if (streamReads(s) && e.operator === '>>') {
       const b = this.expr(e.right);
+      // cin >> hex・cin >> ws・cin >> setw(8)（入力の操作子）はまだ（ADR-052 ★1）
+      if (b === T.manip) throw this.unsupportedError('入力のストリームに書く操作子（cin >> hex・ws・setw など）', e.right, 'manipulators on input streams');
       const charArray = isArray(b) && isCharType(b.of);
       if (e.right.lvalue && this.ast.lang === 'cpp' && this.readOnly(e.right)) {   // cin >> の先が const（ADR-025）
         throw this.error(`${this.readOnly(e.right).ja}なので、cin >> で読み込むことはできません`, e,
           `no match for 'operator>>' (operand types are 'std::istream' {aka 'std::basic_istream<char>'} and ${this.constQuoted(e.right)})`);
       }
-      if (!e.right.lvalue || !(isArith(b) || charArray || isStringType(b)) || b === T.bool) {
+      if (!e.right.lvalue || !(isArith(b) || charArray || isStringType(b))) {
         throw this.error('cin >> のあとには、値を入れる変数を書きます', e, `no match for 'operator>>' (operand types are 'std::istream' {aka 'std::basic_istream<char>'} and '${gppTypeName(b)}')`);
       }
       e.stream = 'in';
-      return s;
+      return result('in');
+    }
+    if (s.sstream) {   // istringstream に <<、ostringstream に >>（ADR-052）
+      const b = decay(this.rvalue(e.right));
+      throw this.error(`${typeName(s)} は${s.dir === 'in' ? '読むだけのストリームなので、<< で書くことはできません' : '書くだけのストリームなので、>> で読むことはできません'}（読み書きの両方なら stringstream を使います）`, e,
+        `no match for 'operator${e.operator}' (operand types are ${gppStreamQuoted(s)} and '${gppTypeName(b)}')`);
     }
     throw this.error(`${s.dir === 'out' ? 'cout には <<' : 'cin には >>'} を使います`, e,
       `no match for 'operator${e.operator}' (operand types are '${s.name}' and '${typeName(this.rvalue(e.right))}')`);
+  }
+
+  /**
+   * 文字列のストリームの宣言（ADR-052）：stringstream ss;・istringstream in(s);・stringstream ss("1 2");・ss{s}。
+   * d.streamInit に中身の式（なければ null）を置く。写し（stringstream b = a;・b(a)）は g++ と同じ誤り
+   */
+  sstreamDecl(d) {
+    const t = d.ctype;
+    const args = d.ctorArgs ?? (d.init ? [d.init] : []);
+    const first = args[0] ? decay(this.rvalue(args[0])) : null;
+    if (args.length === 1 && isStream(first)) {
+      throw this.error(`${typeName(t)} は写せません（${this.sourceOf(args[0])} をもう 1 つ作ることはできません）`, d, sstreamDeleted(t));
+    }
+    if (d.init) throw this.unsupportedError(`${typeName(t)} を = で初期化すること（${typeName(t)} ${d.id.name}(文字列); と書きます）`, d, `copy-initialization of '${gppTypeName(t)}'`);
+    if (args.length > 1) throw this.unsupportedError(`${typeName(t)} の開き方の指定（ios::app など）`, d, 'open modes of string streams');
+    if (first && !(isStringType(first) || strLike(first))) {
+      throw this.error(`${typeName(t)} は、文字列から作ります（${typeName(first)} の値が書かれています）`, args[0],
+        isArith(first) ? `invalid conversion from '${gppTypeName(first)}' to 'std::ios_base::openmode' [-fpermissive]` : `no matching function for call to 'std::__cxx11::basic_${t.name}<char>::basic_${t.name}(${gppTypeName(first)}&)'`);
+    }
+    d.streamInit = args[0] ?? null;
+    d.ctorArgs = null;
+    d.brace = false;
+  }
+
+  /** setw(n)・setprecision(n)・setfill(c)（<iomanip>。ADR-052）。値は書式の操作子 */
+  manipCall(e) {
+    const name = e.callee.name;
+    if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
+    const sig = `std::${MANIP_FUNCS[name]}${name === 'setfill' ? '<_CharT> std::setfill(_CharT)' : ` std::${name}(int)`}`;
+    if (e.arguments.length !== 1) {
+      throw this.error(`${name} には値を 1 つ渡します`, e, name === 'setfill' ? `no matching function for call to 'setfill(${e.arguments.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`
+        : `too ${e.arguments.length ? 'many' : 'few'} arguments to function '${sig}'`);
+    }
+    const a = e.arguments[0];
+    const t = decay(this.rvalue(a));
+    if (name === 'setfill') {
+      // setfill('*')：埋める文字は char（数を書くと、g++ は cout に書けない _Setfill<int> を作る）
+      if (!isCharType(t)) throw this.error(`setfill には文字（'*' など）を渡します（${typeName(t)} の値が書かれています）`, a, `no match for 'operator<<' (operand types are 'std::ostream' {aka 'std::basic_ostream<char>'} and 'std::_Setfill<${gppTypeName(t)}>')`);
+    } else this.convertible(a, T.int, a, 'arg', { index: 1, fn: sig });
+    e.manipCall = name;
+    e.callee.manipFunc = name;
+    e.callee.ctype = func(T.manip, []);
+    return (e.ctype = T.manip);
+  }
+
+  /** getline(cin, s)・getline(ss, s)・getline(ss, s, ',')（3 つ目は区切りの文字。ADR-052） */
+  getlineCall(e) {
+    const args = e.arguments;
+    const types = args.map((a, i) => (i === 1 ? this.expr(a) : decay(this.rvalue(a))));
+    const sig = () => `no matching function for call to 'getline(${args.map((a, i) => (isStream(types[i]) ? `${gppStreamNames(types[i])[0]}&` : gppTypeName(decay(types[i])) + (a.lvalue ? '&' : ''))).join(', ')})'`;
+    if (args.length !== 2 && args.length !== 3) throw this.error('getline には、ストリームと文字列の変数（と区切りの文字）を渡します', e, sig());
+    if (!streamReads(types[0])) throw this.error('getline の 1 つ目には、読むストリーム（cin・istringstream・stringstream）を渡します', args[0], sig());
+    if (!isStringType(types[1]) || !args[1].lvalue) throw this.error('getline の 2 つ目には、string の変数を渡します', args[1], sig());
+    if (this.readOnly(args[1])) {   // getline(cin, s) の s が const（ADR-025）
+      throw this.error(`${this.sourceOf(args[1])} は const の文字列なので、getline で読み込むことはできません`, e, `no matching function for call to 'getline(${gppStreamNames(types[0])[0]}&, const std::string&)'`);
+    }
+    if (args.length === 3 && !isCharType(types[2])) throw this.error("getline の 3 つ目には、区切りの文字（',' など）を渡します", args[2], sig());
+    e.callee.cppFunc = 'getline';
+    e.callee.ctype = func(T.istream, []);
+    return T.istream;
+  }
+
+  /** ストリームのメソッド（ADR-052）：ss.str()・ss.str(s)・eof()・fail()・good()・clear()・precision・width・fill */
+  streamMethod(e, t) {
+    const name = e.callee.property.name;
+    const m = STREAM_METHODS[name];
+    const cls = t.sstream ? `std::__cxx11::basic_${t.name}<char>` : t === T.ostream ? 'std::basic_ostream<char>' : 'std::basic_istream<char>';
+    const usable = m && (m[1] !== 'sstream' || t.sstream);
+    if (!usable) {
+      if (STREAM_METHODS_LATER.has(name)) throw this.unsupportedError(`ストリームの ${name}`, e, `the stream member function '${name}'`);
+      throw this.error(`${typeName(t)} に ${name} はありません${name === 'str' ? '（str() は stringstream・ostringstream・istringstream で使えます）' : ''}`, e,
+        `'${gppStreamNames(t)[0]}' {aka 'class ${gppStreamNames(t)[1]}'} has no member named '${name}'`);
+    }
+    const args = e.arguments;
+    const types = args.map(a => decay(this.rvalue(a)));
+    const noMatch = () => this.error(`${name} の引数が合いません`, e, `no matching function for call to '${cls}::${name}(${types.map(gppTypeName).join(', ')})'`);
+    if (!m[0].includes(args.length)) throw noMatch();
+    e.streamMethod = name;
+    e.callee.ctype = func(T.void, []);
+    switch (name) {
+      case 'str':
+        if (args.length && !(isStringType(types[0]) || strLike(types[0]))) throw noMatch();
+        return args.length ? T.void : T.string;
+      case 'eof': case 'fail': case 'good': return T.bool;
+      case 'clear': return T.void;
+      case 'fill':
+        if (args.length && !isArith(types[0])) throw noMatch();
+        return T.char;
+      default:   // precision・width
+        if (args.length && !isArith(types[0])) throw noMatch();
+        return T.long;
+    }
   }
 
   /**
@@ -4101,6 +4255,35 @@ class Checker {
     return (e.ctype = ['atomic_store', 'atomic_init'].includes(name) ? T.void : of);
   }
 
+  /**
+   * assert(条件)（<assert.h>・<cassert> のマクロ。ADR-051）。条件は if と同じく数かポインタ（C++ はクラスの operator bool も）。値は void。
+   * NDEBUG を定義してから読み込んでいれば、何もしない（条件は調べないし、評価もしない。本物の前処理と同じ）
+   */
+  assertCall(e) {
+    const cpp = this.ast.lang === 'cpp';
+    if (!this.ast.includes.includes('assert.h')) {
+      throw this.error(`assert を使うには #include ${cpp ? '<cassert>' : '<assert.h>'} が必要です`, e, cpp ? "'assert' was not declared in this scope" : "implicit declaration of function 'assert'");
+    }
+    const n = e.arguments.length;
+    if (n > 1) throw this.error('assert の引数は 1 つです（assert(条件)）', e, `macro "assert" passed ${n} arguments, but takes just 1`);
+    if (n === 0) throw this.error('assert の ( ) の中に条件を書きます（assert(条件)）', e, `expected ${this.ast.lang === 'cpp' ? 'primary-expression' : 'expression'} before ')' token`);
+    e.callee.builtin = null;
+    if (this.ast.assertOff) {
+      e.assertOp = { off: true };
+      return (e.ctype = T.void);
+    }
+    try { this.cond(e.arguments[0]); } catch (err) {
+      // C++ の assert は条件を bool に変換する。変換できない型（string など）は、g++ と同じ文面で知らせる
+      if (!cpp || err.gcc !== 'used struct type value where scalar is required') throw err;
+      throw this.error(`assert の条件には、数・ポインタ・bool の式を書きます（${typeName(decay(e.arguments[0].ctype))} は条件にできません）`, e.arguments[0],
+        `invalid 'static_cast' from type ${gppQuoted(decay(e.arguments[0].ctype))} to type 'bool'`);
+    }
+    // 止まったときに見せる条件の文字（本物は書いたとおりの式を、空白を 1 つに詰めて出す）
+    const text = this.sourceOf(e.arguments[0]).split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/).map((part, i) => (i % 2 ? part : part.replace(/\s+/g, ' '))).join('').trim();
+    e.assertOp = { text };
+    return (e.ctype = T.void);
+  }
+
   builtinType(e) {
     e.builtin = e.name;
     const s = BUILTIN_SIGS[e.name];
@@ -4129,6 +4312,7 @@ class Checker {
     }
     if (e.callee.type === 'MemberExpression' && !e.callee.computed) {
       const ot = this.expr(e.callee.object);
+      if (!e.callee.arrow && isStream(ot)) return this.streamMethod(e, ot);   // ss.str()・cout.precision(2)（ADR-052）
       if (!e.callee.arrow && isStringType(ot)) return this.stringMethod(e);
       if (!e.callee.arrow && isAdapter(ot)) return this.adapterMethod(e, ot);   // queue・stack・priority_queue・set（ADR-034）
       if (!e.callee.arrow && isVector(ot)) return this.vectorMethod(e, ot);
@@ -4161,7 +4345,15 @@ class Checker {
       if (info?.kind === 'template') return this.templateCall(e, info.tpl);
       if (info?.kind === 'method') return this.methodCall(e, info.owner, null, false, info.name);
     }
+    if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && MANIP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) {   // setw(8)（ADR-052）
+      if (this.ast.includes.includes('iomanip')) return this.manipCall(e);
+      if (this.ast.includes.includes('iostream')) {
+        const name = e.callee.name;
+        throw this.error(`${name} を使うには #include <iomanip> が必要です`, e.callee, e.callee.std ? `'${name}' is not a member of 'std'` : `'${name}' was not declared in this scope`);
+      }
+    }
     if (e.callee.type === 'Identifier' && this.ast.lang === 'cpp' && CPP_FUNCS[e.callee.name] && !this.lookup(e.callee.name)) return this.cppFunc(e);
+    if (e.callee.type === 'Identifier' && e.callee.name === 'assert' && !this.lookup('assert')) return this.assertCall(e);   // ADR-051
     if (e.vaType || (e.callee.type === 'Identifier' && Object.hasOwn(VA_MACROS, e.callee.name)
       && this.ast.includes.includes('stdarg.h') && !this.lookup(e.callee.name))) return this.vaCall(e);
     if (e.callee.type === 'Identifier') e.callee.called = true;   // 呼ぶ名前（標準ライブラリの名前なら「まだ対応していません」。ADR-030）
@@ -4336,7 +4528,7 @@ export function ownsDtor(t) {
 /** C の <stdatomic.h> の総称の関数と引数の数（ADR-048 段階 3 ★13。memory_order を指定する _explicit の関数はまだ） */
 /** C++ の goto が飛び越えてよい宣言（初期化子もコンストラクタもない、数・ポインタ・C の構造体とその配列。ADR-049） */
 function trivialDecl(d) {
-  if (d.init || d.vecInit || d.mapInit || d.ctor !== undefined || d.syncArgs !== undefined || d.bindNames) return false;
+  if (d.init || d.vecInit || d.mapInit || d.ctor !== undefined || d.syncArgs !== undefined || d.streamInit !== undefined || d.bindNames) return false;
   let t = d.ctype;
   while (isArray(t)) t = t.of;
   return isArith(t) || isPointer(t) || t?.kind === 'enum' || (isStruct(t) && !t.cls && !isPair(t));
@@ -4416,7 +4608,7 @@ function classConversions(st) {
 function convRank(a, p) {
   const at = a.ctype;
   if (isRef(p)) {
-    if (isStream(p.to) && at === p.to) return 0;   // ostream &os に cout・os << … の結果（Phase 7c）
+    if (isStream(p.to) && streamFits(at, p.to)) return at === p.to ? 0 : 1;   // ostream &os に cout・os << … の結果（Phase 7c）
     if (a.lvalue && !isArray(at) && sameType(at, p.to)) return 0;
     if (a.lvalue && isStruct(p.to) && isBaseOf(p.to, at)) return 2;   // 派生クラスの変数 → 基底クラスの参照（変換。Phase 7）
     if (!p.isConst) return Infinity;
@@ -4460,6 +4652,7 @@ export function gppTypeName(t) {
   if (isVector(t)) return `std::${t.deque ? 'deque' : 'vector'}<${gppTypeName(t.of)}>`;
   if (isSmart(t)) return `std::${t.smart}_ptr<${gppTypeName(t.of)}>`;   // ADR-046
   // スレッド（ADR-048）
+  if (isStream(t) && t.sstream) return `std::${t.name}`;   // ADR-052
   if (t?.kind === 'thread' || t?.kind === 'mutex') return `std::${t.kind}`;
   if (t?.kind === 'lock') return t.scoped ? `std::scoped_lock<${Array(t.n ?? 1).fill('std::mutex').join(', ')}>` : `std::${t.guard ? 'lock_guard' : 'unique_lock'}<std::mutex>`;
   if (t?.kind === 'condvar') return 'std::condition_variable';   // 段階 2（ADR-048 の追記）

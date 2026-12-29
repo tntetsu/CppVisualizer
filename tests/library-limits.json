@@ -777,7 +777,7 @@
  "classified": {
   "c": {
    "headers": {
-    "assert.h": "unsupported",
+    "assert.h": "supported",
     "complex.h": "unsupported",
     "ctype.h": "supported",
     "errno.h": "unsupported",
@@ -808,6 +808,12 @@
     "wctype.h": "unsupported"
    },
    "functions": {
+    "assert.h": {
+     "supported": [],
+     "unsupported": [],
+     "undeclared": [],
+     "internal-error": []
+    },
     "ctype.h": {
      "supported": [
       "isalnum",
@@ -1210,9 +1216,9 @@
     "tuple": "unsupported",
     "functional": "supported",
     "memory": "supported",
-    "sstream": "unsupported",
+    "sstream": "supported",
     "fstream": "unsupported",
-    "iomanip": "unsupported",
+    "iomanip": "supported",
     "numeric": "supported",
     "cmath": "supported",
     "cstdio": "supported",
@@ -1226,7 +1232,7 @@
     "chrono": "supported",
     "thread": "supported",
     "limits": "unsupported",
-    "cassert": "unsupported",
+    "cassert": "supported",
     "bitset": "unsupported"
    },
    "members": {

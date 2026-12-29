@@ -36,6 +36,7 @@ function runtimeType(e) {
   if (e.kind === 'uncaught') return e.cppType ?? null;
   if (e.kind === 'unsupported') return 'Unsupported';
   if (e.kind === 'stack-overflow') return 'StackOverflow';
+  if (e.kind === 'assert') return 'AssertionFailed';   // assert(条件) が成り立たない（ADR-051。未定義動作ではない）
   return `UndefinedBehavior:${e.kind}`;
 }
 

@@ -38,6 +38,7 @@ const C_TABLE = {
 /** C++：ヘッダー → 名前空間の外（::）で使える名前 */
 const CPP_TABLE = {
   iostream: SPI, string: SPI, stdexcept: SPI, functional: SPI, iterator: SPI,
+  iomanip: SPI, sstream: SPI,   // ADR-052（g++ 13 で調べた）
   vector: SP, map: SP, exception: SP, queue: SP, stack: SP, set: SP, unordered_map: SP, unordered_set: SP, deque: SP, cstddef: SP, 'stddef.h': SP,
   algorithm: SI, cstdlib: SI, cmath: SI, 'stdlib.h': SI, 'math.h': SI,
   cstdio: S, cstring: S, ctime: S, 'stdio.h': S, 'string.h': S, 'time.h': S,

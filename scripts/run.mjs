@@ -9,7 +9,8 @@
  *   ソースから動かすときは拡張子で決める（.cpp・.cc・.cxx は C++、ほかは C）
  * - 標準出力にプログラムの出力、標準エラーにエラー・注意・解放し忘れとイベントの数を出す
  * - エラーは gcc の形（main.c:3:14: error: expected ';' before '}' token）。未定義動作は UBSan の形
- *   （main.c:5:20: runtime error: …）、捕まえられなかった C++ の例外は g++ のプログラムと同じ terminate called … の 2 行
+ *   （main.c:5:20: runtime error: …）、捕まえられなかった C++ の例外は g++ のプログラムと同じ terminate called … の 2 行、
+ *   成り立たなかった assert は glibc に近い形（main.c:4: Assertion `n > 0' failed.）
  * - 入力のファイルは scanf・cin が読む（第 2 引数か --stdin）。省いても main.c と同じ名前の main.stdin があれば読む
  * - --lang：エラーメッセージ・注意の言語（既定 en。ja は初学者向けの日本語の説明）
  * - --max-steps：記録するイベントの数の上限（既定 2,000,000）
@@ -65,6 +66,7 @@ function errorText(r, file, lang) {
     if (lang === 'ja') return `実行時エラー（${e.line}行目）: ${e.message}`;
     if (e.type?.startsWith('UndefinedBehavior:') || e.type === 'StackOverflow') return `${at}: runtime error: ${e.message}`;
     if (e.type === 'Unsupported') return `${at}: error: ${e.message}`;
+    if (e.type === 'AssertionFailed') return `${basename(file)}:${e.line}: ${e.message}`;   // assert（ADR-051）：glibc の「main.c:4: half: Assertion `…' failed.」から関数の名前を除いた形
     return `terminate called after throwing an instance of '${e.type}'${e.message !== null ? `\n  what():  ${e.message}` : ''}${e.line ? ` (line ${e.line})` : ''}`;
   }
   return e.message;

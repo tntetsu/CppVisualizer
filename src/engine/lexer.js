@@ -115,7 +115,7 @@ export const CPP_ONLY_KEYWORDS = new Set([
  * 位置が変わらないので、`@lezer/cpp` の木の位置で元のソースを切り出せば、元の名前が読める（ADR-001）。
  * 文字列・文字・コメント・前処理の行の中は置き換えない。
  */
-export function maskCppKeywords(src) {
+export function maskCppKeywords(src, extra = null) {
   let out = '';
   let last = 0;
   let toks;
@@ -125,7 +125,7 @@ export function maskCppKeywords(src) {
     return src;   // 字句の誤りは、あとの構文解析で説明する
   }
   for (const tk of toks) {
-    if (tk.t === 'id' && CPP_ONLY_KEYWORDS.has(tk.v)) {
+    if (tk.t === 'id' && (CPP_ONLY_KEYWORDS.has(tk.v) || extra?.has(tk.v))) {
       out += src.slice(last, tk.from) + '_'.repeat(tk.v.length);
       last = tk.to;
     }

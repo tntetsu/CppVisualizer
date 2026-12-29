@@ -7,7 +7,7 @@
 import { cpp } from '@codemirror/lang-cpp';
 import { CDebugger, ExecutionError } from '../engine/c-debugger.js';
 import { CChar, UNINIT, isPtr, pointee, isCppString, decodeBytes, isCppMap, makePtr, staleRegion } from '../engine/memory.js';
-import { charLiteral, pointerText, INVALID } from '../engine/show.js';
+import { charLiteral, pointerText, INVALID, stringStreamText } from '../engine/show.js';
 import { isArray, sameType, typeName } from '../engine/types.js';
 import { messageToEnglish } from '../engine/messages-en.js';
 import { iterInfo } from '../engine/iterators.js';
@@ -115,7 +115,7 @@ export function makeValueModel(nullText) {
       if (v instanceof CChar) return charLiteral(v.code);
       if (isCppString(v)) return JSON.stringify(decodeBytes(v.bytes));
       if (v.__type__ === 'CppException') return `${v.__c.ctype.name}(${JSON.stringify(decodeBytes(v.msg))})`;
-      if (v.__type__ === 'CStream') return v.name;
+      if (v.__type__ === 'CStream') return Array.isArray(v.bytes) ? stringStreamText(v) : v.name;   // 文字列のストリームは中身と読む位置（ADR-052）
       if (v.__type__ === 'CFnPtr') return v.name;   // 関数へのポインタ：指す関数の名前（add）
       if (v.__type__ === 'CClosure') return v.name;   // ラムダ式の値：lambda#1（呼んだときのフレームの名前と同じ）
       if (v.__type__ === 'CManip') return v.name;   // endl

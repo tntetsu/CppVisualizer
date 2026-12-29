@@ -35,6 +35,8 @@ export const STD_CPP_FUNCTIONS = [
   'transform_reduce', 'gcd', 'lcm',
   // <string>
   'stol', 'stoll', 'stoul', 'stoull', 'stof', 'stold', 'to_wstring',
+  // <iomanip>（setw・setfill・setprecision は ADR-052 で使える）
+  'quoted', 'setbase', 'setiosflags', 'resetiosflags', 'put_time', 'get_time', 'put_money', 'get_money',
   // <utility>
   'make_pair', 'move', 'forward', 'exchange',
   // <memory>（make_unique・make_shared は ADR-046 で使える）

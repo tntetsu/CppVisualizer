@@ -57,6 +57,17 @@ T.ostream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::o
 T.istream = Object.freeze(new CType('stream', { size: 8, align: 8, name: 'std::istream', dir: 'in' }));
 T.manip = Object.freeze(new CType('manip', { size: 8, align: 8, name: 'std::ostream& (*)(std::ostream&)' }));
 export const isStream = (t) => t?.kind === 'stream';
+// 文字列のストリーム（<sstream>。ADR-052）：stringstream は読み書き、ostringstream は書くだけ、istringstream は読むだけ。
+// 大きさは libstdc++（x86-64）と同じ。値は変数の箱にじかに置くストリームの値（iostream.js の makeStringStream）
+T.stringstream = Object.freeze(new CType('stream', { size: 392, align: 8, name: 'stringstream', dir: 'both', sstream: true }));
+T.ostringstream = Object.freeze(new CType('stream', { size: 376, align: 8, name: 'ostringstream', dir: 'out', sstream: true }));
+T.istringstream = Object.freeze(new CType('stream', { size: 384, align: 8, name: 'istringstream', dir: 'in', sstream: true }));
+/** 書けるストリームか（cout・cerr・ostream &・ostringstream・stringstream） */
+export const streamWrites = (t) => isStream(t) && t.dir !== 'in';
+/** 読めるストリームか（cin・istream &・istringstream・stringstream） */
+export const streamReads = (t) => isStream(t) && t.dir !== 'out';
+/** ストリーム from を、to の参照（ostream &・istream &・同じ型）に結び付けられるか */
+export const streamFits = (from, to) => isStream(from) && isStream(to) && (from === to || (to === T.ostream && streamWrites(from)) || (to === T.istream && streamReads(from)));
 // C の可変長引数（<stdarg.h>。ADR-031）：va_list は、大きさが x86-64 の gcc と同じ 24 バイトの、中の見えない型。
 // 値は、呼ばれた関数のフレームの ... の箱（VA_SLOT の配列）の、次に読む要素を指すポインタ
 T.valist = Object.freeze(new CType('valist', { size: 24, align: 8, name: 'va_list' }));

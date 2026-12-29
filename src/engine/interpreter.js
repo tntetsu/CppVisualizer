@@ -22,7 +22,7 @@ import {
 } from './memory.js';
 import { BUILTINS, BUILTIN_SIGS, createRand, InputBuffer } from './builtins.js';
 import { decay, ownsSmart, ownsDtor, classDtor } from './check.js';
-import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF } from './iostream.js';
+import { createStreams, isStreamValue, streamBytes, streamRead, streamBytesF, makeStringStream, isStringStreamValue, setStreamText, writeStringStream, readerOf, makeManip, applyManip } from './iostream.js';
 import { stdSort, makeHeap, pushHeap, popHeap } from './stdsort.js';
 import { FlowTrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
 import { Threads } from './threads.js';
@@ -836,6 +836,13 @@ function uninitError(where, loc) {
 }
 
 /** 条件として真か */
+/** 比較・&&・||・! の結果は、C++ では bool（cout << boolalpha << (a < b) は true・false と書く。ADR-052） */
+function boolResult(n) {
+  if (n.opCall) return false;
+  return n.type === 'LogicalExpression' || (n.type === 'UnaryExpression' && n.operator === '!')
+    || (n.type === 'BinaryExpression' && ['<', '>', '<=', '>=', '==', '!='].includes(n.operator));
+}
+
 function truthy(v, loc) {
   if (v === UNINIT) throw uninitError(null, loc);
   if (isStreamValue(v)) return !v.fail;   // while (cin >> x)（ADR-009）
@@ -1324,6 +1331,14 @@ function* _eval(node, env, rt, depth, callDepth) {
         if (decl.syncArgs !== undefined) { yield syncDecl(decl, env, rt, d, callDepth, node.global || node.static ? 'zero' : 'uninit'); continue; }   // thread・mutex など（ADR-048）
         const name = decl.id.name;
         const type = decl.ctype;
+        if (decl.streamInit !== undefined) {   // stringstream ss;・istringstream in(s);（ADR-052）：中身の文字列を求めてから、変数にストリームの値を置く
+          const text = decl.streamInit ? textBytes((yield rv(decl.streamInit, env, rt, d, callDepth)), decay(decl.streamInit.ctype), decl.loc) : [];
+          declareVar(env, name, type, rt, 'zero');
+          const sv = makeStringStream(type, name);
+          setStreamText(sv, text);
+          env.bindings.set(name, sv);
+          continue;
+        }
         // 初期化子を評価してから変数を作る（初期化の途中の値を見せない。gdb でも、戻り値の構造体は変数に直接書かれる）
         if (decl.ctor !== undefined && !decl.init) {
           // クラスのオブジェクト：箱を作ってから、コンストラクタで初期化する（ADR-009 の追記 5b）
@@ -1484,6 +1499,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'Identifier': {
       if (node.thisField) return load((yield addrOf(node, env, rt, d, callDepth)), node.ctype, node.loc);   // this-> を省いたフィールド
       if (node.stream) return rt.streams[node.stream];
+      if (node.manip) return makeManip(node.manip);   // fixed・left・hex など（ADR-052）
       if (node.enumValue !== undefined) return node.enumValue;
       if (node.funcName) return fnPointer(node.fnKey ?? node.funcName, rt, node.loc);   // 関数の名前を値として使う：関数へのポインタ
       const s = scopeOf(node.name, env);
@@ -3190,16 +3206,17 @@ function* cppFuncCall(node, env, rt, d, cd) {
     noteHeapWrite();
     return undefined;
   }
-  if (name === 'getline') {
+  if (name === 'getline') {   // getline(cin, s)・getline(ss, s, ',')（3 つ目は区切りの文字。ADR-052）
     const stream = yield rv(node.arguments[0], env, rt, d, cd);
     const p = yield addrOf(node.arguments[1], env, rt, d, cd);
-    if (stream.fail) return stream;
-    noteHeapWrite();   // ストリームの状態（fail・eof）
-    const inp = rt.input;
+    const delim = node.arguments[2] ? numeric((yield rv(node.arguments[2], env, rt, d, cd))) & 0xff : 10;
+    if (stream.fail || stream.eof) { if (!stream.fail) { stream.fail = true; noteHeapWrite(); } return stream; }
+    noteHeapWrite();   // ストリームの状態（fail・eof）と、文字列のストリームの読む位置
+    const inp = readerOf(stream, rt.input);
     if (inp.peek() === -1) { stream.fail = true; stream.eof = true; return stream; }
     const bytes = [];
-    while (inp.peek() !== -1 && inp.peek() !== 10) bytes.push(inp.get());
-    if (inp.peek() === 10) inp.get(); else stream.eof = true;
+    while (inp.peek() !== -1 && inp.peek() !== delim) bytes.push(inp.get());
+    if (inp.peek() === delim) inp.get(); else stream.eof = true;
     locate(p, T.string, node.loc).set(new CppString(bytes));
     return stream;
   }
@@ -3265,7 +3282,8 @@ function* forOf(node, env, rt, d, cd) {
     const target = isRef(vt) ? vt.to : vt;
     // i 番目の要素の値（見せる値と、変数に置く値）
     const bindingAt = (p) => {
-      if (isRef(vt) && sameTypeOrConst(vt, elem)) return { shown: load(p, elem, node.left.loc), bound: { __type__: 'CRef', ptr: p, to: vt.to } };
+      // 参照は要素を読まない（int a[2]; for (auto &c : a) c = 1; は、値を入れていない要素に代入するだけ。台帳 XR-070）。読むのは本体で c を使う所
+      if (isRef(vt) && sameTypeOrConst(vt, elem)) return { shown: locate(p, elem, node.left.loc).get(), bound: { __type__: 'CRef', ptr: p, to: vt.to } };
       const shown = convert(load(p, elem, node.left.loc), elem, target, node.left.loc);
       if (!isRef(vt)) return { shown, bound: shown };
       const boxType = array(target, 1);   // const の参照で型が違う：写した値の一時的な箱
@@ -4119,19 +4137,61 @@ function* tryStatement(node, env, rt, d, cd) {
   }
 }
 
+/** ストリームのメソッド（ADR-052）：ss.str()・ss.str(s)・eof()・fail()・good()・clear()・precision・width・fill */
+function* streamMethodCall(node, env, rt, d, cd) {
+  const name = node.streamMethod;
+  const s = yield rv(node.callee.object, env, rt, d, cd);
+  rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name, params: [] }));
+  const a = node.arguments[0];
+  const v = a ? (yield rv(a, env, rt, d, cd)) : undefined;
+  const f = s.fmt;
+  switch (name) {
+    case 'str':
+      if (!a) return new CppString([...s.bytes]);
+      setStreamText(s, textBytes(v, decay(a.ctype), node.loc));
+      noteHeapWrite();
+      return undefined;
+    case 'eof': return s.eof;
+    case 'fail': return s.fail;
+    case 'good': return !s.fail && !s.eof;
+    case 'clear':
+      if (s.fail || s.eof) { s.fail = false; s.eof = false; noteHeapWrite(); }
+      return undefined;
+    case 'fill': {
+      const old = new CChar((f.fill << 24) >> 24);
+      if (a) f.fill = Number(numeric(v)) & 0xff;
+      return old;
+    }
+    default: {   // precision・width：引数があれば入れ替えて、前の値を返す
+      const key = name;
+      const old = BigInt(f[key]);
+      if (a) f[key] = Number(convert(v, decay(a.ctype), T.long, a.loc));
+      return old;
+    }
+  }
+}
+
 /** cout << x・cin >> x（ADR-009）。ストリームを返す */
 function* streamOp(node, env, rt, d, cd) {
   const s = yield rv(node.left, env, rt, d, cd);
   if (node.stream === 'out') {
     const v = yield rv(node.right, env, rt, d, cd);
-    const bytes = streamBytes(v, decay(node.right.ctype), node.loc);
-    if (s.name === 'cerr') rt.writeErr(bytes); else rt.write(bytes);
+    if (v?.__type__ === 'CManip' && v.op) { applyManip(s, v); return s; }   // setw(8)・fixed（ADR-052）：書式の状態を変える。何も書かない
+    if (s.fail || s.eof) return s;   // 最後まで読んだ・失敗した stringstream には書かれない（clear() のあとなら書ける。libstdc++ と同じ）
+    const bytes = streamBytes(v, boolResult(node.right) ? T.bool : decay(node.right.ctype), node.loc, s.fmt);
+    if (isStringStreamValue(s)) { writeStringStream(s, bytes); noteHeapWrite(); }
+    else if (s.name === 'cerr') rt.writeErr(bytes); else rt.write(bytes);
     return s;
   }
   const p = yield addrOf(node.right, env, rt, d, cd);
-  if (s.fail) return s;   // 失敗したストリームからは読まない（変数は変えない）
+  // 失敗したストリームからは読まない（変数は変えない）。最後まで読んだ（eof）ストリームから読もうとすると失敗になる
+  if (s.fail || s.eof) { if (!s.fail) { s.fail = true; noteHeapWrite(); } return s; }
   const t = node.right.ctype;
-  const r = streamRead(rt.input, t);
+  const rd = readerOf(s, rt.input);
+  const r = streamRead(rd, t);
+  // 読んでいる途中で終わりに着いたら eof（読めていれば失敗ではない）。文字列のストリームは、読む位置が進む（画面が見せる）
+  if (rd.hitEnd && !s.eof) { s.eof = true; noteHeapWrite(); }
+  if (isStringStreamValue(s)) noteHeapWrite();
   if (r.codes && isStringType(t)) {   // std::string：空白までの 1 語
     locate(p, T.string, node.loc).set(new CppString(r.codes));
     return s;
@@ -4142,7 +4202,7 @@ function* streamOp(node, env, rt, d, cd) {
     store(movePtr(p, r.codes.length, T.char), T.char, new CChar(0), node.loc);
     return s;
   }
-  if (!r.ok) { s.fail = true; if (r.eof) s.eof = true; noteHeapWrite(); }
+  if (!r.ok) { s.fail = true; noteHeapWrite(); }
   if (r.value !== undefined) store(p, t, convert(r.value, isFloating(t) ? T.double : t.size === 8 ? T.long : r.value instanceof CChar ? T.char : T.int, t, node.loc), node.loc);
   return s;
 }
@@ -4644,6 +4704,27 @@ function* call(node, env, rt, d, cd) {
     return makePtr(e.whatBox, 0, T.char);
   }
   if (node.vaOp) return (yield vaCall(node, env, rt, d, cd));   // va_start・va_arg・va_end・va_copy（ADR-031）
+  if (node.manipCall) {   // setw(8)・setprecision(2)・setfill('*')（ADR-052）：書式の操作子の値を作る。ストリームに << したときに効く
+    rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name: node.manipCall, params: [] }));
+    const a = node.arguments[0];
+    const v = yield rv(a, env, rt, d, cd);
+    if (node.manipCall === 'setfill') {
+      const code = numeric(v) & 0xff;
+      return makeManip('setfill', code, `setfill('${code >= 32 && code < 127 ? String.fromCharCode(code) : `\\x${code.toString(16).padStart(2, '0')}`}')`);
+    }
+    const n = Number(convert(v, decay(a.ctype), T.int, a.loc));
+    return makeManip(node.manipCall, n, `${node.manipCall}(${n})`);
+  }
+  if (node.streamMethod) return (yield streamMethodCall(node, env, rt, d, cd));   // ss.str()・cout.precision(2)（ADR-052）
+  if (node.assertOp) {   // assert(条件)（ADR-051）：成り立たなければ、本物と同じ所で止める（本物はメッセージを標準エラー出力に出して異常終了する）
+    rt.recorder.record(node.callee, env, d, cd, () => ({ __type__: 'JSFunction', name: 'assert', params: [] }));
+    if (node.assertOp.off) return undefined;   // NDEBUG：条件を評価しない
+    const test = node.arguments[0];
+    if (truthy((yield rv(test, env, rt, d, cd)), test.loc)) return undefined;
+    const fn = functionScope(env).fn?.id?.name ?? 'main';
+    throw new CRuntimeError('assert', `assert の条件 ${node.assertOp.text} が成り立ちませんでした（関数 ${fn}。本物のプログラムは、ここでメッセージを出して異常終了します）`, node.loc,
+      `Assertion \`${node.assertOp.text}' failed.`);
+  }
   if (node.mapMethod) return (yield mapCall(node, env, rt, d, cd));
   if (node.vectorMethod) return (yield vectorCall(node, env, rt, d, cd));
   if (node.smartMethod) return (yield smartCall(node, env, rt, d, cd));   // ADR-046

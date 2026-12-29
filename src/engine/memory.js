@@ -494,9 +494,10 @@ function outOfRange(block, off, want, loc, writing, info = null) {
 }
 
 /** 文字列（char の並び）を '\0' まで読む（%s・strlen など） */
-export function readCString(p, loc) {
+export function readCString(p, loc, max = Infinity) {
   const codes = [];
-  for (let i = 0; ; i++) {
+  // max：読む文字の数の上限（printf の %.3s・strncpy・strncmp は、そこまでに \0 がなくてもよい。台帳 XR-070）
+  for (let i = 0; i < max; i++) {
     const lv = locate(i === 0 ? p : movePtr(p, i, T.char), T.char, loc);
     const v = lv.get();
     if (v === UNINIT) {
@@ -507,6 +508,7 @@ export function readCString(p, loc) {
     if (c === 0) return codes;
     codes.push(c & 0xff);
   }
+  return codes;
 }
 
 /** バイトの列（UTF-8）→ JS の文字列 */
