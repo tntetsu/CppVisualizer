@@ -18,7 +18,7 @@ CppVisualizer のエンジンを、画面とは別に「C・C++ のインター�
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.20.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/CppVisualizer/lib/c-interpreter-0.1.21.js';
 
   const result = run(`#include <stdio.h>
 int main(void) {
@@ -44,7 +44,7 @@ int main(void) {
 [GitHub の Release](https://github.com/tntetsu/CppVisualizer/releases)（タグ `cpp-interpreter-vX.Y.Z`）から `c-interpreter-X.Y.Z.js`・`cpp-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './cpp-interpreter-0.1.20.js';
+import { run } from './cpp-interpreter-0.1.21.js';
 const { status, output, error } = run(source, { stdin: '3 4\n' });
 ```
 
@@ -53,9 +53,9 @@ const { status, output, error } = run(source, { stdin: '3 4\n' });
 Release の `c-interpreter-cli-X.Y.Z.mjs`・`cpp-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。**言語は CLI の名前で決まる**（ファイルの拡張子は見ない）。
 
 ```bash
-node c-interpreter-cli-0.1.20.mjs main.c                    # 出力を表示する
-node c-interpreter-cli-0.1.20.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
-node cpp-interpreter-cli-0.1.20.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
+node c-interpreter-cli-0.1.21.mjs main.c                    # 出力を表示する
+node c-interpreter-cli-0.1.21.mjs main.c input.txt          # scanf が input.txt を読む（--stdin input.txt も同じ）
+node cpp-interpreter-cli-0.1.21.mjs main.cpp --trace out.json   # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -81,7 +81,7 @@ node cpp-interpreter-cli-0.1.20.mjs main.cpp --trace out.json   # トレース�
 | `repr(value)` | 値の C の書き方（画面と同じ。`'a'`・`&a[1]`・`{1, 2, 3}`・`Point{1, 2}`・`"hi"`・`?`）。利用者のコードを呼ばない |
 | `typeName(value)` | 値の型の名前（`int [3]`・`struct P`・`int *`・`vector<int>`）。値だけでは型の決まらない数は `null` |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.20'`。C と C++ で同じ） |
+| `VERSION` | 版（`'0.1.21'`。C と C++ で同じ） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source, language }`（共通コアのタグとコミット、CppVisualizer のコミット、`'c'`・`'cpp'`） |
 
 ### run(source, options?)
@@ -114,7 +114,7 @@ node cpp-interpreter-cli-0.1.20.mjs main.cpp --trace out.json   # トレース�
 | 未定義動作・本物でも異常終了する誤り | `runtime-error` | `'UndefinedBehavior:<種類>'`（下の表） | AddressSanitizer・UBSan に寄せた文面（`index 3 out of bounds for type 'int [3]'`） |
 | 捕まえられなかった C++ の例外 | `runtime-error` | 投げた型の名前（`'std::out_of_range'`・`'int'`・自作のクラスの名前） | `what()` の文面（ないときは `null`） |
 | 実行中に見つけた「まだ対応していません」 | `runtime-error` | `'Unsupported'` | `access to an object of type 'int' through a pointer to 'char' is not supported` など |
-| 成り立たない `assert`（次の版から。[ADR-051](adr/ADR-051-assert.md)） | `runtime-error` | `'AssertionFailed'` | 本物と同じ文面（``Assertion `n > 0' failed.``）。CLI は `main.c:4: Assertion …` と書く |
+| 成り立たない `assert`（0.1.21 から。[ADR-051](adr/ADR-051-assert.md)） | `runtime-error` | `'AssertionFailed'` | 本物と同じ文面（``Assertion `n > 0' failed.``）。CLI は `main.c:4: Assertion …` と書く |
 | 呼び出しが深すぎる | `runtime-error` | `'StackOverflow'` | `stack overflow` |
 | ステップ数の上限 | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` |
 | エンジンの誤り | `internal-error` | `null` | JavaScript の誤りの文面 |
@@ -289,8 +289,8 @@ int main(void) {
 | ラムダ式 | `{"type": "lambda", "name": "lambda#1"}` |
 | `std::thread`・`mutex`・`lock_guard`・`unique_lock`（0.1.18 から。[ADR-048](adr/ADR-048-threads.md)） | `{"type": "thread", "state": "thread 1"}`（動いているスレッドの番号。`join`・`detach` したあとと、関数を渡さずに作ったものは `"joined"`・`"detached"`・`"no thread"`）・`{"type": "mutex", "owner": "thread 1 (t)"}`（持っていなければ `null`）・`{"type": "lock", "mutex": ポインタ, "owns": true}`（`scoped_lock lk(a, b);` は 2 つ目からの mutex を `"more": [ポインタ]` に）・`{"type": "condition_variable", "state": "waiting: thread 1 (c)"}`（待つスレッドがなければ `"no waiters"`）・`{"type": "future", "state": "ready"}`（ほかに `"waiting (thread 1)"`・`"deferred"`・`"ready (exception)"`・`"no state"`）・`{"type": "promise", "state": "not set"}`（`"set"`・`"no state"`）。`atomic<int>` は中の型の値、`chrono::milliseconds` などの時間は `int64`。C の `pthread_t`・`pthread_mutex_t`・`pthread_cond_t` は、`thread`・`mutex`・`condition_variable` と同じ形（`pthread_t` は値を入れる前は `{"type": "uninit"}`、大域の変数は `"no thread"`）。`_Atomic int`・`atomic_int` は中の型の値。`(void *)(intptr_t)7` のように数から作ったポインタは `{"type": "pointer", "to": "void", "target": null, "address": "0x7"}` |
 | 例外のオブジェクト | `{"type": "exception", "class": "std::out_of_range", "message": "…"}` |
-| `cout`・`cin`・`endl` | `{"type": "stream", "name": "cout"}`・`{"type": "manipulator", "name": "endl"}`（`setw(5)`・`fixed` などの操作子も同じ形。次の版から） |
-| `stringstream`・`ostringstream`・`istringstream`（次の版から。[ADR-052](adr/ADR-052-iomanip-sstream.md)） | `{"type": "stringstream", "name": "stringstream", "text": "12 34 56", "pos": 2, "eof": false, "fail": false}`。`text` は中身の文字列、`pos` は次に読む位置（書くだけの `ostringstream` は `null`）。`repr` は `"12▸ 34 56"`（最後まで読むと `"12 34 56▸" (eof, fail)`） |
+| `cout`・`cin`・`endl` | `{"type": "stream", "name": "cout"}`・`{"type": "manipulator", "name": "endl"}`（`setw(5)`・`fixed` などの操作子も同じ形。0.1.21 から） |
+| `stringstream`・`ostringstream`・`istringstream`（0.1.21 から。[ADR-052](adr/ADR-052-iomanip-sstream.md)） | `{"type": "stringstream", "name": "stringstream", "text": "12 34 56", "pos": 2, "eof": false, "fail": false}`。`text` は中身の文字列、`pos` は次に読む位置（書くだけの `ostringstream` は `null`）。`repr` は `"12▸ 34 56"`（最後まで読むと `"12 34 56▸" (eof, fail)`） |
 
 - **箱の `id` はエンジンの箱の番号で、実行を通して同じ**（イベントをまたいで、同じ `malloc` の領域を追える）。箱にはいつも `id` を付け、同じイベント（`toJSON` では同じ呼び出し）の中で 2 度目からは `{"type": "ref", "id": n}` と書く。箱の欄 `freed`（解放した）・`dead`（スコープが終わった）は `true` のときだけ書く。`address` は見せかけのアドレス（本物とは違うが、実行のたびに同じ）
 - **`int` と `double` は値では区別しない**（`3` は `int` の 3 にも `double` の 3.0 にもなる）。宣言の型は `types`・配列の `elemType` で分かる。式の値（`value`）には型を付けない
@@ -311,7 +311,7 @@ int main(void) {
 | `int n = 3;\n    int a[n];` | C・C++ | 可変長配列 | Unsupported |
 | `struct S { int f : 3; };` | C・C++ | ビットフィールド | Unsupported |
 | `long double x = 1.0L;` | C・C++ | `long double` | Unsupported |
-| `#include <inttypes.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h`・`stdarg.h`・`stdint.h`・`stdatomic.h`・`assert.h` の 13 個だけ（`stdarg.h` は 0.1.2 から、`stdint.h` は 0.1.12 から、`stdatomic.h` は0.1.18 から、`assert.h` は次の版から（[ADR-051](adr/ADR-051-assert.md)。C++ は `<cassert>` も）。0.1.1 までは 9 個）。C17 の外では、`pthread.h` と `unistd.h`（`sleep`・`usleep`）が0.1.18 から | Unsupported |
+| `#include <inttypes.h>` | C | ヘッダー：C17 の 29 個のうち `stdio.h`・`stdlib.h`・`string.h`・`math.h`・`ctype.h`・`time.h`・`limits.h`・`stddef.h`・`stdbool.h`・`stdarg.h`・`stdint.h`・`stdatomic.h`・`assert.h` の 13 個だけ（`stdarg.h` は 0.1.2 から、`stdint.h` は 0.1.12 から、`stdatomic.h` は0.1.18 から、`assert.h` は0.1.21 から（[ADR-051](adr/ADR-051-assert.md)。C++ は `<cassert>` も）。0.1.1 までは 9 個）。C17 の外では、`pthread.h` と `unistd.h`（`sleep`・`usleep`）が0.1.18 から | Unsupported |
 | `struct A { int f(int n, ...) { return n; } };` | C++ | メンバー関数・ラムダ式・関数テンプレートに `...` を書くこと。`string` などのオブジェクトを `...` に渡すこと。可変長引数の関数と同じ名前の関数を並べること（[ADR-032](adr/ADR-032-cpp-variadic-functions.md)）。ふつうの関数の `...` は、C は 0.1.2、C++ は 0.1.3 から書ける（0.1.2 までは C++ の `...` の関数と `<cstdarg>` は Unsupported、0.1.0 では「引数の数が合いません」と言った） | Unsupported |
 | `#include <stdarg.h>\nvoid f(const char *s, ...) {\n    va_list ap;\n    va_start(ap, s);\n    vprintf(s, ap);\n    va_end(ap);\n}` | C | `va_list` を受け取る関数（`vprintf` などの標準の関数・自分で書く関数）。`va_list` をローカル変数のほかに使うこと・構造体を `...` に渡すこと（ADR-031） | Unsupported |
 | `int x = 1;\n    char *c = (char *)&x;\n    return *c;` | C | 型の違うポインタを通した読み書き（`char *` で `int` を読む） | 実行時に Unsupported |
@@ -320,8 +320,8 @@ int main(void) {
 | `char s[] = "a,b";\n    char *t = strtok(s, ",");` | C | 使える関数の一覧にない標準の関数（`strtok`・`sscanf`・`strtol` など。下の「標準ライブラリの数え上げ」） | Unsupported |
 | `#include <ctype.h>\nint main(void) { return isblank(32); }` | C | 使える関数の一覧にない標準の関数（下の「標準ライブラリの数え上げ」。0.1.0 では `isblank` などが「宣言されていません」と言った） | Unsupported |
 | `#include <math.h>\nint main(void) { return (int)sinf(1.0f); }` | C | 同じ：`math.h` の `float`・`long double` 版（`sinf`・`sqrtf` など）・`acosh`・`erf` など | Unsupported |
-| `#include <list>` | C++ | ヘッダー：`<list>`・`<array>`・`<fstream>`・`<random>`・`<tuple>`・`<bitset>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（この 4 つは 0.1.5 から）・`<iterator>`（0.1.9 から）・`<unordered_map>`・`<unordered_set>`（この 2 つは 0.1.11 から。[ADR-040](adr/ADR-040-unordered-containers.md)）・`<deque>`（0.1.14 から。[ADR-043](adr/ADR-043-deque.md)）・`<numeric>`（0.1.16 から。[ADR-045](adr/ADR-045-algorithms-with-functions.md)）・`<memory>`（0.1.17 から。[ADR-046](adr/ADR-046-smart-pointers.md)）・`<iomanip>`・`<sstream>`（次の版から。[ADR-052](adr/ADR-052-iomanip-sstream.md)） と C のヘッダーの C++ の名前（`<cstdio>` など。`<cstdint>` は 0.1.12 から） | Unsupported |
-| `#include <iostream>\n#include <sstream>\nint main() { std::istringstream in("a,b"); in.ignore(2); return 0; }` | C++ | `<iomanip>`・`<sstream>` のうち、まだないもの：ストリームのメンバー関数 `ignore`・`get`・`peek`・`setf`・`seekg` など、`ios::fixed`・`ios::app` などの印、操作子 `quoted`・`setbase`・`ws`・`hexfloat`、入力に書く操作子（`cin >> hex`）、`stringstream` のフィールド・`vector` の要素・値で返す関数。使えるのは、操作子 `setw`・`setfill`・`setprecision`・`fixed`・`scientific`・`defaultfloat`・`left`・`right`・`internal`・`hex`・`dec`・`oct`・`boolalpha`・`showpoint`・`showpos`・`showbase`・`uppercase`（と `no…`）・`flush`、メンバー関数 `precision`・`width`・`fill`・`str`・`eof`・`fail`・`good`・`clear`、`<<`・`>>`・`getline`（区切りの文字も）。次の版から（[ADR-052](adr/ADR-052-iomanip-sstream.md)。0.1.20 まではヘッダーごと `Unsupported`） | Unsupported |
+| `#include <list>` | C++ | ヘッダー：`<list>`・`<array>`・`<fstream>`・`<random>`・`<tuple>`・`<bitset>` など（台帳 XR-049）。使えるのは `<iostream>`・`<string>`・`<vector>`・`<map>`・`<algorithm>`・`<utility>`・`<stdexcept>`・`<exception>`・`<queue>`・`<stack>`・`<set>`・`<functional>`（この 4 つは 0.1.5 から）・`<iterator>`（0.1.9 から）・`<unordered_map>`・`<unordered_set>`（この 2 つは 0.1.11 から。[ADR-040](adr/ADR-040-unordered-containers.md)）・`<deque>`（0.1.14 から。[ADR-043](adr/ADR-043-deque.md)）・`<numeric>`（0.1.16 から。[ADR-045](adr/ADR-045-algorithms-with-functions.md)）・`<memory>`（0.1.17 から。[ADR-046](adr/ADR-046-smart-pointers.md)）・`<iomanip>`・`<sstream>`（0.1.21 から。[ADR-052](adr/ADR-052-iomanip-sstream.md)） と C のヘッダーの C++ の名前（`<cstdio>` など。`<cstdint>` は 0.1.12 から） | Unsupported |
+| `#include <iostream>\n#include <sstream>\nint main() { std::istringstream in("a,b"); in.ignore(2); return 0; }` | C++ | `<iomanip>`・`<sstream>` のうち、まだないもの：ストリームのメンバー関数 `ignore`・`get`・`peek`・`setf`・`seekg` など、`ios::fixed`・`ios::app` などの印、操作子 `quoted`・`setbase`・`ws`・`hexfloat`、入力に書く操作子（`cin >> hex`）、`stringstream` のフィールド・`vector` の要素・値で返す関数。使えるのは、操作子 `setw`・`setfill`・`setprecision`・`fixed`・`scientific`・`defaultfloat`・`left`・`right`・`internal`・`hex`・`dec`・`oct`・`boolalpha`・`showpoint`・`showpos`・`showbase`・`uppercase`（と `no…`）・`flush`、メンバー関数 `precision`・`width`・`fill`・`str`・`eof`・`fail`・`good`・`clear`、`<<`・`>>`・`getline`（区切りの文字も）。0.1.21 から（[ADR-052](adr/ADR-052-iomanip-sstream.md)。0.1.20 まではヘッダーごと `Unsupported`） | Unsupported |
 | `set<int> s = {1, 2};\n    auto r = s.equal_range(1);` | C++ | `set` の `equal_range`・`rbegin`・`insert` の戻り値・`swap`。`queue`・`stack`・`priority_queue`・`set` は 0.1.5 から使える（[ADR-034](adr/ADR-034-queue-stack-set.md)。0.1.4 までは `Unsupported`）。`find`・`begin`・`end`・`lower_bound`・`upper_bound`・`erase(it)` は0.1.9 から（[ADR-038](adr/ADR-038-iterators.md)） | Unsupported |
 | `bool desc(int a, int b) { return a > b; }\nint main() { priority_queue<int, vector<int>, bool (*)(int, int)> pq(desc); return 0; }` | C++ | `priority_queue`・`set` の比べ方に、関数へのポインタ・フィールドのある比べ方の型を使うことと、比べ方のオブジェクトを渡して作ること（`operator<` を書いた構造体の要素と、`operator()` を書いた比べ方の型は使える。[ADR-036](adr/ADR-036-user-comparators.md)。0.1.6 までは `Unsupported`。ラムダ式の比べ方 `decltype(cmp)` を `pq(cmp)` で作ることは 0.1.8 から使える。[ADR-037](adr/ADR-037-lambda-comparators.md)） | Unsupported |
 | `map<int, int, greater<int>> m;` | C++ | 比べ方の型を書いた `map<K, V, Cmp>`（`greater<K>` も。0.1.14 までは `wrong number of template arguments` の誤った `CompileError`）。`map` のキーは数・文字列・`pair`・`operator<` を書いた構造体が使える（`pair`・構造体のキーは 0.1.15 から。[ADR-044](adr/ADR-044-map-struct-keys.md)） | Unsupported |
@@ -380,7 +380,7 @@ int main(void) {
 
 | 版 | 日付 | 内容 |
 |---|---|---|
-| 次の版 | — | `assert`（C の `<assert.h>`、C++ の `<cassert>`）が使える（[ADR-051](adr/ADR-051-assert.md)。0.1.20 までは `Unsupported`）。成り立たないと `error.type` が `'AssertionFailed'` で止まる。`#define NDEBUG` をヘッダーの前に書くと、条件を評価しない。`<iomanip>`・`<sstream>` が使える（[ADR-052](adr/ADR-052-iomanip-sstream.md)。0.1.20 までは `Unsupported`）：書式の操作子（`setw` は次の 1 つだけ、ほかは効き続ける）、`stringstream`・`ostringstream`・`istringstream`、区切りの文字を渡す `getline`、`cin.eof()`・`fail()`・`clear()`、`cin >> bool`、`!cin`。値の JSON に `"type": "stringstream"`。本物では動くのに止めていた書き方を直した（台帳 XR-070）：C の `typedef int bool;`（`<stdbool.h>` を読み込まないときの `bool`・`true`・`false` はふつうの名前。読み込まずに `bool b;` と書くと、gcc と同じ `unknown type name 'bool'`）、型と同じ名前の変数（`node node = &s;`）、終端の `\0` のない配列の `printf("%.*s", n, p)`・`strncpy`・`strncmp`（n 文字までしか読まない）、添字の引数が多い `printf`、C++ の `vector<int> v{1, 2, 3};`、`unsigned(3)`・`long(x)`、`i < int(v.size())`、まだ値のない配列を回す `for (auto &c : a) c = 1;`、自分で書いた `operator<<(ostream &, const vector<int> &)` |
+| 0.1.21 | 2026-12-29 | `assert`（C の `<assert.h>`、C++ の `<cassert>`）が使える（[ADR-051](adr/ADR-051-assert.md)。0.1.20 までは `Unsupported`）。成り立たないと `error.type` が `'AssertionFailed'` で止まる。`#define NDEBUG` をヘッダーの前に書くと、条件を評価しない。`<iomanip>`・`<sstream>` が使える（[ADR-052](adr/ADR-052-iomanip-sstream.md)。0.1.20 までは `Unsupported`）：書式の操作子（`setw` は次の 1 つだけ、ほかは効き続ける）、`stringstream`・`ostringstream`・`istringstream`、区切りの文字を渡す `getline`、`cin.eof()`・`fail()`・`clear()`、`cin >> bool`、`!cin`。値の JSON に `"type": "stringstream"`。本物では動くのに止めていた書き方を直した（台帳 XR-070）：C の `typedef int bool;`（`<stdbool.h>` を読み込まないときの `bool`・`true`・`false` はふつうの名前。読み込まずに `bool b;` と書くと、gcc と同じ `unknown type name 'bool'`）、型と同じ名前の変数（`node node = &s;`）、終端の `\0` のない配列の `printf("%.*s", n, p)`・`strncpy`・`strncmp`（n 文字までしか読まない）、添字の引数が多い `printf`、C++ の `vector<int> v{1, 2, 3};`、`unsigned(3)`・`long(x)`、`i < int(v.size())`、まだ値のない配列を回す `for (auto &c : a) c = 1;`、自分で書いた `operator<<(ostream &, const vector<int> &)` |
 | 0.1.20 | 2026-12-27 | `find`・`count`・`lower_bound`・`upper_bound`・`binary_search` に要素と比べられない値を渡したときの英語の文面を g++ と同じにした（`no match for 'operator==' (operand types are 'std::__cxx11::basic_string<char>' and 'const int')` のようにライブラリの中の型の書き方で、値に `const` が付き、`upper_bound`・`binary_search` は値が左。0.1.19 までは `'std::string' and 'int'`）。`vector` が領域を取り直す前に取った、要素へのポインタ・参照を使うと `UndefinedBehavior:use-after-free` で止まる（0.1.19 までは、いまの要素を読み書きしていた）。使えなくなったイテレーター・ポインタ・参照の値は `"invalid": true`、`repr` は `(invalid)`（消した要素を指す `map`・`set` のイテレーターは 0.1.19 まで `m.?`）。`swap` をまたいだ要素へのポインタ・参照は `Unsupported`（[ADR-050](adr/ADR-050-stale-vector-pointers.md)） |
 | 0.1.19 | 2026-12-15 | ラベルと `goto` が使える（[ADR-049](adr/ADR-049-goto.md)。0.1.18 までは `Unsupported`）。飛べるのは、`goto` を含むブロックか、その外側のブロックのラベル（外からループの本体などの中へ飛ぶのは `Unsupported`）。C は、前へ飛んで飛び越えた宣言の変数を値のない状態で作り、C++ は、初期化を飛び越える `goto` を g++ と同じ `jump to label` の `CompileError` にする。後ろへ飛ぶと、C++ はラベルより後に作ったオブジェクトのデストラクタを呼ぶ。定めていないラベル・同じ名前のラベルは gcc と同じ `CompileError`、使わないラベルは gcc と同じ注意。ラベルのアドレス `&&名前`・`goto *p;`（GNU の拡張）は `Unsupported`。`goto` の文のイベントは値を書かない |
 | 0.1.18 | 2026-12-14 | スレッド `std::thread`（`join`・`joinable`・`detach`・`vector<thread>`）・`this_thread::sleep_for`（`<chrono>` の時間と `100ms`）・`mutex`（`lock`・`unlock`・`try_lock`・`lock_guard`・`unique_lock`）・`atomic<int>` などが使える（[ADR-048](adr/ADR-048-threads.md)。0.1.17 までは `Unsupported`）。スレッドは止まる所（`join`・`sleep_for`・取れない `mutex`・スレッドの終わり）でだけ、作った順に切り替わる（いつも同じ順）。`sleep_for` は仮の時計で、本当には待たない。スレッドを作ったプログラムのトレースのイベントに `flow`・`flows` が付く。データ競合は `UndefinedBehavior:data-race`（本物の ThreadSanitizer と同じ所）、`join` も `detach` もしない `thread` が壊れるのは `UndefinedBehavior:terminate`、デッドロックは `UndefinedBehavior:deadlock`。`main` が終わると、`detach` したスレッドは途中でも終わる（注意を出す）。値の JSON に `thread`・`mutex`・`lock` を足した。スレッドの段階 2（ADR-048 の追記）：`condition_variable`（`wait`・`notify_one`・`notify_all`。待ち始めた順に起きる）・`std::async`・`future`・`promise`・`scoped_lock`・`std::lock`・`defer_lock`・`thread` と `future` の `std::move` が使える（値の JSON に `condition_variable`・`future`・`promise` を足した）。`join` できないスレッドの `join`・`unique_lock` の二重の `lock` は、捕まえられない誤りでなく、本物と同じく `std::system_error` を投げる（捕まえなければ `error.type` は `std::system_error`。段階 1 の作りでは `UndefinedBehavior:other`）。`future`・`promise` の誤りは `std::future_error`。受け取らない `async(f);` には g++ と同じ注意（`-Wunused-result`）を出す。`sort` の比べ方に引数の数が合わない関数・`void` を返す関数・ポインタを受け取る関数を渡したときの英語の文面を g++ と同じにした（`too few arguments to function` など）。g++ の文面の関数へのポインタの型を `int (*)(int, int)` と書く（0.1.17 までは空白が 2 つ）。`set`・`map` の `operator<` の中で値を入れていないメンバーを読んだときの説明の名前を、`b.y`（入れようとした変数）・`m[0].first.y`（入っている要素）にした（0.1.17 までは `[0].y`）。スレッドの段階 3（ADR-048 の追記）：C の `<pthread.h>`（`pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t` の `lock`・`unlock`・`trylock`、`pthread_cond_t` の `wait`・`signal`・`broadcast`。属性は `NULL` だけ）・`<unistd.h>` の `sleep`・`usleep`（`usleep` は `#define _DEFAULT_SOURCE` を書いたときだけ。書かなければ gcc と同じ `implicit declaration of function 'usleep'`）・`<stdatomic.h>`（`atomic_int`・`_Atomic int`・`atomic_load`・`atomic_store`・`atomic_fetch_add` など）が使える。数を 8 バイトの整数からポインタに変える `(void *)(intptr_t)1` と、その逆が使える（0.1.17 までは `Unsupported`。指す先を使うと `UndefinedBehavior:other`）。待ち終えたスレッドや `detach` したスレッドをもう一度待つ・持っていない mutex の `unlock`・鍵のかかった mutex や待つスレッドのいる条件変数の `destroy`・初期化していない mutex を使うのは `UndefinedBehavior:other`（本物はエラーの番号を返すことがある）。自分の持つ mutex の `pthread_mutex_trylock` は、POSIX と同じく `16`（`EBUSY`）を返す。`main` が終わったとき、待っていないスレッドがあれば注意を出す |

@@ -4,7 +4,7 @@
 
 JavaVisualizer から写したファイルの対応表と、写すときの注意は [handoff-history.md](handoff-history.md) の「3. JavaVisualizer から写すもの」「4. JavaVisualizer で分かったこと」。
 
-## 0. 最新（2026-12-29。台帳 XR-070（本物では動くのに止めていた 8 種類）と XR-075 の C・C++ の分（assert・iomanip・sstream）を作った。コミット前。その前（2026-12-27 まで。ADR-050・0.1.20・HAR-043）は handoff-history.md の先頭）
+## 0. 最新（2026-12-29。台帳 XR-070（本物では動くのに止めていた 8 種類）と XR-075 の C・C++ の分（assert・iomanip・sstream）を作ってコミットした（add9b6f）。push 済み・公開の実行中。その前（2026-12-27 まで。ADR-050・0.1.20・HAR-043）は handoff-history.md の先頭）
 
 ### 今の状態
 
@@ -14,14 +14,17 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
 - **`<iomanip>`・`<sstream>`（ADR-052。★1〜★4 は勧める案 a で作った。田中さんの確認はまだ）**：操作子（setw は 1 回、ほかは続く）、stringstream・ostringstream・istringstream（局所・大域の変数と参照の引数）、区切りの文字の getline、eof・fail・good・clear、`cin >> bool`、`!cin`。ビューは画面を変えず `"12▸ 34 56"`・`(eof, fail)`。値で返す関数・フィールド・vector の要素・`ios::` の印・`ws`・`quoted`・`ignore` などは「まだ対応していません」
 - **テスト**：題材 C 35〜38・C++ 68〜72（gcc・g++ と出力、gdb と変数の変化）、tests/iomanip.test.js（乱数 750 行を g++ と行ごとに）、compile-errors（C 7 本・C++ 25 本）、unsupported 10 本、ADR-051 例 1〜3・ADR-052 例 1〜5（直す前は落ちることを確かめた）、わざと壊す確認（mutation）に 28 通り。既存の 168 本のトレースは前と同じ（compare-traces）
 - **文書**：ADR-051・052、library.md 日英（error.type・値の JSON・Known Limitations・数え上げ 13/16・「次の版」の行）、README 日英、C・C++ のマニュアル日英、開発計画、反映済みの印 ADR-052。古い「0. 最新」は handoff-history.md の先頭へ移した
-- **コミットしていない**（下の「次にやること」1）。push・公開・単体の版上げ（0.1.21）は田中さんに確認してから
-- **確認の途中**：2 回目は test:dom（67 本・4757 件の表示がすべて前と同じ）と、わざと壊す確認（mutation）が通り、coverage:check はテストの通っていない行が 1 行（check.js の、getline に移して届かなくなった const の文字列の誤り）。その行を消し、getlineCall の文面を g++ に合わせ（`getline(std::istringstream&, const std::string&)`）、題材 tests/cpp-compile-errors/getline_const_sstream.cpp を足した。3 つと test:alone を流し直している（3 回目）。1 回目に落ちた std-typedefs の表（iomanip・sstream）は直してある
+- **コミットした（`add9b6f`）。push した**（2026-12-29、田中さん「コミット・プッシュ・公開をお願いします」）。CI（run 52538276047）と公開の実行（run 52538287527）は成功。C 版・C++ 版の公開ページの app.bundle.js に新しいエンジン（ostringstream・assertOff）が入っていることを確かめた。確認は 3 回目ですべて通った：coverage:check（行 99.7%。理由のない行なし）、test:dom（67 本・4757 件の表示がすべて前と同じ）、わざと壊す確認（mutation。変わった通りをすべて見つけた）、test:alone。途中で直したもの：std-typedefs の表（iomanip・sstream で使える size_t など）、getline の先が const の文字列のときの文面（g++ と同じ `std::istringstream&`）
+- **台帳**：XR-070 を done、XR-075 は CppVisualizer にチェック（4 つとも付いたので done）。`../agentic-coding-notes` の `31c1829`（push していない）
+- **単体 0.1.21**（田中さん「単体 0.1.21 も出してください」）：版の文字を 0.1.21 に書き換えてコミットした。compare-lib-release は 354 件のうち 18 件だけが違う（新しい題材 9 本の日英）。確認は通った（coverage:check は同時に流した回に interpreter.js:575 の 1 行が「通っていない」と出たが、単独で流すと出ない。原因は確かめていない。test:dom は 67 本・4757 件すべて同じ）。残り：push → `node scripts/build-lib.mjs --release` → Release `cpp-interpreter-v0.1.21` → 公開の実行をもう 1 回（Pages の lib/ に 0.1.21 を置く）
+- **JS のエンジンのタグ上げの依頼**（jsinterpreter-lezer のセッションから。台帳 XR-073・XR-037）：ci.yml の INTERP_LEZER_REF と CLAUDE.md の一覧を multilang-lezer-2026.12.27 → 2026.12.29 に。まだ手を付けていない（0.1.21 のあと。確認・コミット・台帳 XR-037 の 1 行まで進めてよい。push は依頼元。済んだらコミットの番号と確かめたことを返す）
+- この引継ぎの書き直しはコミットしていない（次の作業のコミットと一緒に出す。HAR-028）
 
 ### 次のセッションの最初にやること
 
-1. `git status -sb`。3 つの確認と `npm run test:alone` が通っていなければ流し直し、名指しで `git add` してコミット（表示が変われば、メッセージに「test:dom」と意図した違い）
-2. 台帳：XR-070 を done（コミットと版）、XR-075 の CppVisualizer の行にチェック（Go・Java・Python は済みなので done になる）。`../agentic-coding-notes` は自分が変えたファイルだけ名指しで add・コミット（push しない）
-3. 田中さんに確かめること：push と公開、単体 0.1.21 を出すか、ADR-052 の ★1〜★4（案 a）でよいか、サンプル（samples/cpp/）に iomanip・sstream の例を足すか
+1. `git status -sb`。`gh run view 52538287527` で公開の実行の結果を見る（成功なら C 版・C++ 版の公開のページで `#include <sstream>` の例が動くことを確かめる。落ちていたら直す）。台帳 `../agentic-coding-notes` の `31c1829` は push していない
+2. 田中さんに確かめること：push と公開（C 版・C++ 版）、単体 0.1.21 を出すか、ADR-052 の ★1〜★4（案 a）でよいか、サンプル（samples/cpp/）に iomanip・sstream の例を足すか（足すならマニュアルの画像も撮り直す）
+3. push するなら `git log --oneline @{u}..HEAD` を見て、`git push origin <コミット>:main`。CI の結果を見る
 
 ### 利用者とのやり取りで決まっていること
 
