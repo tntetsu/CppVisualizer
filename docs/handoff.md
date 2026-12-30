@@ -4,7 +4,7 @@
 
 JavaVisualizer から写したファイルの対応表と、写すときの注意は [handoff-history.md](handoff-history.md) の「3. JavaVisualizer から写すもの」「4. JavaVisualizer で分かったこと」。
 
-## 0. 最新（2026-12-30。台帳 XR-083 と XR-085 の C・C++ の分（ADR-054）を作ってコミットした（`e3c1402`。push・公開は許可待ち）。その前の XR-074・XR-077・単体 0.1.23 は公開まで済み）
+## 0. 最新（2026-12-31。台帳 XR-083 と XR-085 の C・C++ の分（ADR-054）を、単体 0.1.24 の公開まで済ませた。main は `6a8de64` まで push 済み）
 
 ### 今の状態
 
@@ -29,13 +29,17 @@ JavaVisualizer から写したファイルの対応表と、写すときの注�
   - 確認：coverage:check（理由のない行 0）、test:dom（67 本・4757 件すべて同じ）、わざと壊す確認（mutation。変わった 232 通りをすべて検出）、test:alone。compare-traces は流していない（評価器の形は変えていない。サンプルの表示は test:dom で同じ）
   - 途中で 2 度セッションがクラッシュした（JavaVisualizer・GoVisualizer のセッションの重い確認と重なっていた。メモリ不足の疑いで、断定はできていない）。そのあとは重い確認を 1 つずつ流した
   - **台帳**：XR-083 を done に、XR-085 に C・C++ の済んだ分を書き、一覧を作り直した。`22bea4b` でコミットし、push した（田中さんの許可「プッシュ・公開と単体 0.1.24、台帳のコミット・push もお願いします」2026-12-31）
-  - **単体 0.1.24 を出す途中**（同じ許可）：版の文字を 0.1.24 に書き換えた（version.js・c/cpp-interpreter.js・lib/example.html・README 日英・library.md 日英と版の表の行。**コミット前**）。compare-lib-release は 376 件のうち 14 件だけが違う（足した題材 40〜42・75〜78 の日英。前は動かなかった書き方）。**コミット前の確認（coverage:check → test:dom → わざと壊す確認（mutation））をバックグラウンドで順に流している**。通ったら：コミット（lib: インタープリター単体を 0.1.24 に）→ `git log --oneline @{u}..HEAD` で e3c1402 と版のコミットだけかを見る → 名指しの push → CI の結果 → Release `cpp-interpreter-v0.1.24`（node scripts/build-lib.mjs --release。前回の手順は handoff-history.md）→ 公開のワークフローを手動で実行 → lib/cpp-interpreter-0.1.24.js が取れるかを確かめる → 台帳の XR-083・XR-085 の「版」の行を書き足す
+  - **単体 0.1.24 を出す途中**（同じ許可）：版の文字を 0.1.24 に書き換えた（version.js・c/cpp-interpreter.js・lib/example.html・README 日英・library.md 日英と版の表の行。`84c025c` でコミットし、`e3c1402` と一緒に push した。CI の結果待ち）。compare-lib-release は 376 件のうち 14 件だけが違う（足した題材 40〜42・75〜78 の日英。前は動かなかった書き方）。コミット前の確認は 3 つとも通った。**残り**：CI の結果 → Release `cpp-interpreter-v0.1.24`（node scripts/build-lib.mjs --release。前回の手順は handoff-history.md）→ 公開のワークフローを手動で実行 → lib/cpp-interpreter-0.1.24.js が取れるかを確かめる → 台帳の XR-083・XR-085 の「版」の行を書き足す
+  - **CI（run 52778133662）が落ちた（2026-12-31）**：テストは全部通り、カバレッジの確認だけが「理由のない行 1 行」（src/lib/interpreter.js の internal-error を返す守りの行）で落ちた。全テストを流して確かめると、この行は手元でも通っていない（エンジンの誤りのときだけ通る）。これまで「通った」と数えられていたのは測り方のぶれ。tests/coverage-allowlist.json に理由を付けて登録し、coverage:check が通ったので `6a8de64` でコミットして push した（main は `6a8de64` まで push 済み）。CI（run 52780852678）は成功。`node scripts/build-lib.mjs --release` で dist/ に 0.1.24 の 4 つを作り（BUILD の commit は `6a8de64`）、Release `cpp-interpreter-v0.1.24`（4 つ、対象 `6a8de64`）を作った。公開の実行（run 52781845635）も成功し、`lib/c-interpreter-0.1.24.js`・`lib/cpp-interpreter-0.1.24.js` が取れる（HTTP 200、dist/ と同じ中身。公開されたファイルで `b ? 'a' : 'b'` が `a` を出す。0.1.23 も残り、C 版・C++ 版のサイトも開ける）。台帳の XR-083・XR-085 の「版」の行を書き足し、`c0e019c` でコミットして push した。**0.1.24 は公開まで済んだ**。この引継ぎの書き足しだけがコミットしていない変更（HAR-028。次の作業のコミットと一緒に出す）
   - 依頼元（Visualizers-papers）への知らせは、セッションが終わっていて届かなかった（内容は台帳に書いてある）。単体の版を出したら、台帳の「版」の行を書き足す
+
+- **ADR-052 の確認とサンプル（2026-12-31、田中さん「１，２OKです」）**：★1〜★4 は案 a のままでよいと確かめた（ADR-052 の状態の行に書いた）。サンプル `samples/cpp/49_format_sstream.cpp`（iomanip / sstream (table, parse)）を足した：samples.json に 1 行、C++ のマニュアル日英のサンプルの数 39 → 40、ADR-052 の「サンプル」の行。出力は g++、変数の状態は gdb と同じ。画面でも確かめた（変数のビューで `in` の読む位置の印 `▸` が進む。長い文字列は表の幅で `…` に切れる）。**コミットしていない**（samples/cpp/49_format_sstream.cpp・samples/cpp/samples.json・manual/cpp/manual.html・manual.en.html・docs/adr/ADR-052-iomanip-sstream.md・この引継ぎ）。coverage:check → test:dom → わざと壊す確認（mutation）を順に流している途中。**次**：通ったら名指しでコミット（メッセージに test:dom の結果を書く）。push・公開は田中さんの許可を取ってから（サンプルは画面に出るので、公開すると C++ 版のサイトの一覧に 1 つ増える。単体の版は変わらない）
 
 ### 次のセッションの最初にやること
 
-1. 田中さんの許可を取ること：(a) `e3c1402` の push と公開、インタープリター単体 0.1.24、(b) 台帳の 3 ファイル（cross-repo/README.md・XR-083・XR-085）のコミットと push。許可が出たら、いつもの手順（版の文字の書き換え → 確認 → 名指しの push → CI → Release → 公開の実行）で進める
-2. 田中さんに確かめること：ADR-052 の ★1〜★4（案 a）でよいか、サンプルに iomanip・sstream の例を足すか
+1. 上のサンプルの確認の結果を見て、コミットする。push・公開の許可を田中さんに尋ねる
+2. 台帳 XR-085 は open のまま（JavaVisualizer の分が残る。C・C++ の分は済み）。依頼元（Visualizers-papers）のセッションは終わっていて知らせが届いていない（内容は台帳に書いてある）
+3. coverage:check が知らせる「古い登録」（memory.js・parse.js・threads.js・lib/interpreter.js の各 1 行）は測り方のぶれ。外さない（2026-12-31 の CI は lib/interpreter.js の行を通っていないと数えて落ちた）
 
 ### 利用者とのやり取りで決まっていること
 

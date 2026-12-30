@@ -147,6 +147,10 @@
           "queue / stack (BFS, DFS)"
         ],
         [
+          "49_format_sstream",
+          "iomanip / sstream (table, parse)"
+        ],
+        [
           "45_threads_mutex",
           "Threads (join, mutex)"
         ],
