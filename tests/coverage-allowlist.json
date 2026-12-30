@@ -192,6 +192,12 @@
       "why": "cin >> で読める型（数・char・char の配列）は上ですべて扱い、ほかの型は静的な検査（streamOp）が先に止める（守りの行）"
     }
   ],
+  "src/lib/interpreter.js": [
+    {
+      "code": "return result('internal-error', [], [], { type: null, message: String(e?.message ?? e), line: null, column: null });",
+      "why": "エンジンの誤り（プログラムの誤りでない JavaScript の例外）を internal-error として返す守りの行。全サンプル・テストのプログラムで internal-error が出ないことを tests/library.test.js が確かめるので、テストからは届かない（通ったと数えられることがあるのは測り方のぶれ。2026-12-31 の CI で通っていないと出た）"
+    }
+  ],
   "src/lib/to-json.js": [
     {
       "code": "return { type: 'unknown' };",
