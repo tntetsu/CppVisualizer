@@ -1,6 +1,6 @@
 # CppVisualizer
 
-<!-- 反映済み: ADR-052 -->
+<!-- 反映済み: ADR-053 -->
 
 > 🚀 **[Live Demo（C++ 版）](https://tntetsu.github.io/CppVisualizer/)**・**[Live Demo（C 版）](https://tntetsu.github.io/CppVisualizer/c/)** — GitHub Pages でホスト中
 
@@ -58,7 +58,7 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 スレッド：`<pthread.h>` の `pthread_create`・`pthread_join`・`pthread_detach`・`pthread_exit`、`pthread_mutex_t`（`lock`・`unlock`・`trylock`）、`pthread_cond_t`（`wait`・`signal`・`broadcast`）、`<unistd.h>` の `sleep`・`usleep`（`usleep` は gcc と同じく `#define _DEFAULT_SOURCE` を書いたとき）、`<stdatomic.h>` の `atomic_int`・`_Atomic int`・`atomic_fetch_add` など。引数と戻り値の `(void *)(intptr_t)1` も使えます。流れのビューにスレッドごとの見出しと状態が出ます。スレッドは待つ所でだけ切り替わり、何度動かしても同じ順になります。データ競合は本物の ThreadSanitizer と同じ所で、`join` したスレッドの `join`・持っていない mutex の `unlock` などは未定義動作として止めます。
 
-まだ使えないもの：関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、ラベルのアドレス（`&&名前`。GNU の拡張）、ファイルの読み書き。
+まだ使えないもの：文・宣言・型に展開するマクロ、関数へのポインタの型へのキャスト、配列へのポインタ、可変長の配列、`union`、ビットフィールド、ラベルのアドレス（`&&名前`。GNU の拡張）、ファイルの読み書き。
 
 **C++**（C++17）：C の範囲に加えて、`cout`・`cin`・`getline`、書式の操作子（`<iomanip>` の `setw`・`setfill`・`setprecision` と、`fixed`・`left`・`hex`・`boolalpha` など）、文字列のストリーム（`<sstream>` の `stringstream`・`ostringstream`・`istringstream`。中身の文字列と読む位置が `"12▸ 34 56"` のように見えます）、参照（参照渡し）、関数の多重定義・引数の既定値、`new`／`delete`（`new[]`／`delete[]`）、`nullptr`、`auto`（関数の戻り値の `auto` も）、範囲 `for`（構造化束縛 `for (auto &[k, v] : m)` も。`begin()`・`end()` を書いた自分のクラスも回せる）、構造化束縛の宣言（`auto [q, r] = divmod(17, 5);`）、可変長引数の関数（`<cstdarg>`）、`string`、`vector`（`emplace_back` も。イテレーターの範囲から作る `vector<int> w(v.begin(), v.end());` も）、`deque`（`push_front`・`pop_front`。先頭に足しても、前に取った参照は同じ要素を指したまま）、`map`、`pair`（`make_pair`・比較。`return {a, b};` のような式の中の `{ }` も）、`queue`・`stack`・`priority_queue`（`greater` も）・`set`（`operator<` を書いた構造体・比べ方の型・ラムダ式の比べ方 `decltype(cmp)` も）、`unordered_map`・`unordered_set`（範囲 `for` で回す順とバケツの数も本物と同じ。`reserve` も）、`multiset`（同じ値の並びも本物と同じ）、イテレーター（`auto it = v.begin();`・`m.find(k)`・`v.erase(it)`。`end()` の要素を使う・使えなくなったイテレーターを使うのは未定義動作として止める）、`<algorithm>` の `sort`（比べ方の関数・ラムダ式も。libstdc++ と同じ順に呼ぶ）・`reverse`・`max`・`min`・`swap`・`find`・`count`・`max_element`・`min_element`・`lower_bound`・`upper_bound`・`binary_search`、関数（ラムダ式・関数・関数オブジェクト）を渡す `find_if`・`find_if_not`・`count_if`・`all_of`・`any_of`・`none_of`・`for_each`・`transform`・`remove_if`（渡した関数は本物と同じ順・同じ回数に呼ぶ）と `fill`・`copy`・`remove`・`unique`、`<numeric>` の `accumulate`・`iota`・`gcd`・`lcm`、`<iterator>` の `distance`・`next`・`prev`・`advance`、スマートポインタ `unique_ptr`・`shared_ptr`・`weak_ptr`（`make_unique`・`make_shared`・`std::move`。HEAP の箱を指す矢印と持ち主の数 `use_count` が見え、本物と同じ時点に自動で解放する。`shared_ptr` の循環は解放し忘れとして知らせる）、スレッド `std::thread`（`join`・`detach`・`vector<thread>`・`std::move`・`this_thread::sleep_for`）・`mutex`（`lock_guard`・`unique_lock`・`scoped_lock`・`std::lock`）・`atomic<int>`・`condition_variable`（`wait`・`notify_one`・`notify_all`）・`std::async` と `future`・`promise`（流れのビューにスレッドごとの見出しと状態が出る。スレッドは `join`・`sleep_for`・`mutex`・`wait`・`get` を待つ所でだけ切り替わり、何度動かしても同じ順になる。同期のない読み書き（データ競合）は、本物の ThreadSanitizer と同じ所で未定義動作として止める。`system_error`・`future_error` は `catch` で捕まえられる）、ラムダ式（キャプチャ `[x]`・`[&x]`・`[=]`・`[&]`）、クラス（`public`／`private`／`protected`・メンバー関数・コンストラクタ・デストラクタ（`vector` に入れた要素も、本物と同じ順に壊す）・クラスの中のクラス・`using iterator = int *;`）、継承と仮想関数（`virtual`・`override`・純粋仮想関数・仮想デストラクタ）、演算子の多重定義（`+`・`==`・`<`・`+=`・`cout << obj`・イテレーターの `*it`・`it->x` など）、例外（`try`／`catch`／`throw` と標準の例外）。
 
@@ -66,7 +66,9 @@ C・C++ の学びの中心は、ポインタとメモリです。メモリのビ
 
 テンプレート（`template <typename T>`）：関数テンプレート（`maxOf(3, 5)` のように引数から型を決める・`maxOf<double>(…)` と書く）と、クラステンプレート（`Stack<int>`。メンバー関数はクラスの中で定義）が使えます。コールスタックには `maxOf<int>` のように決まった型が付き、変数は実際の型（`int a`）で表示します。
 
-まだ使えないもの：多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、逆向きのイテレーター（`rbegin`）・`stable_sort`・`next_permutation`・`copy_if` などほかのアルゴリズム・`back_inserter`・ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`、クラスの中の `enum`、比べ方の型を書いた `map<K, V, Cmp>`・`multimap` などほかのコンテナ、`vector` どうしの比べる演算（`v == w`）、`unordered_map` の自分で書いたハッシュの型。
+型の別名 `using I = int;`、`constexpr` の変数と関数（`const int N = 5;`・`constexpr int N = 5;` は配列の大きさに使える）、`0b101`・`1'000'000`。
+
+まだ使えないもの：`enum class`、`if constexpr`、条件の中の宣言（`if (int n = f(); n > 0)`）、`static_assert`、`= default`・`= delete`、属性（`[[nodiscard]]`）、多重継承、テンプレートの特殊化・型でないパラメータ（`template <int N>`）・既定の型引数・クラスの外でのクラステンプレートのメンバー関数の定義・関数テンプレートの多重定義、`mutable`・`auto` の引数のラムダ式、逆向きのイテレーター（`rbegin`）・`stable_sort`・`next_permutation`・`copy_if` などほかのアルゴリズム・`back_inserter`・ふつうの関数の `begin(r)`・`end(r)` で回す範囲 `for`、クラスの中の `enum`、比べ方の型を書いた `map<K, V, Cmp>`・`multimap` などほかのコンテナ、`vector` どうしの比べる演算（`v == w`）、`unordered_map` の自分で書いたハッシュの型。
 
 ## ライブラリとして使う（c-interpreter・cpp-interpreter）
 

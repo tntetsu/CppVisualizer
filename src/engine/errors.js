@@ -33,6 +33,12 @@ export class CUnsupportedError extends CSyntaxError {
   }
 }
 
+/** 本物にはあるが、まだ対応していない名前の文面（ADR-053）：[日本語, 英語] */
+export function existsMessage(what, lang, whatEn, hint = '') {
+  const L = lang === 'cpp' ? 'C++' : 'C';
+  return [`${what} は ${L} にはありますが、このツールはまだ対応していません${hint}`, `${whatEn} exists in ${L}, but it is not supported yet`];
+}
+
 /** コンパイルエラー（静的な検査で見つけたもの） */
 export class CCompileError extends Error {
   constructor(message, loc, gcc = null) {

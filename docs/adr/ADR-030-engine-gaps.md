@@ -29,6 +29,8 @@
 
 ## 利用者に見える例（tests/adr-examples.test.js の ADR-030 例 1〜3）
 
+（下の例の文面は、ADR-053 で「isblank は C にはありますが、このツールはまだ対応していません」に変えた）
+
 例 1：`#include <ctype.h>` のあとで `isblank(32)` を呼ぶと「標準ライブラリの関数 isblank は、まだ対応していません」（英語は `the standard library function 'isblank' is not supported yet`）。C++ の `find(v.begin(), v.end(), 2)` も同じ。宣言していない変数 `count` を使ったときは「count が宣言されていません」のまま
 
 例 2：次はどれも「まだ対応していません」と言う（英語）：

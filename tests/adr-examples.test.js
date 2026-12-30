@@ -182,7 +182,7 @@ test('ADR-004 例 10：大きさが定数でない配列（int a[n]）は「ま�
 test('ADR-004 例 11：まだ対応していない標準ライブラリの関数は「宣言されていません」でなく「まだ対応していません」', () => {
   // qsort は Phase 6a で対応した（ADR-010）。同じく関数へのポインタを受け取る atexit で確かめる
   const e = runError('#include <stdlib.h>\nvoid bye(void) {\n}\nint main(void) {\n    atexit(bye);\n    return 0;\n}\n');
-  assert.equal(e.message, 'コンパイルエラー（5行目）: 標準ライブラリの関数 atexit は、まだ対応していません');
+  assert.equal(e.message, 'コンパイルエラー（5行目）: atexit は C にはありますが、このツールはまだ対応していません');
   assert.equal(e.unsupported, true);
 });
 
@@ -1211,13 +1211,13 @@ const unsupportedOf = (e) => { assert.equal(e.unsupported, true, e.message); ret
 
 test('ADR-030 例 1：本物にある標準の関数（isblank・sinf・stable_sort）を呼ぶと「まだ対応していません」（「宣言されていません」と言わない）', () => {
   const c = runError(prog('    int b = isblank(32);\n    float f = sinf(1.0f);', '#include <ctype.h>\n#include <math.h>'));
-  assert.equal(unsupportedOf(c), "the standard library function 'isblank' is not supported yet");
-  assert.match(c.message, /標準ライブラリの関数 isblank は、まだ対応していません/);
+  assert.equal(unsupportedOf(c), "'isblank' exists in C, but it is not supported yet");
+  assert.match(c.message, /isblank は C にはありますが、このツールはまだ対応していません/);
   // find は ADR-038、find_if は ADR-045 で動くようにした
   const cpp = cppError(sbProg('    vector<int> v = {2, 1};\n    stable_sort(v.begin(), v.end());', '#include <algorithm>'));
-  assert.equal(unsupportedOf(cpp), "the standard library function 'stable_sort' is not supported yet");
+  assert.equal(unsupportedOf(cpp), "'stable_sort' exists in C++, but it is not supported yet");
   // std:: を付けても同じ（「std のメンバーでない」と言わない。ADR-038 の作業で見つけた）
-  assert.equal(unsupportedOf(cppError('#include <algorithm>\n#include <vector>\nint main() {\n    std::vector<int> v = {2, 1};\n    std::stable_sort(v.begin(), v.end());\n    return 0;\n}\n')), "the standard library function 'stable_sort' is not supported yet");
+  assert.equal(unsupportedOf(cppError('#include <algorithm>\n#include <vector>\nint main() {\n    std::vector<int> v = {2, 1};\n    std::stable_sort(v.begin(), v.end());\n    return 0;\n}\n')), "'std::stable_sort' exists in C++, but it is not supported yet");
   // 呼ばない名前の書き間違い（宣言していない変数）は、これまでどおり「宣言されていません」
   assert.equal(runError(prog('    int n = count + 1;')).gcc, "'count' undeclared (first use in this function)");
 });
@@ -1313,7 +1313,7 @@ test('ADR-031 例 4：書き方の誤りは gcc と同じ文面で止める', ()
 });
 
 test('ADR-031 例 5：まだ対応していないもの（C++ の可変長引数・vprintf・va_list を受け取る関数・構造体を ... に渡す）', () => {
-  assert.equal(unsupportedOf(runError(vaFn('void', 'const char *fmt, ...', '    va_start(ap, fmt);\n    vprintf(fmt, ap);\n    va_end(ap);', '    f("%d\\n", 1);'))), "the standard library function 'vprintf' is not supported yet");
+  assert.equal(unsupportedOf(runError(vaFn('void', 'const char *fmt, ...', '    va_start(ap, fmt);\n    vprintf(fmt, ap);\n    va_end(ap);', '    f("%d\\n", 1);'))), "'vprintf' exists in C, but it is not supported yet");
   assert.equal(unsupportedOf(runError('#include <stdarg.h>\nint first(va_list ap) {\n    return va_arg(ap, int);\n}\nint main(void) {\n    return 0;\n}\n')), 'a function taking or returning a va_list is not supported yet');
   assert.equal(unsupportedOf(runError(vaFn('int', 'int n, ...', '    return n;', '    struct P p = {1};\n    f(1, p);', 'struct P {\n    int x;\n};\n'))), 'passing a struct as a variadic argument is not supported yet');
   // C++ の <cstdarg> は ADR-032 で動くようにした。ラムダ式の ... はまだ
@@ -1542,9 +1542,9 @@ test('ADR-034 例 4：空の queue の pop・空の stack の top・空の prior
 });
 
 test('ADR-034 例 5：まだ対応していないもの（s.equal_range・q.swap）。operator< を書いた構造体・自分で書いた比べ方の型は ADR-036、構造化束縛の宣言は ADR-035、s.find は ADR-038 で動くようにした', () => {
-  assert.equal(unsupportedOf(cppError(adapterMain('    set<int> s;\n    auto r = s.equal_range(1);'))), "the std::set member function 'equal_range' is not supported yet");
+  assert.equal(unsupportedOf(cppError(adapterMain('    set<int> s;\n    auto r = s.equal_range(1);'))), "the std::set member function 'equal_range' exists in C++, but it is not supported yet");
   assert.equal(cppOut(adapterMain('    set<int> s = {1};\n    if (s.find(1) != s.end()) {\n        cout << 1 << endl;\n    }')), '1\n');
-  assert.equal(unsupportedOf(cppError(adapterMain('    queue<int> q, r;\n    q.swap(r);'))), "the std::queue member function 'swap' is not supported yet");
+  assert.equal(unsupportedOf(cppError(adapterMain('    queue<int> q, r;\n    q.swap(r);'))), "the std::queue member function 'swap' exists in C++, but it is not supported yet");
   assert.equal(cppOut(adapterMain('    struct Node {\n        int d;\n        bool operator<(const Node &o) const { return d < o.d; }\n    };\n    priority_queue<Node> pq;\n    pq.push({3});\n    pq.push({5});\n    cout << pq.top().d << endl;')), '5\n');
   assert.equal(cppOut(adapterMain('    struct Cmp {\n        bool operator()(int a, int b) const { return a > b; }\n    };\n    priority_queue<int, vector<int>, Cmp> pq;\n    pq.push(3);\n    pq.push(1);\n    cout << pq.top() << endl;')), '1\n');
   // auto [d, u] = pq.top(); は ADR-035 で動くようにした
@@ -2728,4 +2728,45 @@ test('ADR-052 例 5：stringstream は写せない（g++ と同じエラー）',
   const e = cppError(ioProg('    stringstream a;\n    stringstream b = a;'));
   assert.match(e.message, /stringstream は写せません/);
   assert.match(e.gcc ?? e.english, /^use of deleted function 'std::__cxx11::basic_stringstream<_CharT, _Traits, _Alloc>::basic_stringstream\(const std::__cxx11::basic_stringstream<_CharT, _Traits, _Alloc>&\)/);
+});
+
+// ── ADR-053：まだ対応していない名前と構文を、書き間違いのように知らせない（台帳 XR-074）。全体は unsupported-names.test.js ──
+
+const both = (e) => [e?.message, e?.gcc ?? e?.english];
+
+test('ADR-053 例 1：本物の標準ライブラリにある型は「C にはありますが、まだ対応していません」。つづりの誤りは今までどおり', () => {
+  const later = both(runError('#include <time.h>\nint main(void) {\n    clock_t t = 0;\n    return (int)t;\n}\n'));
+  assert.match(later[0], /clock_t は C にはありますが、このツールはまだ対応していません/);
+  assert.equal(later[1], "'clock_t' exists in C, but it is not supported yet");
+  const typo = both(runError('int main(void) {\n    itn x = 1;\n    return x;\n}\n'));
+  assert.match(typo[0], /型 itn が見つかりません$/);
+  assert.equal(typo[1], "unknown type name 'itn'");
+});
+
+test('ADR-053 例 2：for に展開するマクロは、; の忘れでなく、マクロの使い方が未対応だと知らせる', () => {
+  const [ja, en] = both(runError('#include <stdio.h>\n#define LOOP(i, n) for (int i = 0; i < (n); i++)\nint main(void) {\n    LOOP(k, 3) {\n        printf("%d\\n", k);\n    }\n    return 0;\n}\n'));
+  assert.match(ja, /4行目.*マクロ LOOP を文・宣言・型に展開する使い方.*はまだ対応していません/);
+  assert.equal(en, "the macro 'LOOP', which expands to statements, declarations or types, is not supported yet");
+});
+
+test('ADR-053 例 3：enum class は、型が見つからないのでなく、まだ対応していないと知らせる', () => {
+  const [ja, en] = both(cppError('enum class Color { Red, Blue };\nint main() {\n    Color c = Color::Red;\n    return c == Color::Blue;\n}\n'));
+  assert.match(ja, /1行目.*範囲付きの列挙型（enum class） はまだ対応していません/);
+  assert.equal(en, 'enum class definitions are not supported yet');
+});
+
+test('ADR-053 例 4：つづりの誤り（vectr<int>）を「まだ対応していません」と言わない', () => {
+  const [ja, en] = both(cppError('#include <vector>\nusing namespace std;\nint main() {\n    vectr<int> v;\n    return 0;\n}\n'));
+  assert.match(ja, /テンプレート vectr が見つかりません（つづりを確かめてください）/);
+  assert.equal(en, "'vectr' was not declared in this scope");
+});
+
+test('ADR-053 例 5：知らないヘッダーは、つづりの注意と「まだ対応していないだけかもしれません」の両方', () => {
+  const [ja, en] = both(cppError('#include <iostrem>\nint main() {\n    return 0;\n}\n'));
+  assert.match(ja, /ヘッダー <iostrem> が見つかりません（つづりを確かめてください。まだ対応していないだけかもしれません）/);
+  assert.equal(en, 'iostrem: No such file or directory (<iostrem>: check the spelling; it may also just not be supported yet)');
+});
+
+test('ADR-053 例 6：using の別名と constexpr の定数（配列の大きさ）は動く', () => {
+  assert.equal(cppOut('#include <iostream>\nusing Int = int;\nconstexpr Int N = 3;\nint main() {\n    Int a[N] = {1, 2, 3};\n    std::cout << a[2] << std::endl;\n    return 0;\n}\n'), '3\n');
 });

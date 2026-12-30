@@ -112,14 +112,14 @@ test('cerr：コンソールには出すが、標準出力には入れない', (
 
 test('まだ対応していない：std::string のメソッド（insert など）', () => {
   const e = unsupported('#include <string>\nusing namespace std;\nint main() {\n    string s = "ac";\n    s.insert(1, "b");\n    return 0;\n}\n');
-  assert.match(e.message, /文字列のメソッド insert は、まだ対応していません/);
+  assert.match(e.message, /string の insert は C\+\+ にはありますが、このツールはまだ対応していません/);
 });
 
 test('まだ対応していない：vector・map のメソッド、greater<int>()、map のキーの型', () => {
   const v = (body, pre = '') => `#include <vector>\n#include <map>\n#include <algorithm>\nusing namespace std;\n${pre}\nint main() {\n${body}\n    return 0;\n}\n`;
   // a.insert(a.begin(), 2)・m.find(1) は ADR-038 で動くようにした
   assert.match(unsupported(v('    vector<int> a = {1};\n    a.insert(a.begin(), {1, 2});')).message, /v\.insert\(位置, \{ … \}\) はまだ対応していません/);
-  assert.match(unsupported(v('    map<int, int> m;\n    m.equal_range(1);')).message, /map のメソッド equal_range は、まだ対応していません/);
+  assert.match(unsupported(v('    map<int, int> m;\n    m.equal_range(1);')).message, /map の equal_range は C\+\+ にはありますが、このツールはまだ対応していません/);
   assert.match(unsupported(v('    vector<int> a = {2, 1};\n    sort(a.begin(), a.end(), greater<int>());')).message, /テンプレート greater<…> はまだ対応していません/);
   assert.match(unsupported(v('    map<vector<int>, int> m;')).message, /map のキーにできるのは数・文字列・pair です/);
 });

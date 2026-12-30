@@ -57,11 +57,19 @@ export function tokenize(src, from = 0, to = src.length) {
           if (/[pP]/.test(src[i]) && /[+-]/.test(src[i + 1] ?? '')) i++;
           i++;
         }
+      } else if (c === '0' && /[bB]/.test(src[i + 1] ?? '') && /[01]/.test(src[i + 2] ?? '')) {   // 0b101（ADR-053）
+        i += 2;
+        while (i < to && /[01]/.test(src[i])) i++;
       } else {
         while (i < to && /[0-9.eE]/.test(src[i])) {
           if (/[eE]/.test(src[i]) && /[+-]/.test(src[i + 1] ?? '')) i++;
           i++;
         }
+      }
+      // 1'000'000（C++14 の桁の区切り。ADR-053）。C では読めない（式の解析器が知らせる）
+      while (/[0-9a-fA-F]/.test(src[i - 1]) && src[i] === "'" && /^'[0-9a-fA-F]+(?!')/.test(src.slice(i, to))) {
+        i++;
+        while (i < to && /[0-9a-fA-F.]/.test(src[i])) i++;
       }
       while (i < to && /[uUlLfF]/.test(src[i])) i++;
       // 100ms・2s（C++ の chrono の時間のリテラル。ADR-048）：字句としては数に含め、使えるかは式の解析器が決める

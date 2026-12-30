@@ -9,7 +9,10 @@
  * 構造体でないものの . / ->・ないフィールド・ポインタでないものの *・配列でもポインタでもないものの []。
  * 型の合わない代入など、gcc が警告だけで通すものの扱いは Phase 2 で決める（ADR-004 に当たる）。
  */
-import { CCompileError } from './errors.js';
+import { CCompileError, CSyntaxError, existsMessage } from './errors.js';
+import { cMacroHeaders, cppNameHeaders, cTypeHeaders, cValueHeaders, hasStdMember } from './known-names.js';
+import { laterSyntaxError } from './later-syntax.js';
+import { positionMapper } from './parse.js';
 import {
   T, ptr, func, smartType, isSmart, isOwningSmart, closure, isClosure, isBaseOf, isArray, isPointer, isStruct, isInteger, isFloating, isArith, isScalar, isFunc, isVoid,
   promote, usualArith, typeName, gccTypeName, sameType, isStream, streamWrites, streamReads, streamFits, isCharType, isRef, isStringType, isAuto, ref, isVector, vector, isMap, isExc, iterType, isIter, isRandomIter,
@@ -112,6 +115,7 @@ class Checker {
     this.globals = new Map();     // name → { kind: 'var'|'func'|'enum', type, value? }
     this.scopes = [];
     this.fn = null;
+    this.nonConstant = new Set();   // const でも、動かすまで値の決まらない変数（constexpr に使えない。ADR-053）
   }
 
   error(msg, node, gcc) {
@@ -123,6 +127,35 @@ class Checker {
     const err = this.error(`${what} はまだ対応していません`, node, `${whatEn} ${/s$/.test(whatEn) ? 'are' : 'is'} not supported yet`);
     err.unsupported = true;
     return err;
+  }
+
+  /** 本物の標準ライブラリにはあるが、まだ対応していない名前（ADR-053） */
+  existsButLater(what, node, whatEn, hint) {
+    const [ja, en] = existsMessage(what, this.ast.lang, whatEn, hint);
+    const err = this.error(ja, node, en);
+    err.unsupported = true;
+    return err;
+  }
+
+  /**
+   * 宣言されていない名前が、本物の標準ライブラリの名前か（ADR-053）。C++ は std:: を付けた名前か、using namespace std; があるとき
+   * （C のヘッダーの名前は、どちらもなくても使える）。使えるヘッダーを含めていれば { error }、いなければ { header }、標準の名前でなければ null
+   */
+  libraryName(e) {
+    const cpp = this.ast.lang === 'cpp', name = e.name;
+    const inC = cValueHeaders(name) ?? cTypeHeaders(name) ?? cMacroHeaders(name);
+    const headers = !cpp ? inC : e.std || this.ast.usingStd || inC ? cppNameHeaders(name) ?? inC : null;
+    if (!headers) return null;
+    const what = e.std ? `std::${name}` : name;
+    if (headers.some(h => this.ast.includes.includes(h))) return { error: this.existsButLater(what, e, `'${what}'`) };
+    // C++ では、C のヘッダーは <time.h> でなく <ctime> を勧める
+    return { header: cpp && headers === inC ? headers[0].replace(/^(\w+)\.h$/, (m, h) => (h === 'pthread' || h === 'unistd' ? m : `c${h}`)) : headers[0] };
+  }
+
+  /** 標準ライブラリのクラスの、まだ対応していないメンバー関数（ADR-053）。本物にもない名前（v.psuh_back）は has no member named */
+  noStdMethod(cls, full, name, e, hint = '') {
+    if (hasStdMember(cls, name)) return this.existsButLater(`${cls} の ${name}`, e, `the std::${cls} member function '${name}'`, hint);
+    return this.error(`${cls} に ${name} というメンバー関数はありません（${name === 'contains' ? 'あるかどうかは count(キー) で調べます' : 'つづりを確かめてください'}）`, e.callee.property, `${full} has no member named '${name}'`);
   }
 
   lookup(name) {
@@ -938,10 +971,20 @@ class Checker {
   }
 
   varDecl(decl) {
+    this.varDecls(decl);
+    // const int m = n;（動かすまで決まらない値の const）は、constexpr の初期化子に使えない
+    if (this.ast.lang === 'cpp') for (const d of decl.declarations) if (d.isConst && d.binding && this.notConstant(d.init)) this.nonConstant.add(d.binding);
+    for (const d of decl.declarations) if (d.constUsed && d.binding) d.binding.constUsed = true;   // 配列の大きさなどに使った定数（notices.js）
+    if (decl.constexpr) this.constexprDecl(decl);
+  }
+
+  varDecls(decl) {
     for (const d of decl.declarations) {
       if (d.bindNames) { this.bindingDecl(d); continue; }   // auto [a, b] = p;（ADR-035）
       if (isVoid(d.ctype)) throw this.error(`変数 ${d.id.name} の型を void にはできません`, d, `variable or field '${d.id.name}' declared void`);
       if (isStruct(d.ctype) && !d.ctype.fields) {
+        // struct tm・struct timespec（標準のヘッダーの構造体。ADR-053）
+        if (['tm', 'timespec'].includes(d.ctype.tag) && ['time.h', 'pthread.h'].some(h => this.ast.includes.includes(h))) throw this.existsButLater(`struct ${d.ctype.tag}`, d, `'struct ${d.ctype.tag}'`);
         throw this.error(`struct ${d.ctype.tag} の中身（フィールド）が定義されていません`, d, `storage size of '${d.id.name}' isn't known`);
       }
       // 初期化子の中では、宣言した変数がもう見える（int x = x; は C では正しいが値は不定）
@@ -1009,6 +1052,41 @@ class Checker {
       if (d.init) this.initializer(d.init, d.ctype, d);
       if (d.arrayElem) for (const e of d.init?.elements ?? []) if (['ConstructExpression', 'CallExpression'].includes(e.type)) e.prvalueConsumed = true;
     }
+  }
+
+  /**
+   * constexpr の変数の初期化子は、コンパイルのときに決まる値だけ（ADR-053）：定数でない変数と、constexpr でない関数の呼び出しを
+   * 誤りとする（g++ と同じ文面）。クラスのメンバー関数の呼び出しは調べない
+   */
+  constexprDecl(decl) {
+    for (const d of decl.declarations) {
+      const t = d.ctype;
+      if (isStringType(t) || isVector(t) || isMap(t)) throw this.error(`constexpr の変数 ${d.id.name} の型を ${typeName(t)} にはできません（数・ポインタ・配列などだけです。const を使います）`, d, `the type ${isStringType(t) ? "'const std::string' {aka 'const std::__cxx11::basic_string<char>'}" : `'const ${gppFull(t)}'`} of 'constexpr' variable '${d.id.name}' is not literal`);
+      const init = d.init ?? d.ctorArgs;
+      if (!init && !isStruct(t)) throw this.error(`constexpr の変数 ${d.id.name} には、宣言のときに値を書きます`, d, `uninitialized 'const ${d.id.name}'`);
+      const bad = this.notConstant(init);
+      if (bad) throw bad;
+    }
+  }
+
+  /** コンパイルのときに決まらない所の誤り（なければ null） */
+  notConstant(e) {
+    if (Array.isArray(e)) { for (const x of e) { const bad = this.notConstant(x); if (bad) return bad; } return null; }
+    if (!e || typeof e !== 'object' || e.type === 'SizeofExpression' || e.type === 'LambdaExpression' || (e.type === 'UnaryExpression' && e.operator === '&')) return null;
+    if (e.type === 'Identifier') {
+      const b = e.binding;
+      if (b?.kind !== 'var' || (b.isConst && !this.nonConstant.has(b)) || isArray(b.type) || isStruct(b.type)) return null;
+      return this.error(`constexpr の値は、プログラムを動かす前に決まる値だけで作ります（${e.name} は動かすまで決まりません）`, e, `the value of '${e.name}' is not usable in a constant expression`);
+    }
+    if (e.type === 'CallExpression' && e.callee.type === 'Identifier') {
+      const f = this.lookup(e.callee.name);
+      const nodes = f?.kind === 'func' ? (f.overloads ?? []).flatMap(o => o.nodes ?? o.node ?? []) : [];
+      if (nodes.length && !nodes.some(n => n.constexpr)) {
+        return this.error(`constexpr の値を作る式からは、constexpr を付けた関数だけを呼べます（${e.callee.name} には付いていません）`, e, `call to non-'constexpr' function '${gppTypeName(nodes[0].returnType)} ${e.callee.name}(${nodes[0].ctype.params.map(gppTypeName).join(', ')})'`);
+      }
+      return this.notConstant(e.arguments);
+    }
+    return this.notConstant(['left', 'right', 'argument', 'test', 'consequent', 'alternate', 'elements', 'args', 'arguments', 'object', 'property'].flatMap(k => (k === 'property' && !e.computed ? [] : e[k] ?? [])));
   }
 
   /**
@@ -2127,14 +2205,16 @@ class Checker {
           }
           // ws・skipws・hexfloat など、まだ扱わない操作子（ADR-052 ★1）
           if (this.ast.lang === 'cpp' && MANIPS_LATER.has(e.name) && this.ast.includes.includes('iostream')) {
-            throw this.unsupportedError(`操作子 ${e.name}`, e, `the manipulator '${e.name}'`);
+            throw this.existsButLater(`操作子 ${e.name}`, e, `the manipulator '${e.name}'`);
           }
           if (UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || (this.ast.lang === 'cpp' && STD_CPP.has(e.name))))) {
-            const err = this.error(`標準ライブラリの関数 ${e.name} は、まだ対応していません`, e, `the standard library function '${e.name}' is not supported yet`);
-            err.unsupported = true;
-            throw err;
+            const lib = this.libraryName(e);
+            if (!lib?.header) throw lib?.error ?? this.existsButLater(e.name, e, `'${e.name}'`);
           }
-          throw this.error(`${e.name} が宣言されていません`, e, `'${e.name}' undeclared${this.fn ? ' (first use in this function)' : ' here (not in a function)'}`);
+          const lib = this.libraryName(e);
+          if (lib?.error) throw lib.error;
+          if (lib && e.called && this.ast.lang === 'c') throw this.error(`${e.name} を使うには #include <${lib.header}> が必要です`, e, `implicit declaration of function '${e.name}'`);
+          throw this.error(`${e.name} が宣言されていません${lib ? `（${e.name} を使うには、<${lib.header}> を #include します）` : ''}`, e, `'${e.name}' undeclared${this.fn ? ' (first use in this function)' : ' here (not in a function)'}`);
         }
         if (info.kind === 'uncaptured') {
           throw this.error(`${e.name} はラムダ式の外の変数です。使うには [${e.name}] か [&${e.name}] でキャプチャします`, e, `'${e.name}' is not captured`);
@@ -3364,9 +3444,7 @@ class Checker {
       throw this.error(`unordered_map には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${gppFull(mt)}' has no member named '${name}'`);   // lower_bound など（ADR-040）
     }
     if (!sig) {
-      const err = this.error(`map のメソッド ${name} は、まだ対応していません（あるかどうかは m.count(キー) で調べます）`, e, `the std::map member function '${name}' is not supported yet`);
-      err.unsupported = true;
-      throw err;
+      throw this.noStdMethod(mt.unordered ? 'unordered_map' : 'map', `'class ${gppFull(mt)}'`, name, e);
     }
     const [params, ret, lvalue] = sig;
     if ((name === 'clear' || name === 'erase' || name === 'reserve' || name === 'rehash') && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
@@ -3432,7 +3510,7 @@ class Checker {
         const hint = A === 'set' && ['find', 'lower_bound', 'upper_bound', 'equal_range'].includes(name) ? '（あるかどうかは s.count(x) で調べます）'
           : A === 'set' && /begin|end/.test(name) ? '（要素は範囲 for で順に読みます）' : '';
         const An = t.multi ? 'multiset' : A;   // ADR-042
-        throw this.unsupportedError(`${An} のメソッド ${name}${hint}`, e, `the std::${An} member function '${name}'`);
+        throw this.existsButLater(`${An} の ${name}`, e, `the std::${An} member function '${name}'`, hint);
       }
       throw this.error(`${t.unordered ? 'unordered_set' : t.multi ? 'multiset' : A} には ${name} というメソッドはありません（${Object.keys(sigs).join('・')} が使えます）`, e.callee, `'class ${t.unordered ? gppFull(t) : gppTypeName(t)}' has no member named '${name}'`);
     }
@@ -3641,9 +3719,7 @@ class Checker {
     const sig = sigs[name];
     if (!sig) {
       const kind = vt.deque ? 'deque' : 'vector';
-      const err = this.error(`${kind} のメソッド ${name} は、まだ対応していません`, e, `the std::${kind} member function '${name}' is not supported yet`);
-      err.unsupported = true;
-      throw err;
+      throw this.noStdMethod(kind, `'class ${gppFull(vt)}'`, name, e);
     }
     const [params, ret, lvalue, min = params.length] = sig;
     if (['push_back', 'pop_back', 'push_front', 'pop_front', 'clear', 'resize', 'reserve'].includes(name) && this.readOnly(e.callee.object)) throw this.discardsError(e.callee.object, name, e);   // ADR-025
@@ -3710,9 +3786,7 @@ class Checker {
     }
     const m = STRING_METHODS[name];
     if (!m) {
-      const err = this.error(`文字列のメソッド ${name} は、まだ対応していません`, e, `the std::string member function '${name}' is not supported yet`);
-      err.unsupported = true;
-      throw err;
+      throw this.noStdMethod('string', "'std::string' {aka 'class std::__cxx11::basic_string<char>'}", name, e);
     }
     const n = e.arguments.length;
     if (n < m.min || n > m.params.length) {
@@ -4031,7 +4105,11 @@ class Checker {
     if (!(e.name in STREAMS)) {
       // 本物にある関数（std::find_if など）は、呼び出しの所で「まだ対応していません」と言う（「std にない」と言わない）
       const real = UNSUPPORTED_LIBRARY.has(e.name) || (e.called && (STD_C.has(e.name) || STD_CPP.has(e.name)));
-      if (e.std && !real) throw this.error(`std::${e.name} は標準ライブラリにありません（まだ対応していません）`, e, `'${e.name}' is not a member of 'std'`);
+      if (e.std && !real) {
+        const lib = this.libraryName(e);
+        if (lib?.error) throw lib.error;
+        throw this.error(lib ? `std::${e.name} を使うには #include <${lib.header}> が必要です` : `std::${e.name} は標準ライブラリにありません（つづりを確かめてください）`, e, `'${e.name}' is not a member of 'std'`);
+      }
       return null;
     }
     if (!e.std && !this.ast.usingStd) {
@@ -4160,7 +4238,7 @@ class Checker {
     const cls = t.sstream ? `std::__cxx11::basic_${t.name}<char>` : t === T.ostream ? 'std::basic_ostream<char>' : 'std::basic_istream<char>';
     const usable = m && (m[1] !== 'sstream' || t.sstream);
     if (!usable) {
-      if (STREAM_METHODS_LATER.has(name)) throw this.unsupportedError(`ストリームの ${name}`, e, `the stream member function '${name}'`);
+      if (STREAM_METHODS_LATER.has(name)) throw this.existsButLater(`ストリームの ${name}`, e, `the stream member function '${name}'`);
       throw this.error(`${typeName(t)} に ${name} はありません${name === 'str' ? '（str() は stringstream・ostringstream・istringstream で使えます）' : ''}`, e,
         `'${gppStreamNames(t)[0]}' {aka 'class ${gppStreamNames(t)[1]}'} has no member named '${name}'`);
     }
@@ -4780,7 +4858,11 @@ export function isNullConstant(e) {
 
 /** AST に型を付け、コンパイルエラーを見つける */
 export function check(ast) {
-  new Checker(ast).run();
+  try { new Checker(ast).run(); } catch (e) {
+    if (!(e instanceof CCompileError || e instanceof CSyntaxError)) throw e;
+    let pm = null;
+    throw laterSyntaxError(ast.source, ast.lang, e, (pos) => (pm ??= positionMapper(ast.source)).loc(pos), true) ?? e;
+  }
   return ast;
 }
 
