@@ -10,7 +10,7 @@
  * lang（表示の言語 'ja' | 'en'）
  */
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from '../build.mjs';
 import { serveFree } from './serve-free.mjs';
@@ -25,6 +25,10 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
   const ctx = srv.ctx;
   const browser = await chromium.launch();
   let n = 0;
+  // 書いたプログラムの一時的な JSON。close() で消す。close() まで行かずに終わったとき（テストの失敗など）は、プロセスの終わりに消す（台帳 XR-077）
+  const temps = [];
+  const removeTemps = () => { for (const f of temps.splice(0)) rmSync(f, { force: true }); };
+  process.once('exit', removeTemps);
 
   async function open({ sample, code, human = 0, expr = 0, end = false, humanBack = 0, tab = null, stdin = '', lang = null, viewport = { width: 1500, height: 950 }, site = 'c' }) {
     let json = `samples/${sample}.json`;
@@ -33,6 +37,7 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
       json = `samples/_ui-${process.pid}-${n++}.json`;
       const dir = site === 'cpp' ? WEB : join(WEB, site);   // C++ 版はサイトの直下
       mkdirSync(join(dir, 'samples'), { recursive: true });
+      temps.push(join(dir, json));
       writeFileSync(join(dir, json), JSON.stringify({ title: 'ui', code }));
     }
     const page = await browser.newPage({ viewport });
@@ -64,6 +69,6 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
 
   return {
     open,
-    async close() { await browser.close(); await ctx.dispose(); },
+    async close() { await browser.close(); await ctx.dispose(); removeTemps(); process.off('exit', removeTemps); },
   };
 }

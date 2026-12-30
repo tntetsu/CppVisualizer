@@ -110,10 +110,23 @@ const plugin = (site) => ({
   },
 });
 
+/**
+ * 画面のテスト・撮影（scripts/lib/c-page.mjs）が置いた一時的な JSON（samples/_ui-<pid>-<n>.json）のうち、置いたプロセスがもう
+ * 動いていないものを消す（強制終了で残った分。台帳 XR-077）。動いているプロセスのものは、並んで流れているテストのものなので残す
+ */
+function removeStaleTemps(dir) {
+  for (const f of readdirSync(dir)) {
+    const pid = Number(f.match(/^_ui-(\d+)-\d+\.json$/)?.[1]);
+    if (!pid) continue;
+    try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') rmSync(join(dir, f), { force: true }); }
+  }
+}
+
 export async function build() {
   const all = {};
   for (const site of SITES) {
     mkdirSync(join(site.out, 'samples'), { recursive: true });
+    removeStaleTemps(join(site.out, 'samples'));
     const html = readFileSync(join(JSV, 'web/index.html'), 'utf8')
       .replace('<title>JSVisualizer</title>', `<title>${site.title}</title>`)
       .replace('<h1 class="app-title">JSVisualizer</h1>', `<h1 class="app-title">${site.title}</h1>`);

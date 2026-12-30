@@ -8,13 +8,22 @@
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { openSite } from '../scripts/lib/c-page.mjs';
 import { MAX_CALL_DEPTH } from '../src/engine/interpreter.js';
 
 const TABS = ['state', 'trace', 'exectrace', 'subst', 'exprtrace', 'colorbox', 'heatmap', 'calltree', 'lifetime', 'controlflow', 'memory', 'objgraph'];
 
+// 動いていないプロセスが残した一時的な JSON（pid は Linux の上限より大きい数）。C++ 版・C 版の 2 か所。ビルドが消すことを下のテストで確かめる
+const SAMPLES = ['../web/samples/', '../web/c/samples/'].map(d => new URL(d, import.meta.url).pathname);
+const STALE = SAMPLES.map(d => `${d}_ui-2000000000-0.json`);
+
 let site;
-before(async () => { site = await openSite({ port: 8167 }); });
+before(async () => {
+  for (const d of SAMPLES) mkdirSync(d, { recursive: true });
+  for (const f of STALE) writeFileSync(f, '{}');
+  site = await openSite({ port: 8167 });
+});
 after(async () => { await site?.close(); });
 
 test(`HAR-033：止まらない再帰が上限（${MAX_CALL_DEPTH} 段）で止まったあとも、画面が最後まで進み、全タブでエラーが出ない`, async () => {
@@ -32,4 +41,15 @@ test(`HAR-033：止まらない再帰が上限（${MAX_CALL_DEPTH} 段）で止�
     await page.waitForTimeout(200);
   }
   assert.deepEqual(page.errors, []);
+});
+
+test('書いたプログラムの一時的な JSON（samples/_ui-*.json）を残さない：閉じたら消える。動いていないプロセスの分はビルドが消す（台帳 XR-077）', async () => {
+  const page = await site.open({ code: '#include <iostream>\nint main() { std::cout << 1; }\n', site: 'cpp' });
+  await page.close();
+  const mine = () => SAMPLES.map(d => readdirSync(d).filter(f => f.startsWith(`_ui-${process.pid}-`)).length);
+  assert.ok(mine().every(n => n > 0), `一時的な JSON が 2 か所にない（このテストが何も確かめていない）：${mine()}`);
+  await site.close();
+  site = null;
+  assert.deepEqual(mine(), [0, 0]);
+  assert.deepEqual(STALE.filter(f => existsSync(f)), [], 'ビルドが、動いていないプロセスの一時的な JSON を消していない');
 });
