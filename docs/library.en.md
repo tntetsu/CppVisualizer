@@ -348,7 +348,7 @@ Standard-library names were taken from real gcc, g++ and gdb, passed to this int
 | Target | Taken from | Supported | Reported as "not supported yet" | Reported as undeclared (misleading message) |
 |---|---|---|---|---|
 | C standard headers (the 29 in C17) | — | 13 (12 up to 0.1.20; added `assert.h`; 11 up to 0.1.17; added `stdatomic.h`; 10 up to 0.1.11; added `stdint.h`; 9 up to 0.1.1) | 16 | — |
-| Functions of the supported headers | `gcc -std=c17 -aux-info` | 55 | 241 | 0 (171 in 0.1.0) |
+| Functions of the supported headers | `gcc -std=c17 -aux-info` | 67 | 229 | 0 (171 in 0.1.0) |
 | Member functions of `string`, `vector`, `map` | gdb `ptype` (plus template members such as `emplace_back` added by hand) | 48 (31 up to 0.1.8; `begin`, `end`, `find`, `erase`, `insert`, `reserve` and others added; 30 up to 0.1.3) | 48 | 0 |
 | Functions of `<algorithm>`, `<numeric>`, `<string>`, `<utility>` (36 used in teaching material, listed by hand and checked with g++) | — | 32 (31 up to 0.1.16; `move` added; 17 up to 0.1.15; `find_if`, `accumulate` and others added; 10 up to 0.1.8; 9 up to 0.1.3) | 4 | 0 (22 in 0.1.0) |
 

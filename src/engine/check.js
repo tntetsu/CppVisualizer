@@ -143,8 +143,11 @@ class Checker {
    */
   libraryName(e) {
     const cpp = this.ast.lang === 'cpp', name = e.name;
+    // gcc の組み込みの関数（__builtin_popcountll など）・<string.h> の POSIX の関数（strcasecmp など）：gcc では使える（XR-085）
+    if (/^__builtin_\w+$/.test(name)) return { error: this.unsupportedError(`gcc の組み込みの関数（${name}）`, e, `the gcc built-in function '${name}'`) };
+    if (POSIX_STRING_LATER.has(name) && ['string.h', 'strings.h', 'cstring'].some(h => this.ast.includes.includes(h))) return { error: this.existsButLater(name, e, `'${name}'`) };
     const inC = cValueHeaders(name) ?? cTypeHeaders(name) ?? cMacroHeaders(name);
-    const headers = !cpp ? inC : e.std || this.ast.usingStd || inC ? cppNameHeaders(name) ?? inC : null;
+    const headers = !cpp ? inC : e.std || this.ast.usingStd || e.usingStd || inC ? cppNameHeaders(name) ?? inC : null;
     if (!headers) return null;
     const what = e.std ? `std::${name}` : name;
     if (headers.some(h => this.ast.includes.includes(h))) return { error: this.existsButLater(what, e, `'${what}'`) };
@@ -359,6 +362,11 @@ class Checker {
     }
     const free = this.globals.get(name);
     if (!pick && free?.kind === 'func') pick = tryPick(operands, (free.overloads ?? []).filter(ov => ov.type.params.length === operands.length));
+    // テンプレートの演算子（template <typename T> ostream &operator<<(ostream &, const vector<T> &)。XR-083）：引数の型から実体を作る
+    if (!pick && free?.kind === 'template') {
+      const fn = this.templateInstance(free.tpl, operands);
+      if (fn) pick = { type: fn.ctype, params: fn.params, key: fn.key, node: fn };
+    }
     if (!pick && types.some(isCls) && this.conversionOperands(e, op, operands, types)) return null;   // 型変換の演算子で数にする（ADR-015）
     if (!pick) {
       const q = (t) => (t === T.ostream ? "'std::ostream' {aka 'std::basic_ostream<char>'}" : t === T.istream ? "'std::istream' {aka 'std::basic_istream<char>'}" : `'${gppTypeName(t)}'`);
@@ -489,12 +497,16 @@ class Checker {
         }
         if (same) {
           if (defined && same.defined) throw this.error(`メンバー関数 ${cls.name}::${name} の定義が 2 つあります`, node, `redefinition of '${gppTypeName(type.ret)} ${cls.name}::${name}(${type.params.map(gppTypeName).join(', ')})'`);
-          if (defined) { same.defined = true; same.node = node; same.params = params; }
+          if (defined) {   // クラスの中の宣言に書いた既定値は、クラスの外の定義にも効く
+            (same.params ?? []).forEach((q, i) => { if (q.defaultArg && params?.[i] && !params[i].defaultArg) params[i].defaultArg = q.defaultArg; });
+            same.defined = true; same.node = node; same.params = params;
+          }
           same.virtual ||= !!flags.virtual; same.pure ||= !!flags.pure; same.override ||= !!flags.override; same.isStatic ||= !!flags.isStatic;
           if (node) same.nodes.push(node);
           return;
         }
-        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override, isStatic: !!flags.isStatic, isConst: !!flags.constMethod });
+        // アクセス指定は宣言ごと（public: void s(int) と private: void s(int, int) は別。名前ごとの表では後のものが勝つ。XR-083）
+        list.push({ type, params, node, nodes: node ? [node] : [], defined, access: flags.access ?? cls.access.get(name) ?? 'public', virtual: !!flags.virtual, pure: !!flags.pure, override: !!flags.override, isStatic: !!flags.isStatic, isConst: !!flags.constMethod });
       };
       // static のデータメンバー（ADR-023）：大域の変数 Counter::count の束縛（メンバー関数の本体は、クラスの外の定義より先に検査する）
       for (const sm of cls.statics ?? []) sm.binding = { kind: 'var', type: sm.type, name: sm.qualified, loc: sm.loc, local: false, isStatic: false, isConst: sm.isConst, staticMember: sm };
@@ -667,7 +679,13 @@ class Checker {
       if (i < np) this.markCopy(a, ft.params[i]);
     });
     const defaults = params ? params.slice(n).map(p => p.defaultArg) : [];
-    for (const [k, d] of defaults.entries()) { if (d && d.ctype === undefined) { this.rvalue(d); this.convertible(d, ft.params[n + k], d, 'arg', { index: n + k + 1, fn: fname }); } }
+    for (const [k, d] of defaults.entries()) {
+      if (!d || d.ctype !== undefined) continue;
+      // 参照の引数の既定値（std::ostream& o = std::cout・const std::string& d = D。XR-083）：渡した引数と同じに、場所に結び付ける
+      if (isRef(ft.params[n + k])) { this.expr(d); d.refBind = this.bindRef(d, ft.params[n + k], d); continue; }
+      this.rvalue(d);
+      this.convertible(d, ft.params[n + k], d, 'arg', { index: n + k + 1, fn: fname });
+    }
     return defaults;
   }
 
@@ -751,6 +769,22 @@ class Checker {
     fn.returnType = ret;
     const t = func(ret, fn.ctype.params, fn.ctype.variadic);
     fn.ctype = t;
+  }
+
+  /** 関数テンプレート tpl を、引数の式（検査済み）の型から実体にする。型引数が決まらなければ null（テンプレートの演算子の呼び出し。XR-083） */
+  templateInstance(tpl, args) {
+    if (args.length !== tpl.params.length) return null;
+    const b = new Map();
+    for (const [i, a] of args.entries()) {
+      const P = tpl.params[i];
+      if (!hasTparam(P)) continue;
+      const A = isRef(a.ctype) ? a.ctype.to : a.ctype;
+      if (isRef(P) ? deduce(P.to, A, b) : deduce(P, decay(A), b)) return null;
+    }
+    if (tpl.tparams.some(t => !b.has(t))) return null;
+    const { fn, fresh } = tpl.instantiate(tpl.tparams.map(t => b.get(t)));
+    if (fresh) this.ast.body.push(fn);   // run() の関数の検査がこのあと検査する
+    return fn;
   }
 
   /**
@@ -894,7 +928,10 @@ class Checker {
       }
       if (defined && same.defined) throw this.error(`関数 ${name} の定義が 2 つあります`, node, `redefinition of '${gccTypeName(node.ctype.ret)} ${sig}'`);
       same.nodes.push(node);
-      if (defined) { same.defined = true; same.node = node; same.params = node.params; }
+      // プロトタイプに書いた既定値（void put(string s, int n = 3);）は、定義（void put(string s, int n) { … }）にも効く（XR-085 で見つけた）
+      const keepDefaults = (to, from) => (from ?? []).forEach((q, i) => { if (q.defaultArg && to?.[i] && !to[i].defaultArg) to[i].defaultArg = q.defaultArg; });
+      if (defined) { keepDefaults(node.params, same.params); same.defined = true; same.node = node; same.params = node.params; }
+      else keepDefaults(same.params, node.params);
     } else {
       info.overloads.push({ type: node.ctype, defined, node, nodes: [node], params: node.params });
     }
@@ -919,7 +956,7 @@ class Checker {
     if (isStream(fn.returnType) && fn.returnType.sstream) throw this.unsupportedError(`${typeName(fn.returnType)} を値で返す関数（呼ぶ側で作って、参照 ${typeName(fn.returnType)} & の引数で渡します）`, fn, `functions returning 'std::${fn.returnType.name}' by value`);
     this.fn = fn;
     this.scopes.push(new Map());
-    for (const p of fn.params) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst, selfConst: !!p.selfConst }, p);
+    for (const p of fn.params) if (p.name) this.declare(p.name, { kind: 'var', type: p.ctype, param: true, arrayParam: !!p.arrayParam, isConst: !!p.isConst, selfConst: !!p.selfConst }, p);
     if (fn.isCtor) this.initList(fn);
     this.returns = [];
     if (autoRet(fn.returnType)) fn.autoReturn = fn.returnType;   // ADR-039
@@ -2534,6 +2571,11 @@ class Checker {
           }
         } else {
           const op = e.operator.slice(0, -1);
+          // k += c + 'A' - 'a'（string に数を足す。XR-083）：operator+=(char) が選ばれ、数は char に変換される（k + 数 は誤りのまま）
+          if (op === '+' && isStringType(lt) && isArith(rt) && !isCharType(rt)) {
+            e.right = { type: 'CastExpression', targetType: T.char, argument: e.right, ctype: T.char, implicit: true, loc: e.right.loc, end: e.right.end, range: e.right.range };
+            rt = T.char;
+          }
           e.opType = this.binaryType(op, lt, rt, e);
         }
         return lt;
@@ -2561,6 +2603,8 @@ class Checker {
       case 'ConditionalExpression': {
         this.cond(e.test);
         const a = this.rvalue(e.consequent), b = this.rvalue(e.alternate);
+        // C++ は、両側が同じ型ならその型のまま（b ? 'a' : 'b' は char。cout が文字で出す）。C は char でも int に上げる（XR-083）
+        if (this.ast.lang === 'cpp' && a === b && isArith(a)) return a;
         if (isArith(a) && isArith(b)) return usualArith(a, b);
         if (isPointer(a) && (isPointer(b) || isNullConstant(e.alternate))) return a;
         if (isPointer(b) && isNullConstant(e.consequent)) return b;
@@ -3015,7 +3059,7 @@ class Checker {
     const bad = () => this.error(`std::${who} に渡した関数と引数が合いません（引数の数・型を確かめます。参照の引数には std::ref(x) で渡します）`, at,
       who === 'thread' ? 'static assertion failed: std::thread arguments must be invocable after conversion to rvalues' : `no matching function for call to 'async(${at.arguments.map(a => this.argText(a)).join(', ')})'`);
     const types = rest.map(a => {
-      if (a.type === 'CallExpression' && a.callee.type === 'Identifier' && (a.callee.name === 'ref' || a.callee.name === 'cref') && (a.callee.std || this.ast.usingStd) && !this.lookup(a.callee.name)) {
+      if (a.type === 'CallExpression' && a.callee.type === 'Identifier' && (a.callee.name === 'ref' || a.callee.name === 'cref') && (a.callee.std || this.ast.usingStd || a.callee.usingStd) && !this.lookup(a.callee.name)) {
         if (a.arguments.length !== 1) throw this.error(`${a.callee.name} には変数を 1 つ渡します`, a, `no matching function for call to '${a.callee.name}(${a.arguments.map(x => gppTypeName(decay(this.expr(x)))).join(', ')})'`);
         const x = a.arguments[0];
         const xt = this.expr(x);
@@ -3330,6 +3374,8 @@ class Checker {
 
   /** auto x = 式;・auto &r = 変数;（初期化子の型。配列は先頭のポインタ、const・参照は外す。ADR-009 の追記 5a） */
   deduceAuto(d) {
+    // auto v = {1, 2, 3};（std::initializer_list<int> になる。XR-085）：まだ（vector<int> v = {1, 2, 3}; と書ける）
+    if (d.init?.initList || d.init?.type === 'ArrayExpression') throw this.unsupportedError(`auto の変数を { … } で初期化すること（vector<int> ${d.id.name} = { … }; のように型を書きます）`, d, 'initializing an auto variable from a braced list (std::initializer_list)');
     if (!d.init || d.init.initList) throw this.error(`auto の変数 ${d.id.name} には、型を決める初期化子が要ります`, d, `declaration of 'auto ${d.id.name}' has no initializer`);
     const t = this.expr(d.init);
     if (d.init.adapterMethod === 'insert' && t === T.void) {   // auto r = s.insert(x);（set の insert の戻り値はまだ。ADR-042 で見つけた）
@@ -3817,8 +3863,15 @@ class Checker {
   cppFunc(e) {
     const name = e.callee.name;
     const f = CPP_FUNCS[name];
-    if (name === 'make_pair' && (e.callee.std || this.ast.usingStd)) return this.makePair(e);
-    if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
+    if (name === 'make_pair' && (e.callee.std || this.ast.usingStd || e.callee.usingStd)) return this.makePair(e);
+    // std:: を書かない distance(v.begin(), v.end())・swap(a, b)（引数が std の型なら、std の関数が見つかる。引数からの名前探し。XR-085）
+    const stdArg = () => e.arguments.some((a) => {
+      if (a.type === 'ArrayExpression' || a.type === 'LambdaExpression') return false;
+      const t = decay(a.ctype === undefined ? this.expr(a) : a.ctype);
+      const u = isRef(t) ? t.to : t;
+      return isIter(u) || isStringType(u) || isVector(u) || isMap(u) || isPair(u) || isSmart(u);
+    });
+    if (!e.callee.std && !this.ast.usingStd && !e.callee.usingStd && !stdArg()) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
     if (name === 'move') return this.moveCall(e);   // ADR-046
     if (name === 'getline') return this.getlineCall(e);   // getline(cin, s)・getline(ss, s, ',')（ADR-052）
     if (f.params[0] === 'thread') return this.threadFunc(e, name);   // ADR-048
@@ -4092,13 +4145,13 @@ class Checker {
   stdName(e) {
     const STREAMS = { cout: T.ostream, cerr: T.ostream, cin: T.istream, endl: T.manip };
     // unique_lock<mutex> lk(m, defer_lock);（ADR-048 段階 2）。try_to_lock・adopt_lock はまだ
-    if ((e.name === 'defer_lock' || e.name === 'try_to_lock' || e.name === 'adopt_lock') && (e.std || this.ast.usingStd) && ['mutex', 'condition_variable', 'future'].some(h => this.ast.includes.includes(h))) {
+    if ((e.name === 'defer_lock' || e.name === 'try_to_lock' || e.name === 'adopt_lock') && (e.std || this.ast.usingStd || e.usingStd) && ['mutex', 'condition_variable', 'future'].some(h => this.ast.includes.includes(h))) {
       if (e.name !== 'defer_lock') throw this.unsupportedError(`std::${e.name}`, e, `std::${e.name}`);
       e.deferLock = true;
       return T.deferLock;
     }
     // fixed・left・hex・boolalpha など（引数のない書式の操作子。<iostream> にある。ADR-052）
-    if (MANIP_NAMES.has(e.name) && (e.std || this.ast.usingStd) && ['iostream', 'iomanip', 'sstream'].some(h => this.ast.includes.includes(h))) {
+    if (MANIP_NAMES.has(e.name) && (e.std || this.ast.usingStd || e.usingStd) && ['iostream', 'iomanip', 'sstream'].some(h => this.ast.includes.includes(h))) {
       e.manip = e.name;
       return T.manip;
     }
@@ -4112,7 +4165,7 @@ class Checker {
       }
       return null;
     }
-    if (!e.std && !this.ast.usingStd) {
+    if (!e.std && !this.ast.usingStd && !e.usingStd) {
       throw this.error(`${e.name} を使うには、std::${e.name} と書くか、using namespace std; を書きます`, e, `'${e.name}' was not declared in this scope`);
     }
     if (!this.ast.includes.includes('iostream')) {
@@ -4136,7 +4189,7 @@ class Checker {
       // cout << v（v は vector・pair など）：自分で書いた ostream &operator<<(ostream &, const vector<int> &) があれば、それを呼ぶ（台帳 XR-070）
       const printable = isArith(b) || isPointer(b) || b === T.manip || isStringType(b);
       const free = this.globals.get('operator<<');
-      if (!printable && free?.kind === 'func' && (free.overloads ?? []).some(ov => ov.type.params.length === 2)) {
+      if (!printable && (free?.kind === 'func' && (free.overloads ?? []).some(ov => ov.type.params.length === 2) || free?.kind === 'template' && free.tpl.params.length === 2)) {
         const oc = this.operatorCall(e, '<<', [e.left, e.right], true);
         e.stream = 'out';
         return isStream(oc) ? oc : result('out');
@@ -4196,7 +4249,7 @@ class Checker {
   /** setw(n)・setprecision(n)・setfill(c)（<iomanip>。ADR-052）。値は書式の操作子 */
   manipCall(e) {
     const name = e.callee.name;
-    if (!e.callee.std && !this.ast.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
+    if (!e.callee.std && !this.ast.usingStd && !e.callee.usingStd) throw this.error(`${name} を使うには、std::${name} と書くか、using namespace std; を書きます`, e.callee, `'${name}' was not declared in this scope`);
     const sig = `std::${MANIP_FUNCS[name]}${name === 'setfill' ? '<_CharT> std::setfill(_CharT)' : ` std::${name}(int)`}`;
     if (e.arguments.length !== 1) {
       throw this.error(`${name} には値を 1 つ渡します`, e, name === 'setfill' ? `no matching function for call to 'setfill(${e.arguments.map(a => gppTypeName(decay(this.rvalue(a)))).join(', ')})'`
@@ -4614,6 +4667,9 @@ function trivialDecl(d) {
 
 const C_ATOMIC_FUNCS = { atomic_load: 1, atomic_store: 2, atomic_init: 2, atomic_exchange: 2, atomic_fetch_add: 2, atomic_fetch_sub: 2,
   atomic_fetch_and: 2, atomic_fetch_or: 2, atomic_fetch_xor: 2 };
+
+/** <string.h>・<strings.h> の、ISO C にはないが gcc（glibc）で使える関数（XR-085）。まだ対応していない */
+const POSIX_STRING_LATER = new Set(['strcasecmp', 'strncasecmp', 'strndup', 'strnlen', 'stpcpy', 'stpncpy', 'strsep', 'strtok_r', 'strsignal', 'memccpy', 'mempcpy', 'bzero', 'bcopy', 'index', 'rindex']);
 
 const CPP_FUNCS = {
   move: { params: ['move'], ret: null },   // std::move（ADR-046）

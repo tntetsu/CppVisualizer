@@ -271,7 +271,9 @@ class StructureReader {
       while (this.isOp('*') || this.is('const')) this.next();
       if (this.peek()?.t !== 'id') throw new Bail();   // 関数へのポインタ（(*f)(…)）など
       this.next();
-      while (this.isOp('[') || this.isOp('(')) this.skipBalanced();
+      let params = false;
+      while (this.isOp('[') || this.isOp('(')) { params = this.isOp('('); this.skipBalanced(); }
+      if (params && this.isOp('{')) throw new Bail();   // 関数の中の関数の定義（gcc だけの書き方。gcc は通す。ADR-054）：ここでは誤りとしない
       let afterInit = false;
       if (this.isOp('=')) {
         this.next();

@@ -1,6 +1,6 @@
 # CppVisualizer 開発計画書（初版 2026-11-26）
 
-<!-- 反映済み: ADR-053 -->
+<!-- 反映済み: ADR-054 -->
 
 C と C++ のプログラムの実行過程を可視化する。出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md) の 4.3 節。進め方は [JavaVisualizer の開発計画書](../../JavaVisualizer/docs/development-plan.md)（Phase 0〜5 を 2 日で終えた）と同じにする。
 
@@ -129,6 +129,8 @@ C++ のふつうの関数の `...`（`<cstdarg>`・`std::va_list`）も、C と�
 開発に使っていない題材での評価（台帳 XR-070・XR-075）を受けて、本物では動くのに止めていた書き方 8 種類（C の `typedef int bool;`・型と同じ名前の変数・終端のない配列の `%.*s`・添字の引数の多い `printf`、C++ の `vector<int> v{1, 2, 3};`・`unsigned(3)`・まだ値のない配列への範囲 `for` の参照・自分で書いた `vector` 用の `operator<<`）を直し、`assert`（`<assert.h>`・`<cassert>`。ADR-051）と、`<iomanip>` の書式の操作子・`<sstream>` の文字列のストリーム（ADR-052。変数のビューに中身と読む位置を `"12▸ 34 56"` と見せる。画面は変えていない）を足した（2026-12-29）
 
 同じ評価（台帳 XR-074）を受けて、まだ対応していない名前と構文を、書き間違いのように知らせないようにした（ADR-053）。本物の gcc・g++ から作った名前の表と、扱わない構文の表で「… は C++ にはありますが、このツールはまだ対応していません」と知らせ、つづりの誤りとは分ける。`using I = int;`・`constexpr`・`const int N` の配列の大きさ・`0b101`・`time_t` は動くようにした（2026-12-30）
+
+同じ評価の測り直し（台帳 XR-083・XR-085）を受けて、エラーなしで本物と違う答えになる 2 つ（C++ の `b ? 'a' : 'b'` が数で表示される、C の `pow(1, 無限大)` が NaN になる）と、本物では動くのに止まる書き方（C の `~変数`・`#define TRUE`・内側の波かっこの省略、C++ の `vector<std::string> v{…}`・参照の引数の既定値・テンプレートの `operator<<`・ブロックの中の `using namespace std;`・名前のない引数・`enum` の名前の型など）を直し、関数の中の関数・`#ifdef` のせいの構文エラー・`auto v = {1, 2, 3};` などは「まだ対応していません」と知らせるようにした（ADR-054）。
 
 ## 5. C の MVP の範囲（Phase 2）
 

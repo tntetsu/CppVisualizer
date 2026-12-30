@@ -320,6 +320,7 @@ def fname(frame):
         return re.sub(r'\[abi:\w+\]', '', name.split('::operator()(')[0]) + '::operator()'
     # テンプレートの型引数の std::string（gdb は std::__cxx11::basic_string<char, …> と書く）は string（エンジン・画面の書き方。ADR-018）
     name = name.replace('std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >', 'string').replace(' >', '>')
+    name = re.sub(r'^(operator[^\s(]+) <', r'\1<', name)   # テンプレートの演算子：gdb の operator<< <int> は、エンジンの書き方 operator<<<int> に（XR-083）
     return re.sub(r'\[abi:\w+\]', '', name.split('(')[0])   # getOwner[abi:cxx11] → getOwner
 
 

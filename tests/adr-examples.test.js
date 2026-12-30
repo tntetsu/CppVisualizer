@@ -2770,3 +2770,62 @@ test('ADR-053 例 5：知らないヘッダーは、つづりの注意と「ま�
 test('ADR-053 例 6：using の別名と constexpr の定数（配列の大きさ）は動く', () => {
   assert.equal(cppOut('#include <iostream>\nusing Int = int;\nconstexpr Int N = 3;\nint main() {\n    Int a[N] = {1, 2, 3};\n    std::cout << a[2] << std::endl;\n    return 0;\n}\n'), '3\n');
 });
+
+// ── ADR-054：本物では動くのに違う答えになる・止まる書き方を直す（台帳 XR-083・XR-085 の C・C++ の分）。題材は tests/cases/40〜42・tests/cpp-cases/75〜78 ──
+
+test('ADR-054 例 1：C++ の「条件 ? 文字 : 文字」は文字のまま表示される（数にならない）', () => {
+  assert.equal(cppOut('#include <iostream>\nint main() {\n    bool b = true;\n    std::cout << (b ? \'a\' : \'b\') << std::endl;\n    for (int i = 1; i <= 4; i++) {\n        std::cout << i << ((i % 2 == 0) ? \'\\n\' : \' \');\n    }\n    return 0;\n}\n'), 'a\n1 2\n3 4\n');
+});
+
+test('ADR-054 例 2：C の pow は、底が 1 なら指数が無限大でも 1（NaN にならない）', () => {
+  assert.equal(stdout('#include <stdio.h>\n#include <math.h>\nint main(void) {\n    double c = 0;\n    printf("%f\\n", pow(1.0, 1.0 / c));\n    printf("%f\\n", pow(-1.0, 1.0 / c));\n    return 0;\n}\n'), '1.000000\n1.000000\n');
+});
+
+test('ADR-054 例 3：C の ~変数、#define TRUE 1、const char *const *n、D(D(1)) は動く', () => {
+  assert.equal(stdout('#include <stdio.h>\n#define TRUE 1\n#define D(x) (x + 1)\nint first(const char *const *n) {\n    return n[0][0];\n}\nint main(void) {\n    int a = 5;\n    int r = ~a;\n    const char *const names[] = {"xy"};\n    if (TRUE) {\n        printf("%d %d %d\\n", r, first(names), D(D(1)));\n    }\n    return 0;\n}\n'), '-6 120 3\n');
+});
+
+test('ADR-054 例 4：C++ の vector<std::string> v {"a", "b", "c"}・入れ子の vector・p<std::string>(s) は動く', () => {
+  assert.equal(cppOut('#include <iostream>\n#include <string>\n#include <vector>\ntemplate <typename T>\nvoid p(T x) {\n    std::cout << x << std::endl;\n}\nint main() {\n    std::vector<std::string> v {"a", "b", "c"};\n    std::vector<std::vector<double>> c{ {1.0, 2.0, 3.0}, {4.0} };\n    std::string s = "hi";\n    std::cout << v[1] << c[0][2] << c[1].size() << std::endl;\n    p<std::string>(s);\n    return 0;\n}\n'), 'b31\nhi\n');
+});
+
+test('ADR-054 例 5：C++ の参照の引数の既定値（std::ostream& o = std::cout）、テンプレートの operator<<、public と private の同じ名前の関数、string += 数は動く', () => {
+  assert.equal(cppOut('#include <iostream>\n#include <string>\n#include <vector>\nvoid put(int x, std::ostream& o = std::cout) {\n    o << x << std::endl;\n}\ntemplate <typename T>\nstd::ostream &operator<<(std::ostream &os, const std::vector<T> &v) {\n    for (int i = 0; i < (int)v.size(); i++) {\n        os << v[i] << " ";\n    }\n    return os;\n}\nclass N {\npublic:\n    void s(int a) { s(a, 2); }\nprivate:\n    void s(int a, int b) { std::cout << a + b << std::endl; }\n};\nint main() {\n    std::vector<int> v = {1, 2, 3};\n    std::string k;\n    char c = \'b\';\n    N n;\n    put(1);\n    std::cout << v << std::endl;\n    n.s(1);\n    k += c + \'A\' - \'a\';\n    std::cout << k << std::endl;\n    return 0;\n}\n'), '1\n1 2 3 \n3\nB\n');
+  // private の方を外から呼ぶのは、今までどおり誤り（g++ と同じ文面）
+  const [, en] = both(cppError('class N {\npublic:\n    void s(int a) { }\nprivate:\n    void s(int a, int b) { }\n};\nint main() {\n    N n;\n    n.s(1, 2);\n    return 0;\n}\n'));
+  assert.equal(en, "'void N::s(int, int)' is private within this context");
+});
+
+test('ADR-054 例 6：C++ の関数の中の using namespace std; はそのブロックの中で効き、外では効かない', () => {
+  assert.equal(cppOut('#include <iostream>\n#include <string>\nint main() {\n    using namespace std;\n    string s = "hi";\n    cout << s << endl;\n    return 0;\n}\n'), 'hi\n');
+  const [, en] = both(cppError('#include <iostream>\nvoid first() {\n    using namespace std;\n    cout << 1 << endl;\n}\nint main() {\n    first();\n    cout << 2 << endl;\n    return 0;\n}\n'));
+  assert.equal(en, "'cout' was not declared in this scope");
+});
+
+test('ADR-054 例 7：C++ の名前のない引数、プロトタイプの既定値、enum の名前の型、T(2)、std:: のない distance は動く', () => {
+  assert.equal(cppOut('#include <iostream>\n#include <vector>\n#include <iterator>\nenum Color { RED, WHITE };\nint size(const std::vector<int>&);\nint twice(int x, int k = 2);\nint pick(int, int b) { return b; }\ntemplate <typename T>\nT half(T x) {\n    return x / T(2);\n}\nint main() {\n    std::vector<int> v = {4, 5, 6};\n    Color c = WHITE;\n    std::cout << pick(1, 2) << size(v) << twice(4) << c << half(3.0) << distance(v.begin(), v.end()) << std::endl;\n    return 0;\n}\nint size(const std::vector<int>& v) { return v.size(); }\nint twice(int x, int k) { return x * k; }\n'), '23811.53\n');
+  // 引数が std の型でなければ、std:: のない max は今までどおり誤り（g++ と同じ）
+  const [, en] = both(cppError('#include <iostream>\n#include <algorithm>\nint main() {\n    int a = 1;\n    int b = 2;\n    std::cout << max(a, b) << std::endl;\n    return 0;\n}\n'));
+  assert.equal(en, "'max' was not declared in this scope");
+});
+
+test('ADR-054 例 8：内側の波かっこを省いた初期化（struct R r[] = { 1, "M", 2, "D" }）と、asin などの数学関数は動く', () => {
+  assert.equal(stdout('#include <stdio.h>\n#include <math.h>\nstruct R { int n; const char *s; };\nint main(void) {\n    struct R r[] = { 1, "M", 2, "D" };\n    int m[2][2] = {1, 2, 3, 4};\n    printf("%zu %d%s %d %.4f\\n", sizeof r / sizeof r[0], r[1].n, r[1].s, m[1][0], asin(1.0));\n    return 0;\n}\n'), '2 2D 3 1.5708\n');
+});
+
+test('ADR-054 例 9：gcc・g++ では動くがまだ扱えない書き方は、書き間違いでなく「まだ対応していません」と知らせる（日本語と英語）', () => {
+  const cases = [
+    [runError, '#include <stdio.h>\nint main(void) {\n    int add(int a, int b) { return a + b; }\n    printf("%d\\n", add(1, 2));\n    return 0;\n}\n', /3行目.*関数の中で関数を定義すること.*はまだ対応していません/, 'defining a function inside a function (a gcc extension) is not supported yet'],
+    [runError, '#include <stdio.h>\n#ifdef _MSC_VER\ntypedef unsigned __int64 u64;\n#else\ntypedef unsigned long long u64;\n#endif\nint main(void) {\n    u64 x = 5;\n    return (int)x;\n}\n', /2行目.*前処理の指令（#ifdef） はまだ対応していません/, 'the preprocessing directive #ifdef is not supported yet'],
+    [runError, '#include <stdio.h>\n#include <string.h>\nint main(void) {\n    printf("%d\\n", strcasecmp("Ab", "aB"));\n    return 0;\n}\n', /strcasecmp は C にはありますが、このツールはまだ対応していません/, "'strcasecmp' exists in C, but it is not supported yet"],
+    [runError, '#include <stdio.h>\nint main(void) {\n    printf("%d\\n", __builtin_popcountll(7ULL));\n    return 0;\n}\n', /gcc の組み込みの関数（__builtin_popcountll） はまだ対応していません/, "the gcc built-in function '__builtin_popcountll' is not supported yet"],
+    [cppError, '#include <stdexcept>\nint main() {\n    try {\n        throw new std::runtime_error("U");\n    } catch (std::runtime_error *e) {\n        delete e;\n    }\n    return 0;\n}\n', /4行目.*new で標準の例外（std::runtime_error）を作ること.*はまだ対応していません/, 'creating a std::runtime_error with new is not supported yet'],
+    [cppError, '#include <iostream>\nint main() {\n    auto v = {1, 2, 3};\n    for (int x : v) std::cout << x;\n    return 0;\n}\n', /3行目.*auto の変数を \{ … \} で初期化すること.*はまだ対応していません/, 'initializing an auto variable from a braced list (std::initializer_list) is not supported yet'],
+    [cppError, 'int main() {\n    int π = 3;\n    return π;\n}\n', /2行目.*英数字でない文字（π・日本語など）を使った名前 はまだ対応していません/, 'identifiers with non-ASCII characters are not supported yet'],
+  ];
+  for (const [run, src, ja, en] of cases) {
+    const [m, e] = both(run(src));
+    assert.match(m, ja);
+    assert.equal(e, en);
+  }
+});

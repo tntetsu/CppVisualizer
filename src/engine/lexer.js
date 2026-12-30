@@ -20,7 +20,15 @@ export class LexError extends Error {
     super(message);
     this.pos = pos;
     this.english = english;
+    this.later = null;   // 誤りではなく、まだ対応していない書き方（{ ja, en }。XR-085）：parse.js が「まだ対応していません」で知らせる
   }
+}
+
+/** まだ対応していない字句（ASCII でない名前・\u のエスケープ。XR-085） */
+function laterLex(ja, en, pos) {
+  const e = new LexError(`${ja} はまだ対応していません`, pos, `${en} is not supported yet`);
+  e.later = { ja, en };
+  return e;
 }
 
 const isIdStart = (c) => /[A-Za-z_]/.test(c);
@@ -102,6 +110,8 @@ export function tokenize(src, from = 0, to = src.length) {
       continue;
     }
     const op = OPS.find(o => src.startsWith(o, i));
+    // 名前に使える ASCII でない文字（int π・int 合計。gcc は UTF-8 の名前を読める）：書き間違いではなく、まだ
+    if (!op && /^\p{L}$/u.test(String.fromCodePoint(src.codePointAt(i)))) throw laterLex('英数字でない文字（π・日本語など）を使った名前', 'identifiers with non-ASCII characters', start);
     if (!op) throw new LexError(`使えない文字「${c}」があります`, start, `stray '${c}' in program`);
     i += op.length;
     toks.push({ t: 'op', v: op, from: start, to: i });
@@ -136,13 +146,17 @@ export function maskCppKeywords(src, extra = null) {
     if (tk.t === 'id' && (CPP_ONLY_KEYWORDS.has(tk.v) || extra?.has(tk.v))) {
       out += src.slice(last, tk.from) + '_'.repeat(tk.v.length);
       last = tk.to;
+    } else if (tk.t === 'op' && tk.v === '~') {
+      // C の ~ はいつもビットの反転。@lezer/cpp は ~a をデストラクタの名前と読むので、同じ 1 文字の単項演算子 ! に見せかける（XR-083）
+      out += src.slice(last, tk.from) + '!';
+      last = tk.to;
     }
   }
   return out + src.slice(last);
 }
 
 /** 文字列・文字のリテラルの中身（エスケープを解いた文字コードの列） */
-export function unescape(body, pos = 0) {
+export function unescape(body, pos = 0, lang = 'cpp') {
   const codes = [];
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
@@ -167,6 +181,14 @@ export function unescape(body, pos = 0) {
       i = j - 1;
     } else if (n in simple) {
       codes.push(simple[n]);
+    } else if ((n === 'u' || n === 'U') && new RegExp(`^[0-9a-fA-F]{${n === 'u' ? 4 : 8}}`).test(body.slice(i + 1))) {
+      // \u0041・\U0001F600（文字コードで書く文字。XR-085）：その文字の UTF-8 のバイト列（本物の処理系と同じ）
+      const len = n === 'u' ? 4 : 8;
+      const cp = parseInt(body.slice(i + 1, i + 1 + len), 16);
+      // C（C17）は、基本の文字（0xA0 より小さいコード。$ @ ` を除く）を \u で書けない（gcc も誤りとする。C++ は書ける）
+      if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || (lang === 'c' && cp < 0xa0 && ![0x24, 0x40, 0x60].includes(cp))) throw new LexError(`\\${n}${body.slice(i + 1, i + 1 + len)} は文字のコードではありません`, pos, `\\${n}${body.slice(i + 1, i + 1 + len)} is not a valid universal character`);
+      for (const b of new TextEncoder().encode(String.fromCodePoint(cp))) codes.push(b);
+      i += len;
     } else {
       throw new LexError(`使えないエスケープ（\\${n}）があります`, pos, `unknown escape sequence: '\\${n}'`);
     }

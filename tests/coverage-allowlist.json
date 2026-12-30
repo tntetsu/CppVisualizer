@@ -134,7 +134,7 @@
   ],
   "src/engine/parse.js": [
     {
-      "code": "if (e instanceof LexError) throw this.syntaxError(e.message, e.pos, e.english);",
+      "code": "if (e instanceof LexError) throw e.later ? this.unsupported(e.later.ja, e.pos, e.later.en) : this.syntaxError(e.message, e.pos, e.english);",
       "why": "字句の誤りは、parse の最初にソース全体を字句に分けて先に見つける（守りの行）"
     },
     {
